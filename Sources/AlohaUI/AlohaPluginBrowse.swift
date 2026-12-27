@@ -10049,11 +10049,29 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         let pull = max(0, -scrollY)
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
+            // Clip the picture to its own frame only
+            // (tall art scaledToFill overflows it),
+            // never to the hero box below: batchJI's
+            // pull offset moves picture and mask down
+            // together, but the box clip cut both at
+            // the resting box bottom, so the solid
+            // foot stayed behind as a hard edge under
+            // the travelling cover (batchJJ, Jack
+            // 2026-12-27 01:20 HST artist screenshot:
+            // 封面下实色块没跟随下移). Unclipped, the
+            // fade and its solid foot travel with the
+            // picture past the box bottom and melt
+            // into the same-colour page ground --
+            // Yingxia's invariant (DiscoverArtwork
+            // .swift:330-341) that the fade reaches
+            // solid before any edge, kept here by
+            // letting the foot move instead of
+            // pinning the gradient to the box.
+            .clipped()
             .offset(y: pull - max(0, scrollY) * 0.78)
             .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
                             / (heroHeight * 0.55)))
             .frame(width: width, height: heroHeight, alignment: .top)
-            .clipped()
             .overlay {
                 let foot = min(1, pictureHeight / max(heroHeight, 1))
                 // foot == 1 for tall art filling the
@@ -10065,9 +10083,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // 了; batchJI: offset, not the zoom
                 // scale, matching the picture above):
                 // the fade end stays on the travelling
-                // foot; clipped to the box so the
-                // solid below the foot never paints
-                // past it.
+                // foot, and the solid below it paints
+                // past the box bottom with it (batchJJ,
+                // all detail pages share this backdrop:
+                // singer/album/playlist alike) -- no
+                // box clip here either, or the solid
+                // block is cut at the resting edge.
                 LinearGradient(
                     stops: Self.footFade(
                         paint.color,
@@ -10078,7 +10099,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     startPoint: .top, endPoint: .bottom)
                     .offset(y: pull - max(0, scrollY) * 0.78)
             }
-            .clipped()
     }
 
     fileprivate static func footFade(_ color: Color, from: CGFloat,
@@ -11351,20 +11371,48 @@ private struct AlohaPluginSongListPage: View {
     /// This page's Apple Music motion artwork query:
     /// album through its first song (Coda matcher),
     /// playlist / artist by their own Apple page.
+    /// Album/playlist wait for the songs (batchJL,
+    /// Jack 2026-12-27: 推荐页推荐专辑/歌单没用动态
+    /// 封面风格): the query used to fire on entry
+    /// with the album title as its own track (and a
+    /// playlist by title alone), the miss was
+    /// negative-cached under the same collection
+    /// key, and the real first-song query arriving
+    /// with the detail load was served that cached
+    /// miss for a day -- recommend shelves push
+    /// these pages cold, so they never got the
+    /// dynamic cover the singer/host pages have.
+    /// The playlist query also carries its first
+    /// song, so a plugin playlist with no exact
+    /// Apple namesake falls back to that song's
+    /// album motion cover (store side).
     private var motionQuery: AlohaDetailMotionQuery? {
         if album != nil {
-            let first = songs.first
+            guard let first = songs.first else { return nil }
             return AlohaDetailMotionQuery(
                 kind: .album, title: title,
                 track: PlaylistTrack(
                     videoId: "motion-cover",
-                    title: first?.title ?? title,
-                    artist: first?.artists ?? subtitle,
-                    durationSeconds: first.map { $0.duration > 0 ? $0.duration : nil } ?? nil,
+                    title: first.title,
+                    artist: first.artists.isEmpty
+                        ? subtitle : first.artists,
+                    durationSeconds: first.duration > 0
+                        ? first.duration : nil,
                     coverURLString: nil, source: nil, album: title))
         }
         if playlist != nil {
-            return AlohaDetailMotionQuery(kind: .playlist, title: title)
+            guard let first = songs.first else { return nil }
+            return AlohaDetailMotionQuery(
+                kind: .playlist, title: title,
+                track: PlaylistTrack(
+                    videoId: "motion-cover",
+                    title: first.title,
+                    artist: first.artists,
+                    durationSeconds: first.duration > 0
+                        ? first.duration : nil,
+                    coverURLString: nil, source: nil,
+                    album: first.album.isEmpty
+                        ? nil : first.album))
         }
         if artist != nil {
             return AlohaDetailMotionQuery(kind: .artist, title: title)

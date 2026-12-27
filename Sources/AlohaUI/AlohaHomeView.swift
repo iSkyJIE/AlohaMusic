@@ -5931,11 +5931,14 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         Color.clear.frame(height: 52)
                     }
                 } else if miniBarStyle == .coda, chromeAtRoot,
-                          !orientation.isRailPortrait,
                           #available(iOS 26.0, *) {
                     // App root: iOS 26 tabViewBottomAccessory
                     // (Coda IOSMainWindow.swift:1815-1870)
-                    // owns portrait mini bar size/place.
+                    // owns portrait mini bar size/place,
+                    // rail portrait included — the slot's
+                    // system length is Coda's length; the
+                    // page-inset capsule below ran full
+                    // width (Jack 2026-12-27).
                     EmptyView()
                 } else if miniBarStyle == .coda,
                           player.currentTrack != nil {

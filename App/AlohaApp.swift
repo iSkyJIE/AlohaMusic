@@ -1875,11 +1875,17 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     func body(content: Content) -> some View {
-        // batchID: vertical-rail portrait -- the
-        // accessory slot anchors under the rail and
-        // clips the mini bar offscreen; pages carry
-        // it in their inset there (alohaPlayerInset).
-        let enabled = enabled && !orientation.isRailPortrait
+        // Coda portrait mini bar is the system
+        // tabViewBottomAccessory (IOSMainWindow.swift:
+        // 1815-1870), its length system-set (inline
+        // beside the bar), never a full-width capsule.
+        // batchID excluded rail portrait and pages drew
+        // a full-width inset capsule instead — Jack
+        // 2026-12-27: longer than Coda's. Immersive
+        // (Coda form) uses the slot on rail portrait
+        // too; classic (Yingxia form) keeps the batchID
+        // exclusion, its strip stays in the page inset.
+        let classicEnabled = enabled && !orientation.isRailPortrait
         if immersive {
             if #available(iOS 26.1, *) {
                 content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
@@ -1887,7 +1893,7 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
                 content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
             } else { content }
         } else if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) {
+            content.tabViewBottomAccessory(isEnabled: classicEnabled && player.currentTrack != nil) {
                 AlohaClassicAccessoryContent(player: player)
                     .environment(\.colorScheme, colorScheme)
                     .foregroundStyle(.primary)

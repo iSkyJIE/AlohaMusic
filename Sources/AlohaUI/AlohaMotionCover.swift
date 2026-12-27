@@ -417,8 +417,12 @@ final class AlohaMotionCoverStore {
         guard let ar = t.artist, !ar.isEmpty else { return nil }
         // v2: pre-IO negative entries (album-keyed, incl.
         // album=nil dead chain) must not keep blocking.
+        // v3 (batchJL): detail pages fired the album
+        // query before songs loaded, track title =
+        // album title, and the matched-noVideo miss
+        // negative-cached for 7 days under this key.
         let tail = (t.album?.isEmpty == false) ? t.album! : t.title
-        let k = "v2|\(AlohaMotionCoverMatcher.normalized(ar))|\(AlohaMotionCoverMatcher.normalized(tail))"
+        let k = "v3|\(AlohaMotionCoverMatcher.normalized(ar))|\(AlohaMotionCoverMatcher.normalized(tail))"
         return k.count > 4 ? k : nil
     }
     func cached(for t: PlaylistTrack) -> URL? {
@@ -470,9 +474,22 @@ final class AlohaMotionCoverStore {
     /// the Coda matcher on a representative track;
     /// playlists and artists match their own Apple page
     /// by exact title.
+    /// Playlist queries carrying a first song key
+    /// apart (batchJL): title-only queries fired
+    /// before the detail load negative-cached their
+    /// miss under the plain collection key, and
+    /// that poisoned entry must not serve the
+    /// first-song query for a day.
+    private static func collectionKey(
+        _ query: AlohaDetailMotionQuery) -> String {
+        let base = query.kind == .playlist && query.track != nil
+            ? "collection2|" : "collection|"
+        return base + "\(query.kind.rawValue)|"
+            + AlohaMotionCoverMatcher.normalized(query.title)
+    }
     func cachedCollection(_ query: AlohaDetailMotionQuery) -> URL? {
         if query.kind == .album, let track = query.track { return cached(for: track) }
-        let key = "collection|\(query.kind.rawValue)|" + AlohaMotionCoverMatcher.normalized(query.title)
+        let key = Self.collectionKey(query)
         guard let f = entries[key]?.file else { return nil }
         let u = directory.appendingPathComponent(f)
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
@@ -481,8 +498,7 @@ final class AlohaMotionCoverStore {
         if query.kind == .album, let track = query.track {
             return await video(for: track)
         }
-        let key = "collection|\(query.kind.rawValue)|"
-            + AlohaMotionCoverMatcher.normalized(query.title)
+        let key = Self.collectionKey(query)
         if let f = entries[key]?.file {
             let u = directory.appendingPathComponent(f)
             if FileManager.default.fileExists(atPath: u.path) { return u }
@@ -569,6 +585,36 @@ final class AlohaMotionCoverStore {
                 entries[key] = Entry(file: name, matched: true, checkedAt: Date())
                 save()
                 return dest
+            }
+            // No exact Apple namesake (batchJL, Jack
+            // 2026-12-27: 推荐歌单没用动态封面风格):
+            // a plugin playlist title rarely exists
+            // on Apple Music, so fall back to the
+            // first song's album motion cover through
+            // the same Coda matcher albums use --
+            // the detail page gets the dynamic cover
+            // style instead of a still forever.
+            if query.kind == .playlist, let track = query.track,
+               let artist = track.artist, !artist.isEmpty {
+                let outcome = try await AlohaMotionCoverMatcher.find(
+                    track,
+                    searchPage: { [weak self] term in
+                        try await self?.page("search", query: [
+                            URLQueryItem(name: "term", value: term)]) ?? "" },
+                    albumPage: { [weak self] id in
+                        try await self?.page("album/\(id)") ?? "" })
+                if case .video(let albumID, let playlist) = outcome {
+                    let name = "\(albumID).mp4"
+                    let dest = directory.appendingPathComponent(name)
+                    if !FileManager.default.fileExists(atPath: dest.path) {
+                        try await download(playlist, to: dest)
+                    }
+                    entries[key] = Entry(file: name, matched: true,
+                                         checkedAt: Date())
+                    save()
+                    return dest
+                }
+                if case .noVideo = outcome { matched = true }
             }
             entries[key] = Entry(file: nil, matched: matched, checkedAt: Date())
             save()
