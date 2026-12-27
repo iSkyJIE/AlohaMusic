@@ -6497,6 +6497,10 @@ struct PlayerBar: View {
     /// kept, no Stop); phone inline stays play-only
     /// (Yingxia App/MusicMiniPlayer.swift:79-83).
     var showsInlineTransport = false
+    /// Copied navigation-title ink in the system
+    /// accessory (Jack 2026-12-26 16:21); nil — the
+    /// floating form — follows the scheme as before.
+    var ink: Color? = nil
     private var floating: Bool { !inline && !inAccessory }
     private var coverSize: CGFloat { inline ? 28 : 34 }
     /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
@@ -6554,6 +6558,7 @@ struct PlayerBar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink ?? .primary)
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
                         // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:58-59`): plain
@@ -6572,7 +6577,7 @@ struct PlayerBar: View {
                         // (App/MusicMiniPlayer.swift:60-62).
                         Text(AlohaContentText.display(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist")))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
                             .lineLimit(1)
                     }
                 }
@@ -6612,6 +6617,7 @@ struct PlayerBar: View {
                     .accessibilityLabel(L.string("player.retry"))
                 } else if player.isResolving, !player.isPlaying {
                     ProgressView()
+                        .tint(ink ?? .primary)
                         .frame(width: 36, height: 36)
                 } else {
                     Button {
@@ -6655,6 +6661,7 @@ struct PlayerBar: View {
                 }
             }
             .font(.title3)
+            .foregroundStyle(ink ?? .primary)
         }
         // Yingxia App/MusicMiniPlayer.swift:87-91: 14pt in,
         // trailing 4 inline / 8 floating, full height of

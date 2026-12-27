@@ -1175,7 +1175,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             }
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
-                                     playing: onScreen && !reduceMotion,
+                                     playing: onScreen && scenePhase == .active && !reduceMotion,
                                      fitWhole: true,
                                      onAspect: { aspect in
                                          if abs(aspect - videoAspect) > 0.01 {

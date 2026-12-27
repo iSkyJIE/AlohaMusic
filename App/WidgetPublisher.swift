@@ -92,7 +92,18 @@ final class AlohaWidgetPublisher {
                 // scenePhase flush still publish at once, so
                 // only a lock-screen pause waits for the poll.
                 let background = UIApplication.shared.applicationState == .background
-                try? await Task.sleep(for: .seconds(background ? 15 : 1))
+                // Heat (Jack 2026-12-26): one second in
+                // front forever, playing or not, woke the
+                // main actor to compare an unchanged
+                // snapshot. The tile is not visible while
+                // the app is in front; commands, the
+                // scenePhase flush and publishNow still
+                // land at once. Playing keeps a short
+                // poll, idle stretches to the background
+                // cadence.
+                let playing = self?.player?.isPlaying == true
+                try? await Task.sleep(for: .seconds(
+                    background || !playing ? 15 : 2))
             }
         }
     }

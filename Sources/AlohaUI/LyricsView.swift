@@ -1111,8 +1111,17 @@ struct AlohaWordPlayhead<Content: View>: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { context in
-            content(playhead(at: context.date))
+        // Paused, the playhead cannot move: a periodic
+        // timeline still re-rendered the line ten times
+        // a second for nothing (heat, Jack 2026-12-26).
+        Group {
+            if player.isPlaying {
+                TimelineView(.periodic(from: .now, by: 0.1)) { context in
+                    content(playhead(at: context.date))
+                }
+            } else {
+                content(playhead(at: Date()))
+            }
         }
         .onAppear { reanchor() }
         .onChange(of: player.currentTime) { _, _ in reanchor() }

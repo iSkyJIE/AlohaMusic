@@ -444,8 +444,16 @@ private struct AlohaMainNavigation: View {
         // (LandscapeChromeBar.bottomInset).
         .background(AlohaNativeTabBarVisibility(
             hidesBar: showsChromeBar,
-            syncsAccessoryInk: miniBarStyle == .coda,
-            themeChromeIsDark: themeChromeIsDark))
+            // Both sets: 沉浸's bottom bar and 经典's
+            // Duo rail each carry the accessory whose
+            // ink/glass must follow the navigation
+            // bar's automatic light/dark (Jack
+            // 2026-12-26 16:21). Gating this to 沉浸
+            // meant the rail form never ran the sync
+            // at all.
+            syncsAccessoryInk: true,
+            themeChromeIsDark: themeChromeIsDark,
+            themeRailIsDark: themeRailIsDark))
         .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
         .environment(\.alohaClassicAccessoryAtRoot, miniBarStyle != .coda)
         // Cover Flow at the window root, above the tab
@@ -632,25 +640,39 @@ private struct AlohaMainNavigation: View {
                 : appearance == "dark" ? .dark : nil)
     }
 
-    /// Whether the colour theme's chrome canvas is
-    /// dark in the resolved scheme: a mixed theme's
-    /// sidebar region (what Duo's rail floats over),
-    /// else the page backdrop. The ink sync's
-    /// stand-in where no tab title can be copied
-    /// (rail form, labels off) — Jack 2026-12-26
-    /// 15:20: keep the automatic light/dark
-    /// switching, make it accurate and able to
-    /// switch back, and count the colour theme in.
-    /// Same 0.18 luminance line as `customScheme`
-    /// (ColorThemes.swift), so canvas, page ink and
-    /// bar/mini glass agree; the accent stays
-    /// selection-only.
+    /// Layer 2 of the ink sync (Jack 2026-12-26
+    /// 16:21: 先适配好深浅，再上配色主题): where no
+    /// tab/rail title exists to copy, the colour
+    /// theme stands in — the canvas under the bottom
+    /// bar, the sidebar region under the Duo rail,
+    /// each in the resolved scheme. A mixed theme's
+    /// sidebar is not what the bottom bar floats
+    /// over, and a custom theme's sidebar element is
+    /// picked apart from its canvas, so the two are
+    /// judged apart. Same 0.18 luminance line as
+    /// `customScheme` (ColorThemes.swift), so canvas,
+    /// page ink and bar/mini glass agree; the accent
+    /// stays selection-only, normal ink stays
+    /// primary/secondary.
     private var themeChromeIsDark: Bool {
         let palette = viewModel.settingsStore.settings.themePalette
         let dark = (resolvedScheme ?? colorScheme) == .dark
         let colors = palette.regions.map {
-            dark ? $0.sidebarDark : $0.sidebarLight
+            dark ? $0.canvasDark : $0.canvasLight
         } ?? [dark ? palette.backdropDark : palette.backdropLight]
+        return Self.isDarkCanvas(colors)
+    }
+
+    private var themeRailIsDark: Bool {
+        let palette = viewModel.settingsStore.settings.themePalette
+        let dark = (resolvedScheme ?? colorScheme) == .dark
+        let colors = palette.regions.map {
+            dark ? $0.sidebarDark : $0.sidebarLight
+        } ?? [dark ? palette.surfaceDark : palette.surfaceLight]
+        return Self.isDarkCanvas(colors)
+    }
+
+    private static func isDarkCanvas(_ colors: [Color]) -> Bool {
         let luminance = colors
             .map { ThemeRGB($0).luminance }
             .reduce(0, +) / Double(max(colors.count, 1))
@@ -1846,10 +1868,16 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
 private struct AlohaClassicAccessoryContent: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Same copied title ink as 沉浸 (Jack
+    /// 2026-12-26 16:21): the rail/bottom bar's
+    /// automatic light/dark decides, not the page
+    /// scheme alone.
+    @ObservedObject private var ink = AlohaTabBarInk.shared
     let player: PlayerViewModel
     var body: some View {
         PlayerBar(player: player, inline: placement == .inline, inAccessory: true,
-                  showsInlineTransport: orientation.isWidePortrait)
+                  showsInlineTransport: orientation.isWidePortrait,
+                  ink: ink.color)
             .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
     }
 }

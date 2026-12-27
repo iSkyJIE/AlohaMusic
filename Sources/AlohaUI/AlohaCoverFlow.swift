@@ -698,25 +698,26 @@ final class AlohaTabBarInk: ObservableObject {
 /// this, in Coda's order, with Coda's guard, cache,
 /// trait registration, timer and glass override.
 ///
-/// Two forms Coda never meets, stated plainly:
-/// (1) Duo portrait sidebar form, where the tab bar
-/// is not the visible form at all (Coda's bar is
-/// always the bottom bar, titles always shown,
-/// IOSMainWindow.swift:1097,1111-1132): there is no
-/// title to copy, so the colour theme's own chrome
-/// canvas stands in (Jack 2026-12-26 15:20: keep
-/// this automatic switching, make it accurate and
-/// able to switch back, and count the colour theme
-/// in — the sidebar's own trait is its glass
-/// container's dark exception, which survived a
-/// switch to a light theme page and left the mini
-/// bar grey-black; the window scheme alone ignores
-/// a custom/mixed theme's canvas).
-/// (2) Tab labels switched off in the bottom bar
-/// (Aloha setting; Coda has none): no plain title
-/// exists, so the same theme canvas stands in
-/// rather than leaving the last page's colour.
-/// Neither form invents a colour from icon tints.
+/// Jack 2026-12-26 16:21 (Build #621: 完全没修复):
+/// 先适配好深浅，再上配色主题. Two layers, in order.
+/// Layer 1 is Coda's mechanism alone and decides
+/// wherever the system shows its hand: copy the
+/// unselected titles' colour (bottom bar, or the
+/// sidebar rail's own labels in the form Coda never
+/// meets — Coda's bar is always the bottom bar,
+/// IOSMainWindow.swift:1097,1111-1132) and override
+/// only the accessory's own glass. The override
+/// never lands on a container holding the tab bar:
+/// batchHU did that in the rail hierarchy, which
+/// froze the navigation bar itself at the theme
+/// canvas, killed its automatic light/dark switch
+/// over dark/light pages, and made the titles agree
+/// with our own style — nothing could switch back.
+/// Layer 2, the colour theme, only stands in where
+/// no title exists to copy (tab labels switched
+/// off, an icon-only rail): the canvas under the
+/// bottom bar, the sidebar region under the rail.
+/// It never outranks a title the system drew.
 @available(iOS 26.0, *)
 @MainActor
 private final class AlohaTabAccessoryGlassSync {
@@ -730,14 +731,16 @@ private final class AlohaTabAccessoryGlassSync {
     private var registration: (any UITraitChangeRegistration)?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
-    /// Whether the colour theme's chrome canvas (the
-    /// sidebar region of a mixed theme, else the page
-    /// backdrop, in the resolved scheme) is dark.
-    /// Fed from SwiftUI (`AlohaApp`), where the theme
-    /// and scheme live; the stand-in decision for the
-    /// forms with no title to copy, and the guard
-    /// against reading back our own override (below).
+    /// Layer 2 only: whether the colour theme's
+    /// canvas under the bottom bar (mixed/custom
+    /// canvas, else the page backdrop, in the
+    /// resolved scheme) is dark, and likewise the
+    /// sidebar region under the rail. Fed from
+    /// SwiftUI (`AlohaApp`), where the theme and
+    /// scheme live; consulted only where no title
+    /// exists to copy, never over one.
     var themeChromeIsDark = false
+    var themeRailIsDark = false
     /// Every view this sync has written an override
     /// style to. An override left on a container the
     /// hierarchy no longer uses — or on the shared
@@ -749,6 +752,17 @@ private final class AlohaTabAccessoryGlassSync {
     /// here and cleared the moment it is not the
     /// current glass.
     private var overridden: [WeakView] = []
+    /// Title labels found by the last tree walk (heat,
+    /// Jack 2026-12-26 整体发热): the 0.4 s tick used to
+    /// re-walk the whole tab bar — and, in the rail form,
+    /// the whole tab-controller view hunting the sidebar —
+    /// on every pass, forever, in the foreground. The
+    /// labels and the sidebar are cached and re-read in
+    /// place; a rebuild (labels out of the window, sidebar
+    /// off screen) falls back to the walk, so layer 1
+    /// still copies the titles the system actually drew.
+    private var cachedLabels: [WeakView] = []
+    private weak var cachedSidebar: UIView?
 
     private final class WeakView {
         weak var view: UIView?
@@ -756,15 +770,31 @@ private final class AlohaTabAccessoryGlassSync {
     }
 
     /// Theme/scheme picked in Settings: re-decide at
-    /// once, not at the next 0.4s tick.
-    func updateThemeChromeIsDark(_ dark: Bool) {
-        guard themeChromeIsDark != dark else { return }
+    /// once, not at the next 0.4s tick. A title-led
+    /// pass ignores both values, so a theme pick can
+    /// never disturb layer 1.
+    func updateThemeChromeIsDark(_ dark: Bool, railDark: Bool) {
+        guard themeChromeIsDark != dark
+            || themeRailIsDark != railDark else { return }
         themeChromeIsDark = dark
+        themeRailIsDark = railDark
         if locate != nil { refresh() }
     }
 
     func start(locating locate: @escaping () -> UITabBarController?) {
+        // The probe's updateUIView calls this on every
+        // SwiftUI update of the root background — during
+        // playback that is the progress tick's cadence,
+        // and each call re-ran a full refresh (locate
+        // walk, title walk, sidebar walk) on top of the
+        // 0.4 s timer (heat, Jack 2026-12-26). Starting
+        // is once; theme picks re-decide through
+        // updateThemeChromeIsDark, foregrounding through
+        // the observer below, and the timer catches the
+        // rest exactly as Coda's does.
+        let alreadyStarted = self.locate != nil
         self.locate = locate
+        if alreadyStarted { return }
         if observers.isEmpty {
             let center = NotificationCenter.default
             observers = [
@@ -789,6 +819,12 @@ private final class AlohaTabAccessoryGlassSync {
     /// silently, so a slow check finds the new ones.
     private func resume() {
         guard locate != nil else { return }
+        // Started while backgrounded (a root rebuild
+        // behind the lock screen): no timer until the
+        // foreground observer fires — refresh() also
+        // refuses to walk the tree back there.
+        guard UIApplication.shared.applicationState != .background
+        else { return }
         refresh()
         guard timer == nil else { return }
         let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] timer in
@@ -812,6 +848,8 @@ private final class AlohaTabAccessoryGlassSync {
     /// Backgrounding only `stop()`s — the style stands
     /// and `resume()` re-decides on return.
     func teardown() {
+        // A later start() must run in full again.
+        locate = nil
         stop()
         for box in overridden {
             box.view?.overrideUserInterfaceStyle = .unspecified
@@ -820,80 +858,74 @@ private final class AlohaTabAccessoryGlassSync {
     }
 
     /// Clear overrides on views that are no longer
-    /// the glass. Returns whether a cleared view held
-    /// the tab bar: its titles were resolving under
-    /// our style, so this pass must not copy them.
-    @discardableResult
-    private func clearStaleOverrides(except target: UIView?) -> Bool {
-        var clearedBarContainer = false
+    /// the accessory's glass (form changed, container
+    /// rebuilt): a stale override is what could not
+    /// switch back.
+    private func clearStaleOverrides(except target: UIView?) {
         overridden = overridden.filter { box in
             guard let view = box.view else { return false }
             guard view !== target else { return true }
-            if let tabs, tabs.tabBar.isDescendant(of: view) {
-                clearedBarContainer = true
-            }
             view.overrideUserInterfaceStyle = .unspecified
             return false
         }
-        return clearedBarContainer
     }
 
     private func refresh() {
+        // Nobody can see the bar or the mini player in
+        // the background; the last colour stands and
+        // resume() re-decides on return (heat).
+        guard UIApplication.shared.applicationState != .background
+        else { return }
+        // Re-locate every pass: a style pick or fold
+        // rebuilds the TabView, and a cached controller
+        // from before it would keep deciding for a bar
+        // no longer on screen (the probe itself
+        // survives the rebuild in the background).
+        let found = locate?()
+        if found !== tabs {
+            tabs = found
+            label = nil
+            cachedLabels = []
+            cachedSidebar = nil
+            if let registered, let registration {
+                registered.unregisterForTraitChanges(registration)
+            }
+            registered = nil
+            registration = nil
+            clearStaleOverrides(except: nil)
+        }
         // Off screen (turned, or under a full-screen
-        // player) the last color stands — Coda's guard,
-        // with the sidebar form as the one addition:
-        // the bar hidden/not showing but a sidebar
-        // showing is not "off screen", it is the form.
-        if tabs == nil { tabs = locate?() }
+        // player) the last colour stands — Coda's
+        // guard, with the sidebar form as the one
+        // addition: the bar hidden/not showing but a
+        // sidebar showing is not "off screen", it is
+        // the form.
         guard let tabs, tabs.view.window != nil else { return }
         let barShowing = !tabs.isTabBarHidden
             && tabs.tabBar.window != nil
             && Self.isOnScreen(tabs.tabBar)
         // Switch-back first: an override on a container
         // this form no longer uses is cleared before
-        // any title is read, so a stale dark style can
-        // neither linger on the glass nor make the
-        // titles report the previous page's colour.
-        let target = accessoryGlass
-        let clearedBarContainer = clearStaleOverrides(except: target)
+        // any title is read.
+        clearStaleOverrides(except: accessoryGlass)
         if barShowing {
-            // Our override sits on the shared container
-            // holding the bar itself (the rail form's
-            // hierarchy in bottom-bar dress): the titles
-            // resolve under our style, copying them
-            // would latch — dark stays dark on a light
-            // theme page, the 切不回来 Jack reported.
-            // The theme canvas decides instead; it
-            // switches back the moment the page/theme
-            // does. Same for the one pass after such a
-            // container was just cleared: titles have
-            // not re-resolved yet, re-read next turn.
-            let targetHoldsBar = target.map {
-                tabs.tabBar.isDescendant(of: $0)
-            } ?? false
-            if targetHoldsBar || clearedBarContainer {
-                register(on: tabs.tabBar)
-                apply(isLight: themeChromeIsDark)
-                if clearedBarContainer {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.refresh()
-                    }
-                }
-                return
-            }
             if label.map({ !Self.isPlainTitle($0) }) ?? true {
                 label = Self.plainTitle(in: tabs.tabBar)
             }
-            // Every plain title, majority side: the
-            // selected title is excluded by saturation
-            // (Coda), but a near-grey theme accent
-            // (Classic/Graphite) passes that test, and
-            // copying the one selected label when it
-            // happened to be first was an inaccuracy
-            // Coda never meets — it has no colour
-            // themes. Unselected titles are the
-            // majority in every bar Aloha builds.
-            let grays = Self.plainTitleGrays(in: tabs.tabBar)
+            // Layer 1: every plain title, majority
+            // side. The selected title is excluded by
+            // saturation (Coda), but a near-grey theme
+            // accent (Classic/Graphite) passes that
+            // test, and copying the one selected label
+            // when it happened to be first was an
+            // inaccuracy Coda never meets — it has no
+            // colour themes. Unselected titles are the
+            // majority in every bar Aloha builds. The
+            // titles are the system's own verdict over
+            // the page actually showing — dark hero,
+            // light theme page, pushed detail — so
+            // this switches both ways and back.
+            let grays = titleGrays(in: tabs.tabBar)
             if !grays.isEmpty {
                 if let label { register(on: label) }
                 let light = grays.filter { $0 > 0.5 }.count
@@ -901,34 +933,29 @@ private final class AlohaTabAccessoryGlassSync {
                 return
             }
             // Labels off: no title Coda could copy.
-            // The bar's own trait is the glass
-            // container's dark-style exception over
-            // dark content, not the page's scheme:
-            // after a switch from a dark page it
-            // still read dark on the light theme
-            // canvas, so the ink flipped black
-            // while the accessory glass stayed
-            // grey-black (Jack 2026-12-26, 619:
-            // 切换页面迷你条变黑、配色全乱）. The
-            // colour theme's chrome canvas is what
-            // the page actually sits on — light pink
-            // theme, light glass, black ink; a dark
-            // or custom-dark canvas, the reverse —
-            // and it is exact in both directions,
-            // where the window scheme alone missed
-            // custom/mixed canvases (Jack 15:20:
-            // 我们有配色主题）.
+            // Layer 2 stands in — the theme canvas the
+            // bar floats over (light pink theme, light
+            // glass, black ink; a dark or custom-dark
+            // canvas, the reverse), exact in both
+            // directions where the window scheme alone
+            // missed custom/mixed canvases.
             register(on: tabs.tabBar)
             apply(isLight: themeChromeIsDark)
             return
         }
-        if let sidebar = Self.visibleSidebar(in: tabs.view) {
-            // Same theme-canvas stand-in as labels-off
-            // above: the sidebar's trait is its glass
-            // exception, the theme canvas is the
-            // colour the rail actually floats over.
+        if let sidebar = sidebarView(in: tabs.view) {
+            // Rail form (经典 on Duo): layer 1 reads
+            // the rail's own unselected labels the
+            // same way; an icon-only rail has none,
+            // so layer 2's sidebar region stands in.
+            let grays = titleGrays(in: sidebar)
             register(on: sidebar)
-            apply(isLight: themeChromeIsDark)
+            if !grays.isEmpty {
+                let light = grays.filter { $0 > 0.5 }.count
+                apply(isLight: light * 2 > grays.count)
+            } else {
+                apply(isLight: themeRailIsDark)
+            }
         }
         // Neither form showing: last colour stands.
     }
@@ -941,7 +968,11 @@ private final class AlohaTabAccessoryGlassSync {
             withAnimation(.easeInOut(duration: 0.25)) { ink.isLight = isLight }
         }
         let style: UIUserInterfaceStyle = isLight ? .dark : .light
-        if let glass = accessoryGlass {
+        // Never a container holding the tab bar: that
+        // is the navigation bar's own automatic
+        // light/dark switch, not ours to freeze.
+        if let glass = accessoryGlass,
+           let tabs, !tabs.tabBar.isDescendant(of: glass) {
             if !overridden.contains(where: { $0.view === glass }) {
                 overridden.append(WeakView(glass))
             }
@@ -966,31 +997,19 @@ private final class AlohaTabAccessoryGlassSync {
 
     /// The accessory's outermost own view, which its glass
     /// sits in: the last one on the way up that does not
-    /// hold the tab bar as well.
+    /// hold the tab bar as well (Coda verbatim,
+    /// IOSMainWindow.swift:1774-1783). In the rail
+    /// hierarchy the walk may stop at the content view
+    /// itself; the override then reaches the content
+    /// and the copied ink still matches the titles,
+    /// while the system glass keeps its own automatic
+    /// switch — stated gap, never "fixed" by styling
+    /// the shared container (batchHU, reverted).
     private var accessoryGlass: UIView? {
         guard let tabs, let content = tabs.bottomAccessory?.contentView, content.window != nil else { return nil }
         var view = content
         while let parent = view.superview, parent !== tabs.view, !tabs.tabBar.isDescendant(of: parent) {
             view = parent
-        }
-        // Duo's rail form: the content's own parent
-        // already holds the tab bar, so the walk
-        // never moved and the override landed on
-        // the content view, which the glass layer
-        // beside it never sees — the glass kept
-        // the previous page's dark style after a
-        // switch to a light theme page while the
-        // ink flipped black (Jack 2026-12-26,
-        // 619). The shared container is the
-        // narrowest view holding both glasses;
-        // styling it keeps bar and accessory in
-        // the one resolved scheme, which is the
-        // sync's whole point. Never the tab
-        // controller's own view: that would
-        // restyle the page under them.
-        if view === content, let parent = content.superview,
-           parent !== tabs.view, !(parent is UIWindow) {
-            return parent
         }
         // Reached the window without meeting the tab bar:
         // not a hierarchy we know.
@@ -1007,18 +1026,52 @@ private final class AlohaTabAccessoryGlassSync {
 
     /// Grays of every plain (unselected) title in
     /// the bar; see the majority note in `refresh`.
-    private static func plainTitleGrays(in view: UIView) -> [CGFloat] {
-        var grays: [CGFloat] = []
+    /// Cached labels are re-read in place (heat); the
+    /// walk runs only when the cache no longer sits
+    /// in this bar — a rebuild, a form change. Every
+    /// text label is cached, selected included: its
+    /// accent reads nil today and a plain gray after
+    /// the next tab switch, which is exactly the
+    /// switch-back layer 1 must see.
+    private func titleGrays(in root: UIView) -> [CGFloat] {
+        let cached = cachedLabels.compactMap { $0.view as? UILabel }
+            .filter { $0.window != nil && !$0.isHidden
+                && $0.text?.isEmpty == false }
+        if !cached.isEmpty,
+           cached.allSatisfy({ $0.isDescendant(of: root) }) {
+            return cached.compactMap { Self.gray(of: $0) }
+        }
+        let labels = Self.allTitleLabels(in: root)
+        cachedLabels = labels.map { WeakView($0) }
+        return labels.compactMap { Self.gray(of: $0) }
+    }
+
+    private static func allTitleLabels(in view: UIView) -> [UILabel] {
+        var labels: [UILabel] = []
         for child in view.subviews where !child.isHidden {
             if let label = child as? UILabel,
                label.window != nil,
-               label.text?.isEmpty == false,
-               let gray = gray(of: label) {
-                grays.append(gray)
+               label.text?.isEmpty == false {
+                labels.append(label)
             }
-            grays += plainTitleGrays(in: child)
+            labels += allTitleLabels(in: child)
         }
-        return grays
+        return labels
+    }
+
+    /// The rail's sidebar, cached (heat): the hunt
+    /// walks the whole tab-controller view, page
+    /// included. A cached sidebar still on screen in
+    /// this controller is the same view the walk
+    /// would return; anything else re-walks.
+    private func sidebarView(in root: UIView) -> UIView? {
+        if let cachedSidebar, cachedSidebar.isDescendant(of: root),
+           Self.isOnScreen(cachedSidebar) {
+            return cachedSidebar
+        }
+        let found = Self.visibleSidebar(in: root)
+        cachedSidebar = found
+        return found
     }
 
     private static func isPlainTitle(_ label: UILabel) -> Bool {
@@ -1031,6 +1084,7 @@ private final class AlohaTabAccessoryGlassSync {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard let color = label.textColor?.resolvedColor(with: label.traitCollection),
               color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              alpha > 0.9,
               max(red, green, blue) - min(red, green, blue) < 0.12 else { return nil }
         return (red + green + blue) / 3
     }
@@ -1077,15 +1131,21 @@ private final class AlohaTabAccessoryGlassSync {
 /// 1639-1678): hide/show the system tab bar through its
 /// `UITabBarController`, so a turned phone's sidebar/tab
 /// bar gives way to `AlohaLandscapeChromeBar`. In 沉浸
-/// it also runs the accessory glass sync above (the app
-/// has a tab accessory now); 经典 never starts it.
+/// it also runs the accessory glass sync above in
+/// both mini-bar sets: 沉浸's bottom bar and 经典's
+/// Duo rail each carry the accessory, and gating the
+/// sync to 沉浸 left the rail form — the very form
+/// the stand-in was written for — never running it
+/// (Jack 2026-12-26 16:21, Build #621 完全没修复).
 struct AlohaNativeTabBarVisibility: UIViewRepresentable {
     let hidesBar: Bool
     var syncsAccessoryInk = false
-    /// Colour theme's chrome canvas darkness, for
-    /// the ink sync's stand-in decision (`AlohaApp`
-    /// computes it from the palette + scheme).
+    /// Colour theme canvas/sidebar darkness, for
+    /// the ink sync's layer-2 stand-in only
+    /// (`AlohaApp` computes both from palette +
+    /// scheme).
     var themeChromeIsDark = false
+    var themeRailIsDark = false
 
     func makeUIView(context: Context) -> Probe { Probe() }
 
@@ -1093,6 +1153,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         probe.hidesBar = hidesBar
         probe.syncsAccessoryInk = syncsAccessoryInk
         probe.themeChromeIsDark = themeChromeIsDark
+        probe.themeRailIsDark = themeRailIsDark
         probe.apply()
     }
 
@@ -1125,6 +1186,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         /// bounds, a container frame, insets).
         var syncsAccessoryInk = false
         var themeChromeIsDark = false
+        var themeRailIsDark = false
         private var inkSync: AnyObject?
         private var link: CADisplayLink?
         private weak var cachedTabs: UITabBarController?
@@ -1156,7 +1218,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 let sync = (inkSync as? AlohaTabAccessoryGlassSync)
                     ?? AlohaTabAccessoryGlassSync()
                 inkSync = sync
-                sync.updateThemeChromeIsDark(themeChromeIsDark)
+                sync.updateThemeChromeIsDark(themeChromeIsDark, railDark: themeRailIsDark)
                 sync.start { [weak self] in
                     guard let self, let root = self.window?.rootViewController
                     else { return nil }

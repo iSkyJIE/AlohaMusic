@@ -617,7 +617,12 @@ struct BreathingField: View {
             let box = CGSize(width: proxy.size.width / shrink, height: proxy.size.height / shrink)
             let scale = DotTuning.frameScale(box.width)
             let grid = HeroDotGrid(box: box, pitch: Float(tuning.pitch * scale), noiseScale: Float(tuning.noiseScale * scale))
-            TimelineView(.animation(minimumInterval: rate.map { 1 / $0 }, paused: reduceMotion)) { context in
+            // Capped at 30 fps like every other dot field
+            // (heat, Jack 2026-12-26): uncapped, the wait
+            // field re-ran its shader grid at display
+            // rate — 120 Hz on ProMotion — for a slow
+            // breathing pattern.
+            TimelineView(.animation(minimumInterval: 1 / (rate ?? 30), paused: reduceMotion)) { context in
                 // A still pattern with Reduce Motion: a moment in, where every pattern has something to show.
                 let time = reduceMotion ? 2.4 : Float(clockTime + context.date.timeIntervalSince(clock) * tuning.breathing)
                 DotFieldView(grid: grid, levels: grid.levels(pattern, time: time),
