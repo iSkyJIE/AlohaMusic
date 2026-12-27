@@ -77,6 +77,32 @@ struct LikedSongsView: View {
         }
     }
 
+    /// Row heart (Yingxia `FavoriteHeartButton`), split out
+    /// of the row body with explicit types: inline, the
+    /// conditional symbol/style made the whole body
+    /// expression time out type-checking (Build #626).
+    private func likedHeartButton(_ track: PlaylistTrack) -> some View {
+        let liked: Bool = viewModel.isLikedSync(track: track)
+            || isPlatformLiked(track)
+        let symbol: String = liked ? "heart.fill" : "heart"
+        let accent: Color = viewModel.settingsStore.settings.themeAccent
+        let heartStyle: AnyShapeStyle = liked
+            ? AnyShapeStyle(accent) : AnyShapeStyle(.tertiary)
+        let labelKey: String = viewModel.isLikedSync(track: track)
+            ? "favorites.unlike" : "favorites.like"
+        return Button {
+            Task { await viewModel.toggleLike(track: track) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(heartStyle)
+                .frame(width: 36, height: 44)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel(L.string(labelKey))
+    }
+
     /// Liked songs matching the search field. Yingxia
     /// `MusicTrack.matches` (`MusicModels.swift:86-92`): every
     /// word of the query must appear somewhere in the title,
@@ -311,17 +337,7 @@ struct LikedSongsView: View {
                             // (`FavoriteControls.swift:4-25`): `.title3`,
                             // rose when liked, secondary when not.
                             if !immersive {
-                            Button {
-                                Task { await viewModel.toggleLike(track: track) }
-                            } label: {
-                                Image(systemName: (viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? "heart.fill" : "heart")
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundStyle((viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? viewModel.settingsStore.settings.themeAccent : .tertiary)
-                                    .frame(width: 36, height: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .fixedSize()
-                            .accessibilityLabel(L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"))
+                                likedHeartButton(track)
                             }
                         }
                         .padding(.horizontal, immersive ? 8 : 0)
