@@ -301,7 +301,7 @@ enum AlohaMotionCoverMatcher {
                      searchPage: @Sendable (String) async throws -> String,
                      albumPage: @Sendable (String) async throws -> String) async throws -> Outcome {
         guard let artist = track.artist, !artist.isEmpty else { return .unmatched }
-        let albumName = track.album ?? 
+        let albumName = track.album ?? ""
         var opened = Set<String>(); var matched = false
         func open(_ ids: [String]) async throws -> Outcome? {
             for id in ids where opened.count < 4 && opened.insert(id).inserted {
