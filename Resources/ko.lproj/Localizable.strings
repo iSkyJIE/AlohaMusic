@@ -1319,6 +1319,7 @@
 "coda.recommendedArtists" = "추천 아티스트";
 "coda.recommendedPlaylists" = "추천 플레이리스트";
 "coda.retry" = "다시 시도";
+"coda.search" = "검색";
 "coda.searchInList" = "추천에서 검색";
 "coda.searchPrompt" = "곡, 아티스트, 앨범, 플레이리스트 검색";
 "coda.songCount" = "%d곡";

@@ -1346,6 +1346,7 @@
 "coda.recommendedArtists" = "Recommended Artists";
 "coda.recommendedPlaylists" = "Recommended Playlists";
 "coda.retry" = "Retry";
+"coda.search" = "Search";
 "coda.searchInList" = "Search in recommendations";
 "coda.searchPrompt" = "Search songs, artists, albums, playlists";
 "coda.songCount" = "%d songs";

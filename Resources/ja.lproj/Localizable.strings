@@ -1319,6 +1319,7 @@
 "coda.recommendedArtists" = "おすすめアーティスト";
 "coda.recommendedPlaylists" = "おすすめプレイリスト";
 "coda.retry" = "再試行";
+"coda.search" = "検索";
 "coda.searchInList" = "おすすめ内を検索";
 "coda.searchPrompt" = "曲、アーティスト、アルバム、プレイリストを検索";
 "coda.songCount" = "%d 曲";

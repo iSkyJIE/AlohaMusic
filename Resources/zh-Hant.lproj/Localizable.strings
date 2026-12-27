@@ -1319,6 +1319,7 @@
 "coda.recommendedArtists" = "推薦歌手";
 "coda.recommendedPlaylists" = "推薦歌單";
 "coda.retry" = "重試";
+"coda.search" = "搜尋";
 "coda.searchInList" = "在推薦中搜尋";
 "coda.searchPrompt" = "搜尋歌曲、歌手、專輯、歌單";
 "coda.songCount" = "%d 首歌曲";

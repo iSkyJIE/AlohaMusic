@@ -9340,88 +9340,94 @@ enum AlohaDetailPageWidth {
 /// 03:42 HST recording). No pull-down exit:
 /// sliding never returns (Jack 2026-12-25
 /// 18:43 HST).
+private struct AlohaDetailPullSignal: Equatable {
+    var raw: CGFloat = 0
+    var interacting = false
+}
+
 private struct AlohaDetailPullKey: EnvironmentKey {
-    static var defaultValue: CGFloat = 0
+    static var defaultValue = AlohaDetailPullSignal()
 }
 
 extension EnvironmentValues {
-    var alohaDetailPull: CGFloat {
+    var alohaDetailPull: AlohaDetailPullSignal {
         get { self[AlohaDetailPullKey.self] }
         set { self[AlohaDetailPullKey.self] = newValue }
     }
 }
 
+/// FO/GK reveal motion (Jack: 外观和动效收缩做对过,
+/// 只是位置不对): pull past 28 reveals with
+/// easeOut 0.25, scroll up past -12 shrinks it away
+/// with the same curve, empty and unfocused only.
+/// Only the position changed since FO: the capsule
+/// overlays inside the cover's top instead of
+/// expanding an in-flow row above it.
+///
+/// The delta is measured from the raw pull at the
+/// start of the current touch, never from an
+/// absolute resting offset: the absolute value
+/// (-contentInsets.top - contentOffset.y) sits
+/// negative at rest on these pages (top inset
+/// counted twice against the flush hero), so a
+/// direct pull from entry never reached the old
+/// +36 latch and only the bounce after pushing up
+/// first overshot it (Jack 2026-12-26 14:51 HST:
+/// 先上推再下拉才出来). A touch-start baseline
+/// makes the first direct pull reveal, continued
+/// pulling keeps it latched, and scrolling up
+/// from rest hides it. No 350 ms hide timer.
 struct AlohaPullDownSearchReveal: ViewModifier {
     @Binding var progress: CGFloat
     @Binding var latched: Bool
     var keepVisible: Bool
     var enabled = true
 
-    @Environment(\.alohaDetailPull) private var pull
-    @State private var hideTask: Task<Void, Never>?
+    @Environment(\.alohaDetailPull) private var signal
+    @State private var baseline: CGFloat?
 
     func body(content: Content) -> some View {
-        content.onChange(of: pull) { _, pull in
+        content.onChange(of: signal) { _, signal in
             guard enabled else { return }
             if keepVisible {
-                hideTask?.cancel()
                 if !latched {
                     latched = true
                     progress = 1
                 }
                 return
             }
+            guard signal.interacting else {
+                baseline = nil
+                return
+            }
+            guard let baseline else {
+                self.baseline = signal.raw
+                return
+            }
+            let delta = signal.raw - baseline
             if latched {
-                // Scrolling up hides it again, but only
-                // once the page is really scrolled up
-                // and stays there: a pull-to-refresh
-                // inset change (the plugin page is
-                // .refreshable) or the bounce back to
-                // rest can dip the reported pull below
-                // the threshold for a moment while the
-                // finger is still pulling down, which
-                // hid the bar mid-pull (Jack 2026-12-26
-                // 03:42 HST recording: 继续下滑又消失).
-                if pull < -24 {
-                    if hideTask == nil {
-                        hideTask = Task { @MainActor in
-                            try? await Task.sleep(
-                                for: .milliseconds(350))
-                            guard !Task.isCancelled else { return }
-                            hideTask = nil
-                            if latched, !keepVisible, pull < -24 {
-                                withAnimation(.easeOut(duration: 0.25)) {
-                                    latched = false
-                                    progress = 0
-                                }
-                            }
-                        }
+                if delta < -12 {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        latched = false
+                        progress = 0
                     }
-                } else {
-                    hideTask?.cancel()
-                    hideTask = nil
                 }
-            } else if pull > 36 {
+            } else if delta > 28 {
                 withAnimation(.easeOut(duration: 0.25)) {
                     latched = true
                     progress = 1
                 }
-            } else {
-                progress = min(1, max(0, pull / 52))
             }
         }
     }
 }
 
 extension View {
-    /// Reports the detail page's overscroll pull
-    /// amount (positive pulling down past the top,
-    /// negative scrolled up) for the video-form
-    /// search reveal. Rest offset is the scroll
-    /// geometry's own top inset, never a captured
-    /// first frame (the GY resting-top capture could
-    /// latch a push-transition value the pull never
-    /// exceeded, so the bar never appeared).
+    /// Reports the detail page's raw overscroll
+    /// amount and whether a finger is interacting,
+    /// for the FO-threshold search reveal above.
+    /// The raw value is only ever compared against
+    /// the same touch's starting value.
     func alohaDetailSearchDrawer(enabled: Bool) -> some View {
         modifier(AlohaDetailPullReporter(enabled: enabled))
     }
@@ -9429,17 +9435,20 @@ extension View {
 
 private struct AlohaDetailPullReporter: ViewModifier {
     var enabled: Bool
-    @State private var pull: CGFloat = 0
+    @State private var signal = AlohaDetailPullSignal()
 
     func body(content: Content) -> some View {
         if enabled, #available(iOS 18, *) {
             content
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     -geometry.contentInsets.top - geometry.contentOffset.y
-                } action: { _, newPull in
-                    pull = newPull
+                } action: { _, raw in
+                    signal.raw = raw
                 }
-                .environment(\.alohaDetailPull, pull)
+                .onScrollPhaseChange { _, phase in
+                    signal.interacting = phase == .interacting
+                }
+                .environment(\.alohaDetailPull, signal)
         } else {
             content
         }
@@ -9458,11 +9467,10 @@ struct AlohaVideoSearchCapsule: View {
     /// In-page placeholder (在专辑中搜索 / 在歌单中搜索),
     /// never the global search prompt.
     var placeholderKey = "coda.searchInList"
-    /// Colour-theme accent (Jack 2026-12-26): the
-    /// frosted capsule carries the theme's tint and
-    /// hairline, not plain system material, so it
-    /// belongs to the page's theme in both schemes.
-    /// Form, size and reveal are the video's, unchanged.
+    /// Kept for call-site compatibility; the video
+    /// capsule is plain light frosted material with
+    /// no theme tint or hairline (Jack 2026-12-26:
+    /// 外观和风格与录屏完全不一样).
     var accent: Color = .secondary
 
     var body: some View {
@@ -9494,9 +9502,6 @@ struct AlohaVideoSearchCapsule: View {
         .padding(.horizontal, 16)
         .frame(height: 40)
         .background(.regularMaterial, in: Capsule())
-        .background(accent.opacity(0.10), in: Capsule())
-        .overlay(Capsule().strokeBorder(accent.opacity(0.22), lineWidth: 0.5))
-        .tint(accent)
         .disabled(disabled)
     }
 }
@@ -9642,7 +9647,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 AlohaVideoSearchCapsule(
                     text: filter, focused: $searchFocused,
                     disabled: searchDisabled,
-                    placeholderKey: searchPlaceholderKey,
+                    placeholderKey: "coda.search",
                     accent: accent)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
@@ -10588,9 +10593,7 @@ private struct AlohaPluginSongListPage: View {
                 AlohaVideoSearchCapsule(
                     text: $filter, focused: $searchFocused,
                     disabled: isLoading,
-                    placeholderKey: album != nil
-                        ? "coda.searchInAlbum"
-                        : "coda.searchInPlaylist",
+                    placeholderKey: "coda.search",
                     accent: settingsStore.settings.themeAccent)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
