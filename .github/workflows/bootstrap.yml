@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchIR-bootstrap.zip', 'batchIR-bootstrap.zip']
+    paths: ['**/batchIS-bootstrap.zip', 'batchIS-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchIR-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchIS-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -31,7 +31,7 @@ jobs:
           echo "1df93af9623e1d93ccbf7ac7a04b2eee77fb315b305a776e9f164850c11247a9  Sources/AlohaUI/AlohaAccounts.swift" | sha256sum -c -
           echo "691772a08f1500f07f00a1c20506448909a9f3c114bb0650f2630f427acda4a8  Sources/AlohaUI/AlohaAutoMix.swift" | sha256sum -c -
           echo "00c8fc7128cc8cb4f97e5fe66a266814652537eb5bc06b303dd5daf3ae1d0486  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
-          echo "61141853b8811a35b7270bde05f095ea56dce3eec8b27e6b5f378deab3b1bd32  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
+          echo "68beb7c4d500e600af8bd0b2e3582ea9777b1e1f6665429b9bba33bbcd4061bd  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
           echo "0d888b32444fd36c60f6d144329f6e9ead04c3c1222da3d0ff5279c3e050425d  Sources/AlohaUI/AlohaDrivePages.swift" | sha256sum -c -
           echo "c4a59d84cb7439869c63a82d2d8594fcdb7a72b85ccc09cc48c6bd27d2d4e51d  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
           echo "c2dd5ff424f8b7ac380a1176521fc1ec1d88de9254a84f6c54b393f8a1ab4d2f  Sources/AlohaUI/AlohaLibraryView.swift" | sha256sum -c -
@@ -76,7 +76,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "CoverTapBlockingLayers"
+          git commit -m "LaunchCrashRefreshNowRevert"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
