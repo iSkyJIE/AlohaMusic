@@ -9664,10 +9664,22 @@ actor AlohaYingxiaPainter {
         // its lower half"). Square/landscape art takes
         // Yingxia's Foot.short values (:57); tall
         // artist art keeps the poster foot.
+        // batchKE (Jack 2026-12-27 08:12 HST
+        // recording: 实色底色一直在，就不能把他
+        // 向下移吗): the whole foot -- blur and
+        // colour fade -- moves down ~0.14 of the
+        // picture height from Yingxia's Foot
+        // fractions (DiscoverArtwork.swift:57-58),
+        // so more cover shows and the solid ground
+        // starts lower. Title placeholder is
+        // unchanged. The dynamic foot moves by
+        // the same 0.14 (0.72 -> 0.86 below and
+        // AlohaMotionCover.swift artwork mask),
+        // one framework, one foot position.
         let shortFoot = decoded.width >= decoded.height
-        let blurTop = shortFoot ? 0.36 : 0.62
-        let blurBottom = shortFoot ? 0.14 : 0.38
-        let fadeTop = shortFoot ? 0.3 : 0.52
+        let blurTop = shortFoot ? 0.22 : 0.48
+        let blurBottom = shortFoot ? 0.06 : 0.24
+        let fadeTop = shortFoot ? 0.16 : 0.38
         let fadeBottom = shortFoot ? 0.0 : 0.015
         let image = CIImage(cgImage: decoded)
         let rect = image.extent
@@ -10026,6 +10038,48 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                       safeWidth, 1240)
             let heroHeight = width < 600 ? width * 1.5
                 : min(760, width * 0.7)
+            // Framework extends down (batchKG,
+            // Jack 2026-12-27 08:16 HST: 不是扩大
+            // 框架，是封面整比扩大时框架没有跟随
+            // 向下扩): the cover layers keep their
+            // uniform top-anchor pull scale, so a
+            // hero-height cover grows to
+            // heroHeight + pull; the framework
+            // itself is not scaled (KF's whole-
+            // container scale is reverted), its
+            // height extends down by the same pull
+            // so ground, foot mask and mirrored
+            // extension cover the enlarged cover
+            // and no ground colour is exposed.
+            let pull = max(0, -scrollY)
+            let frameHeight = heroHeight + pull
+            let pullScale = 1 + pull / max(heroHeight, 1)
+            // Scroll blur only (batchKI/KJ, Jack
+            // 2026-12-27 08:44 HST Apple Music
+            // artist-page recording, 08:46 HST:
+            // 透明不要，透明了显示一整块底色).
+            // Scrolling up the cover gradually
+            // blurs, pulling back down restores
+            // it sharp; static and dynamic alike.
+            // One progress drives both layers:
+            // blur radius grows to 24 over the
+            // first 0.55 hero heights while
+            // opacity stays 1 -- fading the cover
+            // out only exposed the whole sampled
+            // ground as one solid block. The
+            // still in artwork() below with the
+            // same formula. SwiftUI blur(radius:)
+            // is Apple's cover-art blur form
+            // (WWDC26 Compose advanced graphics
+            // effects with SwiftUI: blurred cover
+            // art, .blur(radius: 30)); radius is
+            // quantised to whole points so the
+            // layer does not re-blur on every
+            // sub-point scroll tick.
+            let scrollProgress = min(1, max(0,
+                scrollY / max(heroHeight * 0.55, 1)))
+            let coverBlur = (scrollProgress * 24)
+                .rounded()
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10058,7 +10112,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // above; JY's clear static fill left
                 // the white page showing at the foot).
                 (paint?.color ?? Color(white: 0.06))
-                    .frame(width: width, height: heroHeight)
+                    .frame(width: width, height: frameHeight)
                 if let paint {
                     artwork(paint, width: width,
                             heroHeight: heroHeight)
@@ -10071,11 +10125,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // artwork() is untouched and
                         // still governs pages with no
                         // dynamic cover.
+                        .scaleEffect(pullScale, anchor: .top)
                         .opacity(motionReady ? 0 : 1)
                         .animation(.easeInOut(duration: 0.35),
                                    value: motionReady)
                 }
-                if let motionQuery, scrollY < heroHeight * 0.35 {
+                // Mounted until the drifted cover
+                // leaves the top (batchKJ): with
+                // opacity held at 1, unmounting at
+                // 0.55 (batchKI's fade end) would
+                // pop the blurred cover away and
+                // expose the solid ground.
+                if let motionQuery, scrollY < heroHeight * 1.3 {
                     AlohaDetailMotionArtwork(
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
@@ -10085,11 +10146,36 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     }
                     .frame(width: width, height: heroHeight)
                     .clipped()
-                    // No foot overlay: the dynamic
-                    // layer's own mask fades to clear
-                    // into the sampled ground, the
-                    // #644 form (batchKA rollback;
-                    // JR's overlay is gone).
+                    .scaleEffect(pullScale, anchor: .top)
+                    // Foot fade drawn over the video
+                    // in the sampled colour, below
+                    // (batchKD, Jack 2026-12-27
+                    // 08:10 HST dynamic-cover
+                    // screenshot: art hard-cut at
+                    // the hero box bottom, solid
+                    // block below, no fade). The
+                    // dynamic layer's own gradient
+                    // mask (AlohaMotionCover.swift
+                    // artwork mask, 0.72 -> clear)
+                    // does not fade the video layer
+                    // on device, so the foot ended
+                    // opaque at the box bottom.
+                    // Yingxia's form draws the fade
+                    // over in the paint colour, not
+                    // masked (DiscoverArtwork.swift
+                    // :324-339: clear at 0.72, moved
+                    // down to 0.86 in batchKE (Jack
+                    // 2026-12-27 08:12 HST: 实色底色
+                    // 向下移), to
+                    // paint.color at the box foot);
+                    // the ground layer continues
+                    // that same colour below the
+                    // box, so no hard edge and no
+                    // solid block. The still needs
+                    // no overlay: its foot fade is
+                    // baked into the paint in this
+                    // same colour (batchKC), one
+                    // framework, one foot form.
                     // Same top-anchor pull scale as the
                     // still, so motion and painted cover
                     // stay registered while the search
@@ -10101,16 +10187,41 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // layer's original form, denominator
                     // heroHeight, anchor top
                     // (DiscoverArtwork.swift:318).
-                    .scaleEffect(
-                        1 + max(0, -scrollY)
-                            / max(heroHeight, 1),
-                        anchor: .top)
                     .offset(y: -max(0, scrollY) * 0.78)
-                    .opacity(max(0, 1 - max(0, scrollY) / (heroHeight * 0.35)))
+                    .blur(radius: coverBlur)
+                    .allowsHitTesting(false)
+                    // The foot fade over the video
+                    // (batchKD above), registered
+                    // with the dynamic layer: same
+                    // frame, pull scale, drift and
+                    // scroll fade, shown only once
+                    // the video is ready so the
+                    // still's baked foot is never
+                    // double-faded. Stops are
+                    // Yingxia's portrait foot
+                    // (DiscoverArtwork.swift:339)
+                    // moved down 0.72 -> 0.86
+                    // (batchKE above).
+                    LinearGradient(
+                        stops: [
+                            .init(color: (paint?.color
+                                          ?? Color(white: 0.06))
+                                      .opacity(0),
+                                  location: 0.86),
+                            .init(color: paint?.color
+                                      ?? Color(white: 0.06),
+                                  location: 1)],
+                        startPoint: .top, endPoint: .bottom)
+                    .frame(width: width, height: heroHeight)
+                    .scaleEffect(pullScale, anchor: .top)
+                    .offset(y: -max(0, scrollY) * 0.78)
+                    .opacity(motionReady ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.35),
+                               value: motionReady)
                     .allowsHitTesting(false)
                 }
             }
-            .frame(width: width, height: heroHeight,
+            .frame(width: width, height: frameHeight,
                    alignment: .top)
             // #603's approved form, restored: the
             // extension directly on the container,
@@ -10192,7 +10303,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // exposed band JI left), picture never
         // deforms, sides crop under the container
         // edges exactly as Yingxia's clipped box.
-        let pull = max(0, -scrollY)
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
             // Clip tall art overflow to its frame.
@@ -10204,11 +10314,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // continues that colour past the box
             // bottom, so the foot joins with no
             // hard edge and no overlay band.
-            .scaleEffect(1 + pull / max(heroHeight, 1),
-                         anchor: .top)
             .offset(y: -max(0, scrollY) * 0.78)
-            .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
-                            / (heroHeight * 0.55)))
+            // Same scroll blur as the dynamic
+            // layer (batchKI/KJ above): one
+            // progress, blur to 24 over 0.55 hero
+            // heights, opacity held at 1 so the
+            // ground never shows as a solid
+            // block; static and dynamic alike.
+            .blur(radius: (min(1, max(0, scrollY
+                / max(heroHeight * 0.55, 1))) * 24)
+                .rounded())
     }
 }
 

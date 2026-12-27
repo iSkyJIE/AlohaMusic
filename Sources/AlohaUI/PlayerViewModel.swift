@@ -859,6 +859,12 @@ public final class PlayerViewModel {
     /// refresh the same channel once, then switch to an
     /// untried one. Reset in `playCurrent`'s prologue.
     private var recovery = MusicRecovery()
+    /// Providers whose mounted stream died on this load.
+    /// Recovery's untried list is empty once every LX route
+    /// has raced, so giving up re-selects with these
+    /// excluded instead of stopping on the song (Jack
+    /// 2026-12-27: 播放失败不会选其他音源).
+    private var deadSourceProviders: Set<String> = []
     /// A dead YouTube item already retried on its other
     /// address form (HLS <-> progressive, plain mount with
     /// no cache tee) for this load.
@@ -2547,8 +2553,18 @@ public final class PlayerViewModel {
         let at = currentTime
         let previous = currentProbe
         cancelStartWatch()
-        switch recovery.next(failed: failed, untried: resolved.untried) {
+        deadSourceProviders.insert(failed.provider)
+        // -11828 is AVError.fileFormatNotRecognized: this
+        // channel's format cannot be opened, so refreshing
+        // the same channel only fails the same way.
+        let formatDead = (player.currentItem?.error as NSError?)?.code == -11828
+        switch recovery.next(failed: failed, untried: resolved.untried, skipRefresh: formatDead) {
         case .giveUp:
+            // Untried is empty once every LX route has raced
+            // and the winner died: re-select with every dead
+            // provider excluded, so another source gets the
+            // song before it is given up on.
+            if await fallbackReselect(track: track, at: at, run: run) { return }
             errorKey = deadItemDiagnostic()
             giveUpOnCurrentTrack()
         case .refresh(let candidate), .switchTo(let candidate):
@@ -2628,6 +2644,43 @@ public final class PlayerViewModel {
         await handleDeadItem(run: run)
     }
 
+    /// Recovery ran out of untried channels: select again
+    /// with every provider that already died on this load
+    /// excluded. Each round excludes at least one more
+    /// provider, so this ends; the cap only bounds a
+    /// pathological listing. False when no other source
+    /// can play the song — the caller then shows the
+    /// failure.
+    private func fallbackReselect(track: PlaylistTrack, at: Double, run: Int) async -> Bool {
+        guard deadSourceProviders.count <= 8 else { return false }
+        let settings = settingsStore?.settings ?? PluginSettings()
+        guard let resolver = resolver(for: settings) else { return false }
+        do {
+            let chosen = try await resolver.select(
+                trackIDs: track.allSongIDs,
+                track: track,
+                preference: effectiveQualityPreference(settings),
+                key: settings.key(for: "hyw"),
+                disabledProviders: settings.disabledChannels.union(deadSourceProviders),
+                preferSpatial: preferSpatialAudio)
+            guard playGeneration == run, isPlaying else { return true }
+            guard !deadSourceProviders.contains(chosen.candidate.provider) else { return false }
+            log("Dead item; re-selected from \(chosen.candidate.provider) excluding \(deadSourceProviders.sorted())")
+            recovery = MusicRecovery()
+            let resume: Double?
+            if at >= 1, let previous = currentProbe, let next = chosen.probe,
+               MusicRecovery.canContinue(at: at, from: previous, to: next) {
+                resume = at
+            } else { resume = nil }
+            startResolved(chosen, track: track, resumePosition: resume, run: run)
+            await refreshChannelAttempts()
+            return true
+        } catch {
+            guard playGeneration == run else { return true }
+            log("Fallback re-select failed: \(error)")
+            return false
+        }
+    }
 
     public func clearError() {
         errorKey = nil
@@ -3758,6 +3811,7 @@ public final class PlayerViewModel {
         currentResolved = nil
         currentDegraded = false
         recovery = MusicRecovery()
+        deadSourceProviders = []
         deadItemRetriedAlternate = false
         deadItemTriedMatching = false
         currentMountLabel = nil

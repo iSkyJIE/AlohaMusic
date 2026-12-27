@@ -284,9 +284,14 @@ public struct MusicRecovery: Sendable {
     private var refreshed: Set<String> = []
     public init(resolves: Int = 2) { resolvesLeft = resolves }
 
-    public mutating func next(failed: MusicCandidate, untried: [MusicCandidate]) -> Step {
+    public mutating func next(failed: MusicCandidate, untried: [MusicCandidate], skipRefresh: Bool = false) -> Step {
         guard resolvesLeft > 0 else { return .giveUp }
         resolvesLeft -= 1
+        // A format the player cannot open (AVError
+        // .fileFormatNotRecognized, -11828) does not change
+        // when the same channel is asked again: go straight
+        // to another channel (Jack 2026-12-27).
+        if skipRefresh { refreshed.insert(failed.id) }
         if !refreshed.contains(failed.id) { refreshed.insert(failed.id); return .refresh(failed) }
         if let next = untried.first(where: { !refreshed.contains($0.id) }) { refreshed.insert(next.id); return .switchTo(next) }
         return .giveUp

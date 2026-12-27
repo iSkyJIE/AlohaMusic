@@ -1427,7 +1427,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // Frosted transition into the page below
         // (Jack 2026-12-25 18:42 HST: 下面没有了
         // 毛玻璃过度): the artwork's bottom fades
-        // out over its last ~28% into the page's
+        // out over its last ~14% into the page's
         // own blurred-cover backdrop
         // (AlohaDetailArtworkBackground: blurred
         // cover at 0.22 over the average colour),
@@ -1446,12 +1446,15 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             if yingxiaBackgroundHeight == nil {
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.72),
+                    .init(color: .black, location: 0.86),
                     .init(color: .clear, location: 1)],
                     startPoint: .top, endPoint: .bottom)
             } else {
                 // Yingxia box: fade the dynamic cover's
-                // own foot (last 28% of the video's
+                // own foot (last 14% of the video's,
+                // batchKE moved the solid start down
+                // 0.72 -> 0.86, Jack 2026-12-27
+                // 08:12 HST)
                 // whole height inside the box) into the
                 // painted foot below it -- the bottom
                 // frosted transition, measured on the
@@ -1465,7 +1468,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 let foot = min(1, videoHeight / max(height, 1))
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
-                    .init(color: .black, location: foot * 0.72),
+                    .init(color: .black, location: foot * 0.86),
                     .init(color: .clear, location: foot),
                     .init(color: .clear, location: 1)],
                     startPoint: .top, endPoint: .bottom)
