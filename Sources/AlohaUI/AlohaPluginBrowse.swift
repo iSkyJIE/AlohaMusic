@@ -9684,16 +9684,21 @@ actor AlohaYingxiaPainter {
             "CIBlendWithMask",
             parameters: [kCIInputBackgroundImageKey: image,
                          kCIInputMaskImageKey: mask])
-        // Foot fades to transparent, never to a solid
-        // sampled colour (batchJY, Jack 2026-12-27
-        // 07:06 HST: 实色底色还在，去除不可以吗).
-        // The tint fade baked a solid band into the
-        // picture foot itself; masking the progressive
-        // blur out over clear lets the cover melt
-        // straight into the page ground behind it.
-        // Same fractions: opaque above fadeTop, clear
-        // at fadeBottom (CI y-up: white mask keeps the
-        // foreground, black takes the clear ground).
+        // Foot fades into the sampled colour
+        // (batchKC, Jack 2026-12-27 08:02 HST #652:
+        // 实色底色那里没移除，你把封面取色的去除
+        // 了 -- JY's transparent fade left the cover
+        // foot melting into the white page, a hard
+        // edge at the hero box bottom). Yingxia's
+        // form (DiscoverArtwork.swift:101-107): the
+        // fade gradient in the sampled colour is
+        // composited over the progressive blur, so
+        // the picture foot ends in its own colour
+        // and joins the same-colour ground below
+        // with no boundary. Same fractions: opaque
+        // picture above fadeTop, sampled colour at
+        // fadeBottom (CI y-up: white mask keeps the
+        // foreground, black takes the colour).
         let alphaMask = CIFilter(name: "CILinearGradient", parameters: [
             "inputPoint0": CIVector(x: 0, y: rect.height * fadeTop),
             "inputPoint1": CIVector(x: 0, y: rect.height * fadeBottom),
@@ -9703,8 +9708,10 @@ actor AlohaYingxiaPainter {
         let composited = progressive.applyingFilter(
             "CIBlendWithMask",
             parameters: [kCIInputBackgroundImageKey:
-                            CIImage(color: CIColor(red: 0, green: 0,
-                                                   blue: 0, alpha: 0))
+                            CIImage(color: CIColor(red: rgb.0,
+                                                   green: rgb.1,
+                                                   blue: rgb.2,
+                                                   alpha: 1))
                                 .cropped(to: rect),
                          kCIInputMaskImageKey: alphaMask])
         guard let result = context.createCGImage(composited, from: rect)
@@ -9874,41 +9881,32 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // rail, no mirrored copy), and the
             // background reader's geometry double-
             // subtracted the rail (windowMetrics).
-            // No solid ground layer (batchJY).
+            // Sampled-colour ground layer restored
+            // for every cover page (batchKC).
             ZStack(alignment: .topLeading) {
-                // No sampled-colour ground layer at
-                // all (batchJY, Jack 2026-12-27 07:06
-                // HST: 实色底色还在，不知道是不是跑
-                // 顶部那里了，去除不可以吗). The solid
-                // ground filled the window and showed
-                // as a solid band wherever the cover
-                // did not reach -- foot, top on pull.
-                // Removed: the cover and its foot fade
-                // meet the page ground behind this
-                // stack directly, nothing solid in
-                // between. #603's approved mirror had
-                // no page background either, so the
-                // extension copies are unaffected.
-                // Dynamic cover rolled back to the
-                // #644 form (batchKA, Jack 2026-12-27
-                // 07:11 HST: 动态封面也破坏了，回退
-                // 上一版): when the dynamic cover is
-                // ready, the sampled-colour ground
-                // returns exactly as #644 had it --
-                // first layer of this stack, filling
-                // the window under the rail, the
-                // dynamic layer's clear foot fade
-                // melting into it. JR's footFade
-                // overlay over the dynamic layer and
-                // JY's ground removal are both gone
-                // for the dynamic form; a static-only
-                // page keeps JY's no-solid-ground
-                // form and the painter's transparent
-                // foot fade.
-                if motionReady {
-                    (paint?.color ?? Color(white: 0.06))
-                        .ignoresSafeArea()
-                }
+                // Sampled-colour ground, whole window,
+                // static and dynamic alike (batchKC,
+                // Jack 2026-12-27 08:02 HST #652:
+                // 你把封面取色的去除了). JY removed
+                // this layer and KA restored it only
+                // once the dynamic cover was ready, so
+                // a static page's foot fade melted
+                // into the white page ground and the
+                // hero box bottom cut a hard edge
+                // across it. Yingxia's form
+                // (DiscoverArtwork.swift:281: paint
+                // colour as the backdrop ground, :8
+                // the picture merges into its own
+                // colour so background and scrolling
+                // shelves join): the ground fills the
+                // whole window under the rail, the
+                // baked foot fade ends in this same
+                // colour, and below the hero box the
+                // ground continues -- no solid band,
+                // no hard edge, title and list ride
+                // on the cover's own colour.
+                (paint?.color ?? Color(white: 0.06))
+                    .ignoresSafeArea()
                 // Backdrop top-flush always (batchJX):
                 // it extends under the revealed search
                 // bar, never offset down leaving a
@@ -10051,21 +10049,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // (backgroundExtensionEffect():
                 // copies placed around the view on
                 // any edge with available safe area),
-                // so a clear placeholder fills the box
-                // from frame one (batchJY: solid fill
-                // removed with the ground layer; the
-                // placeholder keeps the container
-                // non-empty for the extension exactly
-                // as the solid did) and the identity
+                // so the sampled ground fills the box
+                // from frame one and the identity
                 // below re-registers the extension
                 // once the paint lands.
-                // Container fill: #644's sampled
-                // ground once the dynamic cover is
-                // ready (batchKA rollback above),
-                // clear for static-only pages (JY).
-                (motionReady
-                    ? (paint?.color ?? Color(white: 0.06))
-                    : Color.clear)
+                // Container fill: the sampled ground,
+                // static and dynamic alike (batchKC
+                // above; JY's clear static fill left
+                // the white page showing at the foot).
+                (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: heroHeight)
                 if let paint {
                     artwork(paint, width: width,
@@ -10206,13 +10198,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // Clip tall art overflow to its frame.
             .clipped()
             .frame(width: width, height: heroHeight, alignment: .top)
-            // No solid foot overlay (batchJY): the
-            // painter bakes the foot fade to
-            // transparent now, so the picture melts
-            // into the page ground; JR's sampled-
-            // colour overlay held solid to the box
-            // foot and was the band Jack asked to
-            // remove (2026-12-27 07:06 HST).
+            // No foot overlay: the painter bakes
+            // the foot fade into the sampled colour
+            // (batchKC above) and the ground layer
+            // continues that colour past the box
+            // bottom, so the foot joins with no
+            // hard edge and no overlay band.
             .scaleEffect(1 + pull / max(heroHeight, 1),
                          anchor: .top)
             .offset(y: -max(0, scrollY) * 0.78)
