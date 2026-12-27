@@ -762,9 +762,9 @@ enum AlohaYouTubePlugin {
         return songs.map { song in
             PlaylistTrack(videoId: song.id, title: song.title,
                           artist: song.artists.isEmpty ? nil : song.artists,
-                          album: song.album.isEmpty ? nil : song.album,
                           durationSeconds: song.duration > 0 ? song.duration : nil,
-                          coverURLString: song.coverURL?.absoluteString, source: .youtube)
+                          coverURLString: song.coverURL?.absoluteString, source: .youtube,
+                          album: song.album.isEmpty ? nil : song.album)
         }
     }
 
@@ -835,9 +835,9 @@ enum AlohaYouTubePlugin {
             tracks: songs.map { song in
                 PlaylistTrack(videoId: song.id, title: song.title,
                               artist: song.artists.isEmpty ? nil : song.artists,
-                              album: song.album.isEmpty ? nil : song.album,
                               durationSeconds: song.duration > 0 ? song.duration : nil,
-                              coverURLString: song.coverURL?.absoluteString, source: .youtube)
+                              coverURLString: song.coverURL?.absoluteString, source: .youtube,
+                              album: song.album.isEmpty ? nil : song.album)
             })
     }
 }
