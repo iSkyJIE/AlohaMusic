@@ -8,6 +8,54 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
+/// One switch for every animated-artwork surface
+/// (Jack 2026-12-26 23:19 HST: 一个开关全打开,
+/// 现在分3个 — detail header, immersive player,
+/// lock screen). The single key is the former
+/// master `aloha.motionCoverEnabled`, default on;
+/// the old lock/detail keys migrate once: any of
+/// the three ever on (an unset key showed on in
+/// Settings, so it counts as on) keeps the merged
+/// switch on, only all three explicitly off turns
+/// it off. Old keys are removed so turning the
+/// single switch off later cannot be undone by a
+/// stale lock/detail value.
+enum AlohaMotionCoverSwitch {
+    static let key = "aloha.motionCoverEnabled"
+    private static let migratedKey =
+        "aloha.motionCoverSingleSwitchMigrated"
+    private static let legacyKeys = [
+        "aloha.lockMotionCoverEnabled",
+        "aloha.detailMotionCoversEnabled",
+    ]
+
+    static func migrateIfNeeded(
+        _ defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: migratedKey)
+        else { return }
+        let values = ([key] + legacyKeys).map {
+            defaults.object(forKey: $0) as? Bool
+        }
+        // On unless every old switch was explicitly
+        // turned off.
+        let merged = !values.allSatisfy { $0 == false }
+        defaults.set(merged, forKey: key)
+        for legacy in legacyKeys {
+            defaults.removeObject(forKey: legacy)
+        }
+        defaults.set(true, forKey: migratedKey)
+    }
+
+    /// Synchronous read for non-view callers;
+    /// migrates first, default on (`object ?? true`,
+    /// matching Settings @AppStorage = true).
+    static var isEnabled: Bool {
+        migrateIfNeeded()
+        return UserDefaults.standard.object(
+            forKey: key) as? Bool ?? true
+    }
+}
+
 
 /// Reads the data Apple Music's public web pages embed for their own rendering
 /// (`serialized-server-data`). No account or developer token is involved. The
@@ -298,6 +346,7 @@ enum AlohaMotionCoverMatcher {
         }
     }
     static func find(_ track: PlaylistTrack,
+                     preferTall: Bool = false,
                      searchPage: @Sendable (String) async throws -> String,
                      albumPage: @Sendable (String) async throws -> String) async throws -> Outcome {
         guard let artist = track.artist, !artist.isEmpty else { return .unmatched }
@@ -313,7 +362,16 @@ enum AlohaMotionCoverMatcher {
                 // safe-area square, never cropped (Jack
                 // 2026-12-25 17:33 HST); tall is fallback
                 // and is shown whole (aspect-fit).
-                if let p = album.squareVideo ?? album.tallVideo { return .video(albumID: album.id, playlist: p) }
+                // Lock screen reverses it: Apple,
+                // "Providing animated artwork for media
+                // items" — supply the variant matching
+                // the supported key; the tall 3x4 cut
+                // is the lock-screen form, square 1x1
+                // alone may never engage there.
+                let p = preferTall
+                    ? (album.tallVideo ?? album.squareVideo)
+                    : (album.squareVideo ?? album.tallVideo)
+                if let p { return .video(albumID: album.id, playlist: p) }
             }
             return nil
         }
@@ -375,6 +433,30 @@ final class AlohaMotionCoverStore {
            Date().timeIntervalSince(e.checkedAt) < (e.matched ? 7 * 86_400 : 86_400) { return nil }
         if let task = inflight[k] { return await task.value }
         let task = Task<URL?, Never> { [weak self] in await self?.load(t, key: k) }
+        inflight[k] = task
+        defer { inflight[k] = nil }
+        return await task.value
+    }
+    /// Lock-screen cut: tall 3x4 first (Apple animated
+    /// artwork keys), cached separately from the square
+    /// detail cut so neither overwrites the other.
+    private static func lockKey(_ t: PlaylistTrack) -> String? {
+        key(t).map { "lock|" + $0 }
+    }
+    func cachedLock(for t: PlaylistTrack) -> URL? {
+        guard let k = Self.lockKey(t), let f = entries[k]?.file else { return nil }
+        let u = directory.appendingPathComponent(f)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+    func lockVideo(for t: PlaylistTrack) async -> URL? {
+        if let u = cachedLock(for: t) { return u }
+        guard let k = Self.lockKey(t) else { return nil }
+        if let e = entries[k], e.file == nil,
+           Date().timeIntervalSince(e.checkedAt) < (e.matched ? 7 * 86_400 : 86_400) { return nil }
+        if let task = inflight[k] { return await task.value }
+        let task = Task<URL?, Never> { [weak self] in
+            await self?.load(t, key: k, preferTall: true)
+        }
         inflight[k] = task
         defer { inflight[k] = nil }
         return await task.value
@@ -582,14 +664,16 @@ final class AlohaMotionCoverStore {
         return token
     }
 
-    private func load(_ t: PlaylistTrack, key: String) async -> URL? {
+    private func load(_ t: PlaylistTrack, key: String,
+                      preferTall: Bool = false) async -> URL? {
         do {
             let outcome = try await AlohaMotionCoverMatcher.find(t,
+                preferTall: preferTall,
                 searchPage: { [weak self] term in try await self?.page("search", query: [URLQueryItem(name: "term", value: term)]) ?? "" },
                 albumPage: { [weak self] id in try await self?.page("album/\(id)") ?? "" })
             switch outcome {
             case .video(let albumID, let playlist):
-                let name = "\(albumID).mp4"
+                let name = preferTall ? "\(albumID)-tall.mp4" : "\(albumID).mp4"
                 let dest = directory.appendingPathComponent(name)
                 if !FileManager.default.fileExists(atPath: dest.path) {
                     try await download(playlist, to: dest)
@@ -802,8 +886,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = false
-    @AppStorage("aloha.detailMotionCoversEnabled") private var detailEnabled = true
+    @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = true
 
     init(query: AlohaDetailMotionQuery, coverURL: URL?,
          pageWidth: CGFloat,
@@ -823,11 +906,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // the synchronous readings available here;
         // the task below re-checks with the live
         // environment values.
-        let defaults = UserDefaults.standard
-        let detailOn = defaults.object(
-            forKey: "aloha.detailMotionCoversEnabled") as? Bool ?? true
-        let enabled = defaults.bool(forKey: "aloha.motionCoverEnabled")
-            && detailOn
+        let enabled = AlohaMotionCoverSwitch.isEnabled
             && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !UIAccessibility.isReduceMotionEnabled
         if enabled,
@@ -841,7 +920,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     }
 
     private var fetchEnabled: Bool {
-        motionEnabled && detailEnabled
+        motionEnabled
             && !ProcessInfo.processInfo.isLowPowerModeEnabled && !reduceMotion
     }
 

@@ -6658,8 +6658,10 @@ public final class PlayerViewModel {
         // file only, preview = first frame. iOS 17-25 keep
         // the static 1024 artwork above.
         if #available(iOS 26.0, *),
-           UserDefaults.standard.bool(forKey: "aloha.motionCoverEnabled"),
-           UserDefaults.standard.object(forKey: "aloha.lockMotionCoverEnabled") as? Bool ?? true,
+           // Default matches Settings @AppStorage = true;
+           // bool(forKey:) read false until first toggle,
+           // so the switch showed on while lock stayed off.
+           AlohaMotionCoverSwitch.isEnabled,
            !ProcessInfo.processInfo.isLowPowerModeEnabled,
            !UIAccessibility.isReduceMotionEnabled {
             if let (key, animated) = lockMotionArtwork(for: track),
@@ -7439,21 +7441,29 @@ public final class PlayerViewModel {
     private func lockMotionArtwork(
         for track: PlaylistTrack
     ) -> (String, MPMediaItemAnimatedArtwork)? {
-        let id = "\(track.artist ?? "")|\(track.album ?? track.title)"
+        let baseID = "\(track.artist ?? "")|\(track.album ?? track.title)"
+        // Tall 3x4 cut first: extraction prefers square
+        // for detail, and supplying only 1x1 left the
+        // lock screen on static artwork (Jack #636).
+        // Square cache is interim only; still fetch tall.
+        let tall = AlohaMotionCoverStore.shared.cachedLock(for: track)
+        if tall == nil, lockMotionAttempted.insert(baseID).inserted {
+            Task { [weak self] in
+                let got = await AlohaMotionCoverStore.shared.lockVideo(for: track)
+                if got == nil { self?.lockMotionAttempted.remove(baseID) }
+                self?.updateNowPlaying()
+            }
+        }
+        guard let video = tall
+            ?? AlohaMotionCoverStore.shared.cached(for: track) else {
+            return nil
+        }
+        // Cache per cut file, so tall landing replaces
+        // the interim square instead of hitting its entry.
+        let id = baseID + "|" + video.lastPathComponent
         if let cached = lockMotionCache[id] as? MPMediaItemAnimatedArtwork,
            let key = lockMotionKeys[id] {
             return (key, cached)
-        }
-        guard let video = AlohaMotionCoverStore.shared.cached(for: track) else {
-            // Fetch once; when it lands, republish Now Playing.
-            if lockMotionAttempted.insert(id).inserted {
-                Task { [weak self] in
-                    let got = await AlohaMotionCoverStore.shared.video(for: track)
-                    if got == nil { self?.lockMotionAttempted.remove(id) }
-                    self?.updateNowPlaying()
-                }
-            }
-            return nil
         }
         guard let preview = lockMotionPreview[id] else {
             if lockMotionAttempted.insert("preview|" + id).inserted {

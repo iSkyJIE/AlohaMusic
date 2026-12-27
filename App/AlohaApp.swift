@@ -29,6 +29,7 @@ struct AlohaApp: App {
     @StateObject private var model = AppModel()
 
     init() {
+        AlohaMotionCoverSwitch.migrateIfNeeded()
         Self.makeFilesDownloadsFolder()
     }
 

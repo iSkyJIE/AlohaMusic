@@ -167,7 +167,9 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// `prepareHostNowPlaying`).
     @Published private(set) var sharedViewModel: AlohaViewModel?
 
-    public init() {}
+    public init() {
+        AlohaMotionCoverSwitch.migrateIfNeeded()
+    }
 
     /// Host Now Playing provider state (1.0.19–1.0.20): the
     /// subject deliberately stays `false` — the host's

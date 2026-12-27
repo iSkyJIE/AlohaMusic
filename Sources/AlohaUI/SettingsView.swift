@@ -1441,8 +1441,6 @@ struct SettingsView: View {
     // MARK: - 2. Player style
 
     @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = true
-    @AppStorage("aloha.lockMotionCoverEnabled") private var lockMotionCoverEnabled = true
-    @AppStorage("aloha.detailMotionCoversEnabled") private var detailMotionCoversEnabled = true
 
     /// Coda SettingsView motion cover
     /// (0.1.7): toggle + detail + footer, phone only in
@@ -1450,6 +1448,10 @@ struct SettingsView: View {
     /// immersive portrait large artwork.
     private var motionCoverSection: some View {
         Section {
+            // Single switch (Jack 2026-12-26): fold
+            // the old lock/detail keys in before the
+            // toggle reads the merged value.
+            let _ = AlohaMotionCoverSwitch.migrateIfNeeded()
             Toggle(isOn: $motionCoverEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L.string("settings.motionCover.title"))
@@ -1458,25 +1460,6 @@ struct SettingsView: View {
                 }
             }
             .accessibilityIdentifier("settings.motionCover")
-            Toggle(isOn: $lockMotionCoverEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L.string("settings.motionCover.lock.title"))
-                    Text(L.string("settings.motionCover.lock.detail"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .disabled(!motionCoverEnabled)
-            .accessibilityIdentifier("settings.motionCover.lock")
-            // 91vrvd/Coda SettingsView.swift:691-696 detail toggle, default on.
-            Toggle(isOn: $detailMotionCoversEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L.string("settings.motionCover.detailPage.title"))
-                    Text(L.string("settings.motionCover.detailPage.detail"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .disabled(!motionCoverEnabled)
-            .accessibilityIdentifier("settings.motionCover.detailPage")
         } footer: {
             Text(L.string("settings.motionCover.note"))
         }
