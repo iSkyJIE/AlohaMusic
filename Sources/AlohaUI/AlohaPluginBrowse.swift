@@ -9757,17 +9757,24 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     @State private var paint: AlohaYingxiaPaint?
     @State private var scrollY: CGFloat = 0
     /// Search-drawer inset growth (batchJU, Jack
-    /// 2026-12-27 04:39 HST): revealing the system
-    /// search drawer grows the scroll view's top
-    /// content inset, pushing the scrolling title
-    /// down by that amount, while this backdrop
-    /// sits outside the scroll content and stayed
-    /// put -- a large empty band opened between
-    /// the cover foot and the title. The backdrop
-    /// follows the inset growth so the whole page
-    /// (search bar above the cover, cover, title)
-    /// moves down together, Apple Music's drawer
-    /// form, and the cover-foot-to-title gap is
+    /// 2026-12-27 04:39 HST; corrected batchJX
+    /// 07:04 HST): revealing the system search
+    /// drawer grows the scroll view's top content
+    /// inset, pushing the scrolling title down by
+    /// that amount -- a large empty band opened
+    /// between the cover foot and the title. JU
+    /// offset the backdrop down by the growth,
+    /// which exposed a solid sampled-colour band
+    /// above the cover top and pushed the whole
+    /// page down (Jack #650: 下拉顶部露出来把整页
+    /// 顶下去; the search bar itself is fine and
+    /// its hiding is untouched). Instead the
+    /// backdrop stays top-flush, extending under
+    /// the revealed search bar with no solid band,
+    /// and the scroll content counter-offsets by
+    /// the growth: the inset push and the counter-
+    /// offset cancel, the title tracks the finger
+    /// only, and the cover-foot-to-title gap is
     /// constant. Baseline is the smallest inset
     /// seen (drawer hidden); growth above it is
     /// the drawer's.
@@ -9822,9 +9829,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // container here, copies above it.
                 (paint?.color ?? Color(white: 0.06))
                     .ignoresSafeArea()
+                // Backdrop top-flush always (batchJX):
+                // it extends under the revealed search
+                // bar, never offset down leaving a
+                // solid band above the cover. The
+                // content counter-offsets the drawer
+                // inset growth instead (see
+                // searchInsetDelta above).
                 backdrop
-                    .offset(y: searchInsetDelta)
                 content
+                    .offset(y: -searchInsetDelta)
             }
             .ignoresSafeArea(edges: .top)
                 .environment(\.colorScheme,
