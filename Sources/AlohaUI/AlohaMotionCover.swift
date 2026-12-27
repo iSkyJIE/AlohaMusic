@@ -776,10 +776,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
 
     init(query: AlohaDetailMotionQuery, coverURL: URL?,
          pageWidth: CGFloat,
+         yingxiaBackgroundHeight: CGFloat? = nil,
          @ViewBuilder content: @escaping () -> Content) {
         self.query = query
         self.coverURL = coverURL
         self.pageWidth = pageWidth
+        self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
         self.content = content
         // Seed a cached dynamic cover before the
         // first frame, aspect included, so entry
