@@ -9945,8 +9945,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // the still, so motion and painted
                     // cover stay registered while the
                     // search capsule reveals over them.
+                    // Vertical-only stretch (batchJN):
+                    // top stays flush, foot travels
+                    // heroHeight -> heroHeight + pull
+                    // with the title, width never
+                    // grows so no side crop.
                     .scaleEffect(
-                        1 + max(0, -scrollY)
+                        x: 1,
+                        y: 1 + max(0, -scrollY)
                             / max(heroHeight, 1),
                         anchor: .top)
                     .offset(y: -max(0, scrollY) * 0.78)
@@ -10023,52 +10029,33 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // box (square/landscape), filling the box
         // height when taller (tall artist art).
         let pictureHeight = min(heroHeight, width / aspect)
-        // Pull moves the whole picture down with
-        // the page, never zooms it (batchJI, Jack
-        // 2026-12-27 01:18 HST #641 recording:
-        // static album page pulling down enlarged
-        // the cover and cropped its side lettering
-        // -- ON/LAS/RU -- while the title dropped
-        // leaving a ground-colour gap; the dynamic
-        // page had no such problem). The uniform
-        // top-anchor scaleEffect here (Yingxia
-        // DiscoverArtwork.swift:318 fitByWidth,
-        // denominator pictureHeight since batchJD)
-        // grows the picture sideways past the safe
-        // width, so both edges crop, and the foot
-        // still lagged the title once the search
-        // drawer inset joined the pull. Offsetting
-        // by the full overscroll keeps every edge,
-        // the foot travels exactly with the title
-        // below it (no gap), and the revealed band
-        // above the picture is the ground colour
-        // the search capsule appears over -- the
-        // whole page moving down, as Jack settled
-        // the search reveal. Scroll-up drift 0.78
-        // unchanged.
+        // Pull geometry (batchJN, Jack 2026-12-27
+        // 02:54 HST #644: JI's whole-picture offset
+        // exposed a ground band above the cover and
+        // a huge gap before the title, dynamic page
+        // broken too; JJ's unclipped foot travelled
+        // past the box). Vertical-only stretch from
+        // the top anchor, same form as the dynamic
+        // layer: cover top = 0 always (no exposed
+        // band), cover foot = pictureHeight + pull
+        // (scale y = 1 + pull/pictureHeight), title
+        // top = placeholder + pull -- foot and
+        // title travel together, gap constant, no
+        // empty area; width unchanged, no side
+        // crop (JI's complaint was the uniform
+        // scale growing sideways). Yingxia
+        // DiscoverArtwork.swift:318-341 stretches
+        // from the top edge staying put, fade
+        // reaching solid before the foot.
         let pull = max(0, -scrollY)
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
-            // Clip the picture to its own frame only
-            // (tall art scaledToFill overflows it),
-            // never to the hero box below: batchJI's
-            // pull offset moves picture and mask down
-            // together, but the box clip cut both at
-            // the resting box bottom, so the solid
-            // foot stayed behind as a hard edge under
-            // the travelling cover (batchJJ, Jack
-            // 2026-12-27 01:20 HST artist screenshot:
-            // 封面下实色块没跟随下移). Unclipped, the
-            // fade and its solid foot travel with the
-            // picture past the box bottom and melt
-            // into the same-colour page ground --
-            // Yingxia's invariant (DiscoverArtwork
-            // .swift:330-341) that the fade reaches
-            // solid before any edge, kept here by
-            // letting the foot move instead of
-            // pinning the gradient to the box.
+            // Clip tall art overflow to its frame.
             .clipped()
-            .offset(y: pull - max(0, scrollY) * 0.78)
+            .scaleEffect(x: 1,
+                         y: 1 + pull / max(pictureHeight, 1),
+                         anchor: .top)
+            .offset(y: -max(0, scrollY) * 0.78)
             .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
                             / (heroHeight * 0.55)))
             .frame(width: width, height: heroHeight, alignment: .top)
@@ -10076,19 +10063,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 let foot = min(1, pictureHeight / max(heroHeight, 1))
                 // foot == 1 for tall art filling the
                 // box: fade runs to the box bottom.
-                // The mask takes the picture's own
-                // pull offset and scroll drift
-                // (batchJH, Jack 2026-12-27 00:39
-                // HST: 下拉时蒙板不会下移、被固定
-                // 了; batchJI: offset, not the zoom
-                // scale, matching the picture above):
-                // the fade end stays on the travelling
-                // foot, and the solid below it paints
-                // past the box bottom with it (batchJJ,
-                // all detail pages share this backdrop:
-                // singer/album/playlist alike) -- no
-                // box clip here either, or the solid
-                // block is cut at the resting edge.
                 LinearGradient(
                     stops: Self.footFade(
                         paint.color,
@@ -10097,7 +10071,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             : foot * 0.72,
                         to: foot),
                     startPoint: .top, endPoint: .bottom)
-                    .offset(y: pull - max(0, scrollY) * 0.78)
+                    // Mask stretches with the picture
+                    // (batchJH mask follows pull, batchJN
+                    // vertical form): fade end at
+                    // pictureHeight + pull, on the foot.
+                    .scaleEffect(x: 1,
+                                 y: 1 + pull / max(pictureHeight, 1),
+                                 anchor: .top)
+                    .offset(y: -max(0, scrollY) * 0.78)
             }
     }
 
