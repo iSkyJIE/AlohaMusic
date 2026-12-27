@@ -414,7 +414,7 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
     private var interleaved = true
     private var ring = [Float](repeating: 0, count: fftSize)
     private var ringFill = 0
-    private var blockSkip = 1
+    private var blockSkip = 3
     private var blockCounter = 0
     private var window = [Float](repeating: 0, count: fftSize)
     private var mono = [Float](repeating: 0, count: fftSize)
@@ -501,7 +501,16 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
             sampleRate = rate
             channelCount = channels
             interleaved = inter
-            blockSkip = sampleRate > 60_000 ? max(1, Int((sampleRate / 48_000).rounded())) : 1
+            // Heat (Jack 2026-12-27 播音乐发热更厉害): a
+            // 512-sample hop at 44.1 kHz ran the full FFT +
+            // band/onset fold 86x a second, while the only
+            // consumer (the fluid background) draws at
+            // 30 fps. Analyzing every third hop (~29/s at
+            // 44.1/48 kHz, scaled by rate) feeds the same
+            // 30 fps draw; `analyze(hops:)` already scales
+            // its attack/release/onset dt by the hop count,
+            // so levels and pulses keep their timing.
+            blockSkip = max(3, Int((sampleRate / 16_000).rounded()))
             resetState()
         }
     }
@@ -859,7 +868,7 @@ final class AlohaHLSFluidFeeder: @unchecked Sendable {
             // that, and the catch-up budget covers it.
             let still = lastNow != nil && lastNow == item.currentTime().seconds
             lastNow = item.currentTime().seconds
-            try? await Task.sleep(for: .milliseconds(still ? 500 : 40))
+            try? await Task.sleep(for: .milliseconds(still ? 500 : 80))
         }
     }
 

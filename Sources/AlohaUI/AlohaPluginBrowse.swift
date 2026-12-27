@@ -1805,7 +1805,13 @@ struct AlohaPluginPlaylistCard: View {
     var zoomNamespace: Namespace.ID?
 
     private var radius: CGFloat {
-        hasBadge || codaCover ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
+        // Jack 2026-12-27: 推荐/探索 shelf covers take the
+        // music-page shelf size (148, MusicBrowseView.swift:150);
+        // the Coda radius 22 at 178 scales with the cover
+        // (148 -> 18.3, music shelf 148 x 0.12 = 17.76), capped
+        // so 178/grid cards keep 22 exactly.
+        hasBadge || codaCover ? min(22, (width ?? 178) * 22 / 178)
+            : width.map { max(4, $0 * 0.12) } ?? 12
     }
     /// Plugin playCount, kept in data by AlohaPluginModels
     /// (PluginModels.swift:63; Coda PlaylistSummary.playCount
@@ -5107,7 +5113,7 @@ struct AlohaRecommendView: View {
                                 ? playlist.data[AlohaPluginModels.copywriterKey]?.string
                                     ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
                                 : nil,
-                            width: 178, showsPlayCount: true, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
+                            width: 148, showsPlayCount: true, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                     }
                     .buttonStyle(.plain)
                     .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -5131,7 +5137,7 @@ struct AlohaRecommendView: View {
                                 id: album.id, title: album.title, coverURL: album.coverURL,
                                 trackCount: album.trackCount ?? 0, ownerID: nil,
                                 isOwned: nil, isSubscribed: nil, data: [:], provider: album.provider),
-                            subtitle: album.artistName, width: 178, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
+                            subtitle: album.artistName, width: 148, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
                     }
                     .buttonStyle(.plain)
                     .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -5162,6 +5168,8 @@ struct AlohaRecommendView: View {
     /// HomeCoverShelf (HomeCoverShelf.swift:4-27): two rows,
     /// column-major, LazyHStack spacing component=16, column
     /// VStack spacing group=24, inset inside the scroller.
+    /// Cover 148 = music-page shelf size (Jack 2026-12-27,
+    /// MusicBrowseView.swift:150), not Coda cardSize 178.
     private func coverShelf<Card: View>(count: Int,
                                         @ViewBuilder card: @escaping (Int) -> Card) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -5633,14 +5641,14 @@ private struct AlohaExploreHeader: View {
 /// spacing small=8, column spacing group=24.
 private struct AlohaExploreSkeletonColumn: View {
     var rows = 2
-    var width: CGFloat = 178
+    var width: CGFloat = 148
     var accent: Color = .secondary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             ForEach(0..<rows, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 8) {
-                    AlohaExploreSkeletonShape(cornerRadius: 22, accent: accent)
+                    AlohaExploreSkeletonShape(cornerRadius: min(22, width * 22 / 178), accent: accent)
                         .frame(width: width, height: width)
                     AlohaExploreSkeletonShape(accent: accent)
                         .frame(width: width * 0.8, height: 16)
@@ -7431,7 +7439,7 @@ struct AlohaExploreView: View {
                                                         .filter { !$0.isEmpty }
                                                         .joined(separator: " · ")
                                                     : hit.artistName,
-                                                width: 178,
+                                                width: 148,
                                                 badgePlatform: scopeProvider.isEmpty ? hit.badgePlatform : nil,
                                                 badgeProvider: scopeProvider.isEmpty && hit.badgePlatform == nil
                                                     ? hit.provider : nil,
@@ -7457,7 +7465,7 @@ struct AlohaExploreView: View {
                                     ForEach(playlistHits) { hit in
                                         NavigationLink(value: hit.route) {
                                             AlohaPluginPlaylistCard(
-                                                playlist: hit.cardPlaylist, width: 178,
+                                                playlist: hit.cardPlaylist, width: 148,
                                                 badgePlatform: scopeProvider.isEmpty ? hit.badgePlatform : nil,
                                                 badgeProvider: scopeProvider.isEmpty && hit.badgePlatform == nil
                                                     ? hit.provider : nil,
@@ -7994,7 +8002,8 @@ private struct AlohaExploreToplists: View {
 /// One category shelf (ExploreShelves.swift:54-106):
 /// headerSpacing=16, header minHeight 44, two-row cover
 /// shelf (LazyHStack spacing component=16, column VStack
-/// spacing group=24), cardWidth coverSize=178, inset
+/// spacing group=24), cardWidth 148 (music-page shelf size,
+/// Jack 2026-12-27; Coda coverSize=178), inset
 /// adaptive. Auto loadMore only hasMore && !isLoading &&
 /// error == nil (HorizontalPagingScrollView.swift:84-129);
 /// the error button retries by hand.
@@ -8043,7 +8052,7 @@ private struct AlohaExploreCategoryShelf: View {
                             // 101-107) is only for a column
                             // appended after content, which the
                             // stack spacing already gives.
-                            AlohaExploreSkeletonColumn(rows: 2, width: 178, accent: accent)
+                            AlohaExploreSkeletonColumn(rows: 2, width: 148, accent: accent)
                         }
                         ForEach(0..<((model.items.count + 1) / 2), id: \.self) { column in
                             VStack(alignment: .leading, spacing: 24) {
@@ -8053,7 +8062,7 @@ private struct AlohaExploreCategoryShelf: View {
                                     NavigationLink(value: AlohaBrowseRoute.playlist(
                                         item.playlist, provider: item.platform.provider, current: .explore)) {
                                         AlohaPluginPlaylistCard(playlist: item.playlist,
-                                                                width: 178,
+                                                                width: 148,
                                                                 badgePlatform: item.platform, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: item.platform.provider, id: item.playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                                     }
                                     .buttonStyle(AlohaExplorePressStyle())
@@ -8075,7 +8084,7 @@ private struct AlohaExploreCategoryShelf: View {
                             }
                         }
                         if model.isLoading, !model.items.isEmpty {
-                            AlohaExploreSkeletonColumn(rows: 2, width: 178, accent: accent)
+                            AlohaExploreSkeletonColumn(rows: 2, width: 148, accent: accent)
                         } else if model.errorMessage != nil, !model.items.isEmpty {
                             Button(L.string("coda.loadMoreFailed")) {
                                 Task { await model.loadMore(category) }
@@ -8173,7 +8182,8 @@ struct AlohaExploreCategoryView: View {
 /// 排行榜 page (ExploreView.swift:3-55): LazyVStack spacing
 /// sectionSpacing=32, top inset, per platform
 /// headerSpacing=16, section header (mark 24, minHeight 36)
-/// opening the platform page, two-row shelf card 178
+/// opening the platform page, two-row shelf card 148
+/// (music-page shelf size, Jack 2026-12-27; Coda 178)
 /// radius 22. Shared AlohaToplistsModel.
 struct AlohaToplistsView: View {
     let platforms: [AlohaScriptPlatform]
@@ -8235,7 +8245,7 @@ struct AlohaToplistsView: View {
                                                     // updateFrequency (not carried
                                                     // by plugin playlists), no badge.
                                                     AlohaPluginPlaylistCard(playlist: charts[index],
-                                                                            width: 178,
+                                                                            width: 148,
                                                                             codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: charts[index].id), zoomNamespace: viewModel.player.zoomNamespace)
                                                 }
                                                 .buttonStyle(AlohaExplorePressStyle())

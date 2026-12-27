@@ -965,7 +965,11 @@ struct NowPlayingView: View {
                     endPoint: .bottom
                 )
                 if let thumbnail = backdropThumbnail {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !player.isPlaying)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 15, paused: reduceMotion || !player.isPlaying)) { timeline in
+                        // Heat (Jack 2026-12-27): the backdrop
+                        // turns once per 80 s; 15 fps over two
+                        // full-screen blurred layers is
+                        // indistinguishable from 30.
                         let turn = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 80) / 80 * 360
                         ZStack {
                             backdropLayer(thumbnail.image, side: side)
