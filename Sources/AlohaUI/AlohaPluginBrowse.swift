@@ -9650,85 +9650,19 @@ actor AlohaYingxiaPainter {
                 kCGImageSourceShouldCacheImmediately: true,
               ] as CFDictionary) else { return nil }
         let rgb = palette(decoded)
-        // Foot fractions from the bottom (DiscoverArtwork
-        // .swift:58-61): sharp above blurTop, all blurred
-        // below blurBottom, fading into the colour from
-        // fadeTop down to fadeBottom. That long foot is
-        // for a tall poster; on square/landscape music
-        // art it blurred and faded the lower half of
-        // the picture (Jack 2026-12-26 22:41 HST #636:
-        // 蒙板几乎挡了半张封面), the same failure
-        // Yingxia's shortFootWhenWide exists for
-        // (DiscoverArtwork.swift:29-31: a wide picture
-        // "blurs and fades only its lowest third, not
-        // its lower half"). Square/landscape art takes
-        // Yingxia's Foot.short values (:57); tall
-        // artist art keeps the poster foot.
-        // batchKE (Jack 2026-12-27 08:12 HST
-        // recording: 实色底色一直在，就不能把他
-        // 向下移吗): the whole foot -- blur and
-        // colour fade -- moves down ~0.14 of the
-        // picture height from Yingxia's Foot
-        // fractions (DiscoverArtwork.swift:57-58),
-        // so more cover shows and the solid ground
-        // starts lower. Title placeholder is
-        // unchanged. The dynamic foot moves by
-        // the same 0.14 (0.72 -> 0.86 below and
-        // AlohaMotionCover.swift artwork mask),
-        // one framework, one foot position.
-        let shortFoot = decoded.width >= decoded.height
-        let blurTop = shortFoot ? 0.22 : 0.48
-        let blurBottom = shortFoot ? 0.06 : 0.24
-        let fadeTop = shortFoot ? 0.16 : 0.38
-        let fadeBottom = shortFoot ? 0.0 : 0.015
-        let image = CIImage(cgImage: decoded)
-        let rect = image.extent
-        let blurred = image.clampedToExtent()
-            .applyingFilter("CIGaussianBlur",
-                            parameters: [kCIInputRadiusKey: rect.width * 0.055])
-            .cropped(to: rect)
-        let mask = CIFilter(name: "CILinearGradient", parameters: [
-            "inputPoint0": CIVector(x: 0, y: rect.height * blurTop),
-            "inputPoint1": CIVector(x: 0, y: rect.height * blurBottom),
-            "inputColor0": CIColor.black, "inputColor1": CIColor.white,
-        ])!.outputImage!.cropped(to: rect)
-        let progressive = blurred.applyingFilter(
-            "CIBlendWithMask",
-            parameters: [kCIInputBackgroundImageKey: image,
-                         kCIInputMaskImageKey: mask])
-        // Foot fades into the sampled colour
-        // (batchKC, Jack 2026-12-27 08:02 HST #652:
-        // 实色底色那里没移除，你把封面取色的去除
-        // 了 -- JY's transparent fade left the cover
-        // foot melting into the white page, a hard
-        // edge at the hero box bottom). Yingxia's
-        // form (DiscoverArtwork.swift:101-107): the
-        // fade gradient in the sampled colour is
-        // composited over the progressive blur, so
-        // the picture foot ends in its own colour
-        // and joins the same-colour ground below
-        // with no boundary. Same fractions: opaque
-        // picture above fadeTop, sampled colour at
-        // fadeBottom (CI y-up: white mask keeps the
-        // foreground, black takes the colour).
-        let alphaMask = CIFilter(name: "CILinearGradient", parameters: [
-            "inputPoint0": CIVector(x: 0, y: rect.height * fadeTop),
-            "inputPoint1": CIVector(x: 0, y: rect.height * fadeBottom),
-            "inputColor0": CIColor.white,
-            "inputColor1": CIColor.black,
-        ])!.outputImage!.cropped(to: rect)
-        let composited = progressive.applyingFilter(
-            "CIBlendWithMask",
-            parameters: [kCIInputBackgroundImageKey:
-                            CIImage(color: CIColor(red: rgb.0,
-                                                   green: rgb.1,
-                                                   blue: rgb.2,
-                                                   alpha: 1))
-                                .cropped(to: rect),
-                         kCIInputMaskImageKey: alphaMask])
-        guard let result = context.createCGImage(composited, from: rect)
-        else { return nil }
-        return AlohaYingxiaPaint(image: result, red: rgb.0, green: rgb.1, blue: rgb.2)
+        // batchKM (Jack 2026-12-27 10:17 HST: 视角上
+        // 静态没有动态视频衔接好，是否同一套框架):
+        // same framework, but the still's foot was
+        // baked into the paint (progressive blur +
+        // colour fade at picture fractions) while the
+        // dynamic foot is a drawn gradient layer over
+        // the video (batchKD) -- two foot algorithms,
+        // and the baked one joined worse. The painter
+        // now returns the picture untouched; the
+        // still gets the dynamic layer's own footFade
+        // gradient in artwork() below, one layer, one
+        // join, static and dynamic alike.
+        return AlohaYingxiaPaint(image: decoded, red: rgb.0, green: rgb.1, blue: rgb.2)
     }
 
     private func palette(_ image: CGImage) -> (Double, Double, Double) {
@@ -9869,12 +9803,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private var placeholderFraction: CGFloat {
         if motionReady { return 0.95 }
         guard let paint else {
-            return motionQuery?.kind == .artist ? 0.95 : 0.70
+            return motionQuery?.kind == .artist ? 0.95 : 0.86
         }
         let aspect = CGFloat(max(paint.image.width, 1))
             / CGFloat(max(paint.image.height, 1))
         guard aspect >= 1 else { return 0.95 }
-        return min(0.95, 0.70 / aspect)
+        return min(0.95, 0.86 / aspect)
     }
 
     func body(content: Content) -> some View {
@@ -10062,9 +9996,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // blurs, pulling back down restores
             // it sharp; static and dynamic alike.
             // One progress drives both layers:
-            // blur radius grows to 24 over the
-            // first 0.55 hero heights while
-            // opacity stays 1 -- fading the cover
+            // no blur through the first half of
+            // that scroll (batchKL, Jack
+            // 2026-12-27 10:10 HST: 向上滑动模糊
+            // 太快了，应该到一半之后才开始模糊，
+            // 不是一开始滑就模糊), then the
+            // radius grows to 24 over the second
+            // half, reaching full at 0.55 hero
+            // heights, while opacity stays 1 --
+            // fading the cover
             // out only exposed the whole sampled
             // ground as one solid block. The
             // still in artwork() below with the
@@ -10078,7 +10018,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // sub-point scroll tick.
             let scrollProgress = min(1, max(0,
                 scrollY / max(heroHeight * 0.55, 1)))
-            let coverBlur = (scrollProgress * 24)
+            let blurProgress = max(0,
+                (scrollProgress - 0.5) * 2)
+            let coverBlur = (blurProgress * 24)
                 .rounded()
             ZStack(alignment: .top) {
                 // The extended container must never be
@@ -10115,7 +10057,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .frame(width: width, height: frameHeight)
                 if let paint {
                     artwork(paint, width: width,
-                            heroHeight: heroHeight)
+                            heroHeight: heroHeight,
+                            coverBlur: coverBlur)
                         // Still hides once the dynamic
                         // cover is ready (batchIY,
                         // Yingxia DiscoverArtwork
@@ -10298,7 +10241,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// transition with the painter's baked blur).
     @ViewBuilder
     private func artwork(_ paint: AlohaYingxiaPaint,
-                         width: CGFloat, heroHeight: CGFloat) -> some View {
+                         width: CGFloat, heroHeight: CGFloat,
+                         coverBlur: CGFloat) -> some View {
         let aspect = CGFloat(max(paint.image.width, 1))
             / CGFloat(max(paint.image.height, 1))
         // batchID (Jack 2026-12-26 17:24 HST artist
@@ -10331,10 +10275,30 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // exposed band JI left), picture never
         // deforms, sides crop under the container
         // edges exactly as Yingxia's clipped box.
-        Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
+        ZStack(alignment: .top) {
+            Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
+                .frame(width: width, height: pictureHeight)
+                // Clip tall art overflow to its frame.
+                .clipped()
+            // Foot fade: the dynamic layer's own
+            // footFade gradient (batchKD/KM above),
+            // same stops 0.86 -> 1 in the sampled
+            // colour, over the picture's own height
+            // (the video fills the hero box; the
+            // still's foot is its picture foot), so
+            // static and dynamic join the ground in
+            // one layer with one algorithm. The
+            // painter no longer bakes a foot.
+            LinearGradient(
+                stops: [
+                    .init(color: paint.color.opacity(0),
+                          location: 0.86),
+                    .init(color: paint.color,
+                          location: 1)],
+                startPoint: .top, endPoint: .bottom)
             .frame(width: width, height: pictureHeight)
-            // Clip tall art overflow to its frame.
-            .clipped()
+            .allowsHitTesting(false)
+        }
             .frame(width: width, height: heroHeight, alignment: .top)
             // Sampled ground behind the still
             // inside its own frame (batchKK
@@ -10347,30 +10311,27 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // + ground composite as one opaque
             // layer before the blur.
             .background(paint.color)
-            // No foot overlay: the painter bakes
-            // the foot fade into the sampled colour
-            // (batchKC above) and the ground layer
-            // continues that colour past the box
-            // bottom, so the foot joins with no
-            // hard edge and no overlay band.
+            // Foot overlay above (batchKM); the
+            // ground layer continues that colour
+            // past the box bottom, so the foot
+            // joins with no hard edge.
             .offset(y: -max(0, scrollY) * 0.78)
             // Same scroll blur as the dynamic
-            // layer (batchKI/KJ above): one
-            // progress, blur to 24 over 0.55 hero
-            // heights, opacity held at 1 so the
-            // ground never shows as a solid
-            // block; static and dynamic alike.
+            // layer (batchKI/KJ/KL above): the
+            // caller passes its one coverBlur --
+            // zero through the first half of the
+            // scroll, to 24 over the second --
+            // opacity held at 1 so the ground
+            // never shows as a solid block;
+            // static and dynamic alike.
             // Overscan + opaque (batchKK above):
             // the layer grows by the blur radius
             // on each side before blurring, so
             // the right edge never thins into a
             // ground seam at the rail mirror.
-            .scaleEffect(1 + (min(1, max(0, scrollY
-                / max(heroHeight * 0.55, 1))) * 24)
-                .rounded() * 2 / max(width, 1))
-            .blur(radius: (min(1, max(0, scrollY
-                / max(heroHeight * 0.55, 1))) * 24)
-                .rounded(), opaque: true)
+            .scaleEffect(1 + coverBlur * 2
+                         / max(width, 1))
+            .blur(radius: coverBlur, opaque: true)
     }
 }
 
