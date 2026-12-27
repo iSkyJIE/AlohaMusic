@@ -313,7 +313,6 @@ final class AlohaLandscapeState: ObservableObject {
     private var refreshToken = 0
 
     private init() {
-        refresh()
         #if os(iOS)
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         let center = NotificationCenter.default
@@ -325,6 +324,19 @@ final class AlohaLandscapeState: ObservableObject {
             })
         }
         #endif
+        // Never refresh() synchronously here: refresh()
+        // reads window.safeAreaInsets, UIKit computing
+        // safe area re-enters the SwiftUI graph for
+        // status-bar visibility, the root body reads
+        // AlohaLandscapeState.shared again while this
+        // static-let initializer is still inside its
+        // swift_once, and the same-thread recursive
+        // once traps at launch (#634). Defer the first
+        // read to the next main-runloop turn, after
+        // the once has completed.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
     }
 
     /// Re-read the scene now. A visible surface calls
