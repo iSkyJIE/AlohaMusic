@@ -10023,27 +10023,33 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // box (square/landscape), filling the box
         // height when taller (tall artist art).
         let pictureHeight = min(heroHeight, width / aspect)
-        let pullScale = pictureHeight < heroHeight
-            ? 1 + max(0, -scrollY) / max(pictureHeight, 1)
-            : 1 + max(0, -scrollY) / max(heroHeight, 1)
+        // Pull moves the whole picture down with
+        // the page, never zooms it (batchJI, Jack
+        // 2026-12-27 01:18 HST #641 recording:
+        // static album page pulling down enlarged
+        // the cover and cropped its side lettering
+        // -- ON/LAS/RU -- while the title dropped
+        // leaving a ground-colour gap; the dynamic
+        // page had no such problem). The uniform
+        // top-anchor scaleEffect here (Yingxia
+        // DiscoverArtwork.swift:318 fitByWidth,
+        // denominator pictureHeight since batchJD)
+        // grows the picture sideways past the safe
+        // width, so both edges crop, and the foot
+        // still lagged the title once the search
+        // drawer inset joined the pull. Offsetting
+        // by the full overscroll keeps every edge,
+        // the foot travels exactly with the title
+        // below it (no gap), and the revealed band
+        // above the picture is the ground colour
+        // the search capsule appears over -- the
+        // whole page moving down, as Jack settled
+        // the search reveal. Scroll-up drift 0.78
+        // unchanged.
+        let pull = max(0, -scrollY)
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
-            // Pull stretch denominator is the
-            // picture's own height whenever it fits
-            // by width (square/landscape), Yingxia
-            // DiscoverArtwork.swift:318 fitByWidth:
-            // the picture foot then travels the full
-            // overscroll distance with the title
-            // below it. Square art used heroHeight
-            // here (batchJD, Jack 2026-12-27
-            // 00:22 HST: 下拉后标题上面一大片空区):
-            // the foot only travelled
-            // pictureHeight/heroHeight of the pull
-            // while the title travelled all of it,
-            // opening a ground-colour gap. Tall art
-            // filling the box keeps heroHeight.
-            .scaleEffect(pullScale, anchor: .top)
-            .offset(y: -max(0, scrollY) * 0.78)
+            .offset(y: pull - max(0, scrollY) * 0.78)
             .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
                             / (heroHeight * 0.55)))
             .frame(width: width, height: heroHeight, alignment: .top)
@@ -10053,19 +10059,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // foot == 1 for tall art filling the
                 // box: fade runs to the box bottom.
                 // The mask takes the picture's own
-                // pull stretch and scroll drift
+                // pull offset and scroll drift
                 // (batchJH, Jack 2026-12-27 00:39
                 // HST: 下拉时蒙板不会下移、被固定
-                // 了): it sat fixed on the box while
-                // the picture foot travelled the
-                // pull, so the fade band stayed at
-                // the resting foot. Same top-anchor
-                // scale as the picture above
-                // (Yingxia DiscoverArtwork.swift
-                // :318-320) puts the fade end on the
-                // travelling foot; clipped to the
-                // box so the solid below the foot
-                // never paints past it.
+                // 了; batchJI: offset, not the zoom
+                // scale, matching the picture above):
+                // the fade end stays on the travelling
+                // foot; clipped to the box so the
+                // solid below the foot never paints
+                // past it.
                 LinearGradient(
                     stops: Self.footFade(
                         paint.color,
@@ -10074,8 +10076,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             : foot * 0.72,
                         to: foot),
                     startPoint: .top, endPoint: .bottom)
-                    .scaleEffect(pullScale, anchor: .top)
-                    .offset(y: -max(0, scrollY) * 0.78)
+                    .offset(y: pull - max(0, scrollY) * 0.78)
             }
             .clipped()
     }
