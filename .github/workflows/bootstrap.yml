@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchIK-bootstrap.zip', 'batchIK-bootstrap.zip']
+    paths: ['**/batchIL-bootstrap.zip', 'batchIL-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchIK-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchIL-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -30,7 +30,7 @@ jobs:
           echo "727832d5024b59c6fc2d4b87c7e18bcb9d1694bf0da769d29fcf5fc5831cfc95  Sources/AlohaCore/SourceResolver.swift" | sha256sum -c -
           echo "1df93af9623e1d93ccbf7ac7a04b2eee77fb315b305a776e9f164850c11247a9  Sources/AlohaUI/AlohaAccounts.swift" | sha256sum -c -
           echo "691772a08f1500f07f00a1c20506448909a9f3c114bb0650f2630f427acda4a8  Sources/AlohaUI/AlohaAutoMix.swift" | sha256sum -c -
-          echo "81d47ea66a2bfaf8ed8faf2e4659e3b196f6735f9e18ad94c6d5f4cb66011a0e  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
+          echo "b7161e8b79fcccb3c57a142009824eab3aa1cff2c146d140d0c71be5ebbeca70  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
           echo "386ee0cfbe2ad15a2afe2f967179c0573def37dc572c408080e20f11177270a4  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
           echo "0d888b32444fd36c60f6d144329f6e9ead04c3c1222da3d0ff5279c3e050425d  Sources/AlohaUI/AlohaDrivePages.swift" | sha256sum -c -
           echo "c4a59d84cb7439869c63a82d2d8594fcdb7a72b85ccc09cc48c6bd27d2d4e51d  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
@@ -66,7 +66,7 @@ jobs:
           echo "31b23148e53d49639c040055fa56abbefd673bd9c342e000d4e280ef17723aad  Sources/AlohaUI/MusicSearchView.swift" | sha256sum -c -
           echo "a8b68daf12e879982d9c6cb19cd7521b6280f9a8364e3fbcb2a19dcb0b5d9ece  Sources/AlohaUI/MusicServerViews.swift" | sha256sum -c -
           echo "001fccdc7ff21feb9425efcd66b0da4a55b97a99af853985de21e20b0bc08180  Sources/AlohaUI/NowPlayingView.swift" | sha256sum -c -
-          echo "82361fda78b6a3971b9c8271ed3274d493627344eb652b44ae4243aa29b4e346  Sources/AlohaUI/PlayerViewModel.swift" | sha256sum -c -
+          echo "5cb818d9f14da5e9772f0f1861695bfa9a7e53ccab9cb023bbf539d8c0e93e59  Sources/AlohaUI/PlayerViewModel.swift" | sha256sum -c -
           echo "9cd937d2d2d883090728ad6f39389670d6afac93370ae7236427fc0283347673  Sources/AlohaUI/SettingsView.swift" | sha256sum -c -
           git config user.name iSkyJIE
           git config user.email xpcity@msn.com
@@ -76,7 +76,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "FavoritesHeartTypeCheckSplit"
+          git commit -m "FavoriteFreezeMotionCoverLockArtwork"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
