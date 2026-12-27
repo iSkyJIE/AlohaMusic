@@ -726,6 +726,22 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// 28% into the painted foot. Nil keeps the
     /// detail hero form.
     var yingxiaBackgroundHeight: CGFloat? = nil
+    /// Fired once the dynamic cover's first frame
+    /// is ready (batchIY, Jack 2026-12-26 #636:
+    /// 上滑时有个重叠的封面). Yingxia hides its
+    /// still once the video is ready
+    /// (DiscoverArtwork.swift:322); the Yingxia
+    /// form here passes coverURL nil and the
+    /// caller paints the still itself, so the
+    /// caller needs this signal to hide its
+    /// still the same way -- otherwise the
+    /// dynamic layer's scroll fade (gone by
+    /// 0.35 hero heights) turns translucent over
+    /// the still, which stays opaque past 0.45,
+    /// and the complete square still shows
+    /// through the aspect-fill video as a second
+    /// overlapping cover.
+    var onReady: (() -> Void)? = nil
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     /// The dynamic cover's own aspect (width/height),
@@ -792,11 +808,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     init(query: AlohaDetailMotionQuery, coverURL: URL?,
          pageWidth: CGFloat,
          yingxiaBackgroundHeight: CGFloat? = nil,
+         onReady: (() -> Void)? = nil,
          @ViewBuilder content: @escaping () -> Content) {
         self.query = query
         self.coverURL = coverURL
         self.pageWidth = pageWidth
         self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
+        self.onReady = onReady
         self.content = content
         // Seed a cached dynamic cover before the
         // first frame, aspect included, so entry
@@ -1239,7 +1257,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                          if abs(aspect - videoAspect) > 0.01 {
                                              videoAspect = aspect
                                          }
-                                     }) { ready = true }
+                                     }) {
+                                         if !ready {
+                                             ready = true
+                                             onReady?()
+                                         }
+                                     }
                     .id(videoURL)
                     .frame(width: side, height: height)
                     .clipped()

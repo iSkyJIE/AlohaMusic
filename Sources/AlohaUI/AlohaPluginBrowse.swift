@@ -9707,6 +9707,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     var enabled = true
     @State private var paint: AlohaYingxiaPaint?
     @State private var scrollY: CGFloat = 0
+    /// Dynamic cover first frame ready (batchIY):
+    /// the painted still hides once it is, as
+    /// Yingxia's does (DiscoverArtwork.swift:322),
+    /// so the dynamic layer's scroll fade never
+    /// turns translucent over an opaque still
+    /// (Jack 2026-12-26 #636 上滑重叠封面).
+    /// Reset whenever the cover or query changes.
+    @State private var motionReady = false
     /// This cover's slot in the verdict stack
     /// (`AlohaDetailSchemeVerdict`).
     @State private var verdictToken = UUID()
@@ -9746,8 +9754,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                     for: .navigationBar)
                 .modifier(AlohaYingxiaScrollReporter(scrollY: $scrollY))
                 .task(id: coverURL?.absoluteString ?? "") {
+                    motionReady = false
                     guard let coverURL else { paint = nil; return }
                     paint = await AlohaYingxiaPainter.shared.paint(coverURL)
+                }
+                .onChange(of: motionQuery?.identity) { _, _ in
+                    motionReady = false
                 }
                 // Jack 2026-12-26 16:45: the mini player
                 // follows this same verdict as the
@@ -9839,12 +9851,25 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 if let paint {
                     artwork(paint, width: width,
                             heroHeight: heroHeight)
+                        // Still hides once the dynamic
+                        // cover is ready (batchIY,
+                        // Yingxia DiscoverArtwork
+                        // .swift:322), fading with the
+                        // dynamic layer's own 0.35
+                        // ease; its scroll fade inside
+                        // artwork() is untouched and
+                        // still governs pages with no
+                        // dynamic cover.
+                        .opacity(motionReady ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.35),
+                                   value: motionReady)
                 }
                 if let motionQuery, scrollY < heroHeight * 0.35 {
                     AlohaDetailMotionArtwork(
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
-                        yingxiaBackgroundHeight: heroHeight) {
+                        yingxiaBackgroundHeight: heroHeight,
+                        onReady: { motionReady = true }) {
                         Color.clear.frame(height: 0)
                     }
                     .frame(width: width, height: heroHeight)
