@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchIJ-bootstrap.zip', 'batchIJ-bootstrap.zip']
+    paths: ['**/batchIK-bootstrap.zip', 'batchIK-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchIJ-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchIK-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -45,7 +45,7 @@ jobs:
           echo "7353ae2282784d74b74ebf433496bb4f076747eaaa20ca5bd2f864e281b5e72c  Sources/AlohaUI/AlohaPodcasts.swift" | sha256sum -c -
           echo "3652a8fedd004ac4ef04ae527fbab57ca270af533765b19c0ceab5225cf7eb62  Sources/AlohaUI/AppleMusicAlbumView.swift" | sha256sum -c -
           echo "c0afd7884b283a31ebecb1ff68ee074889d14e06d134268fc78abd78eae0e393  Sources/AlohaUI/ColorThemes.swift" | sha256sum -c -
-          echo "6a3f53c7cdbce0a82396a8e4c77f16f52b768e3940c931968f1af1767ee42bab  Sources/AlohaUI/FavoritesView.swift" | sha256sum -c -
+          echo "dc333af35bd60c2192e402f3ff85f5aeceecf6ed6cb641e33b925a08b8e3a76e  Sources/AlohaUI/FavoritesView.swift" | sha256sum -c -
           echo "19c1d2092ffb5db3234ec61b94102ad345e30dbdb61901c1a7d6ad7ec6d08ab4  Sources/AlohaUI/GlassKit.swift" | sha256sum -c -
           echo "ed6d00fb206cedcb50fdf61dfedf76d4e584d8d73dab11568ff8d86cc3e50288  Sources/AlohaUI/HeroDots.swift" | sha256sum -c -
           echo "e328af1809e5afb6dce62cf45137586348223ade44d26f505e8c50d7a7dee7d6  Sources/AlohaUI/LXSourcesView.swift" | sha256sum -c -
@@ -76,7 +76,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "SchemeThemeYingxiaTabBarTint"
+          git commit -m "FavoritesHeartTypeCheckSplit"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
