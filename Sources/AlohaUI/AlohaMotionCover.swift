@@ -1715,7 +1715,16 @@ final class AlohaLoopingVideoView: UIView {
         }
     }
     var playing = false {
-        didSet { if playing != oldValue { playing ? player.play() : player.pause() } }
+        didSet {
+            // Low Power Mode holds the still frame: the
+            // fetch gates already refuse new motion covers
+            // there, but a cached one kept decoding and
+            // looping on every detail page (heat, Jack
+            // 2026-12-27).
+            let run = playing && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            let was = oldValue && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            if run != was { run ? player.play() : player.pause() }
+        }
     }
     private let player = AVQueuePlayer()
     private let playerLayer = AVPlayerLayer()
@@ -1759,7 +1768,9 @@ final class AlohaLoopingVideoView: UIView {
             forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            if self.playing { self.player.play() }
+            if self.playing, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                self.player.play()
+            }
         }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }

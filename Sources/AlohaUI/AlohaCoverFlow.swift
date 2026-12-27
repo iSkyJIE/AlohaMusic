@@ -1036,7 +1036,7 @@ private final class AlohaTabAccessoryGlassSync {
         else { return }
         refresh()
         guard timer == nil else { return }
-        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] timer in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
             MainActor.assumeIsolated { self.refresh() }
         }
@@ -1576,12 +1576,15 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         private func startLink() {
             guard link == nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(tick))
-            // A safety net, not an animation driver: 30Hz
-            // bounds a drift correction to one extra frame
-            // or two without waking the main thread at
-            // display rate (120Hz) for all of landscape.
+            // A safety net, not an animation driver: 10Hz
+            // bounds a drift correction to a tenth of a
+            // second (layoutSubviews reclaims at once on
+            // any layout pass; this only catches drift
+            // with no layout) without waking the main
+            // thread 30x a second for all of landscape,
+            // playing or paused (heat, Jack 2026-12-27).
             link.preferredFrameRateRange = CAFrameRateRange(
-                minimum: 10, maximum: 30, preferred: 30)
+                minimum: 10, maximum: 10, preferred: 10)
             link.add(to: .main, forMode: .common)
             self.link = link
         }

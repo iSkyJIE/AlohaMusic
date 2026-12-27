@@ -601,6 +601,7 @@ struct BreathingField: View {
     /// Frames a second at most; the previews in Settings run nine at once.
     var rate: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     /// The breathing clock: where it stood at `clock`, so a change of speed carries on from there instead of jumping.
     @State private var clock = Date()
@@ -622,7 +623,7 @@ struct BreathingField: View {
             // field re-ran its shader grid at display
             // rate — 120 Hz on ProMotion — for a slow
             // breathing pattern.
-            TimelineView(.animation(minimumInterval: 1 / (rate ?? 30), paused: reduceMotion)) { context in
+            TimelineView(.animation(minimumInterval: 1 / (rate ?? 30), paused: reduceMotion || scenePhase != .active)) { context in
                 // A still pattern with Reduce Motion: a moment in, where every pattern has something to show.
                 let time = reduceMotion ? 2.4 : Float(clockTime + context.date.timeIntervalSince(clock) * tuning.breathing)
                 DotFieldView(grid: grid, levels: grid.levels(pattern, time: time),
@@ -655,6 +656,7 @@ struct BreathingDots: View {
     var color: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(DotPattern.key) private var patternRaw = DotPattern.standard.rawValue
     @AppStorage(DotTuning.key) private var tunings = ""
     @State private var clock = Date()
@@ -677,7 +679,7 @@ struct BreathingDots: View {
         let ink = color ?? (colorScheme == .dark ? .white : Color(white: 0.1))
         let dotScale = Float(tuning.dotSize / Double(pattern.dotSize))
         let haloScale = Float(tuning.dotGlow / Double(HeroCoverLook.dotGlow))
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { context in
             // A still pattern with Reduce Motion: a moment in, where every pattern has something to show
             // (as `BreathingField`).
             let time = reduceMotion ? 2.4 : Float(context.date.timeIntervalSince(clock) * 2.2 * tuning.breathing)

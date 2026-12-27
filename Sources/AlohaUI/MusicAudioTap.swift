@@ -783,6 +783,7 @@ final class AlohaHLSFluidFeeder: @unchecked Sendable {
     private func run() async {
         guard let segments = await loadSegments() else { return }
         var fedUntil: Double?
+        var lastNow: Double?
         var decoded: (index: Int, samples: [Float], rate: Double)?
         var undecodable: Set<Int> = []
         while !Task.isCancelled {
@@ -849,7 +850,16 @@ final class AlohaHLSFluidFeeder: @unchecked Sendable {
                     if sliceEnd >= segment.end { decoded = nil }
                 }
             }
-            try? await Task.sleep(for: .milliseconds(40))
+            // Paused, the playhead does not move and there
+            // is nothing to feed: the 40 ms loop woke 25x a
+            // second for as long as the fluid skin stayed
+            // open on a paused song (Jack 2026-12-27
+            // 点暂停了音乐仍发热). A still playhead sleeps
+            // half a second; resume is picked up within
+            // that, and the catch-up budget covers it.
+            let still = lastNow != nil && lastNow == item?.currentTime().seconds
+            lastNow = item?.currentTime().seconds
+            try? await Task.sleep(for: .milliseconds(still ? 500 : 40))
         }
     }
 

@@ -444,7 +444,7 @@ private struct LyricsPreviewLine: View {
 
     var body: some View {
         let drawing = LyricsPreviewDrawing(line: line, fontSize: size, width: width, font: font)
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
             let elapsed = context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 3.6)
             let time = reduceMotion ? line.time + 1.2 : line.time + min(elapsed, 3)
             Canvas { canvas, _ in

@@ -10010,7 +10010,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     @ViewBuilder
     private func artwork(_ paint: AlohaYingxiaPaint,
                          width: CGFloat, heroHeight: CGFloat) -> some View {
-        let landscapeArt = paint.image.width > paint.image.height
         let aspect = CGFloat(max(paint.image.width, 1))
             / CGFloat(max(paint.image.height, 1))
         // batchID (Jack 2026-12-26 17:24 HST artist
@@ -10059,39 +10058,19 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
                             / (heroHeight * 0.55)))
             .frame(width: width, height: heroHeight, alignment: .top)
-            .overlay {
-                let foot = min(1, pictureHeight / max(heroHeight, 1))
-                // foot == 1 for tall art filling the
-                // box: fade runs to the box bottom.
-                LinearGradient(
-                    stops: Self.footFade(
-                        paint.color,
-                        from: landscapeArt
-                            ? max(0, foot - 0.32)
-                            : foot * 0.72,
-                        to: foot),
-                    startPoint: .top, endPoint: .bottom)
-                    // Mask stretches with the picture
-                    // (batchJH mask follows pull, batchJN
-                    // vertical form): fade end at
-                    // pictureHeight + pull, on the foot.
-                    .scaleEffect(x: 1,
-                                 y: 1 + pull / max(pictureHeight, 1),
-                                 anchor: .top)
-                    .offset(y: -max(0, scrollY) * 0.78)
-            }
-    }
-
-    fileprivate static func footFade(_ color: Color, from: CGFloat,
-                                     to: CGFloat) -> [Gradient.Stop] {
-        let steps = 8
-        var stops = (0...steps).map { step -> Gradient.Stop in
-            let x = Double(step) / Double(steps)
-            return .init(color: color.opacity(x * x * (3 - 2 * x)),
-                         location: from + (to - from) * x)
-        }
-        if to < 1 { stops.append(.init(color: color, location: 1)) }
-        return stops
+            // No second gradient overlay (batchJO,
+            // Jack 2026-12-27 03:05 HST: 实色所有带
+            // 封面页都有): the painter already bakes
+            // the foot blur/fade into the sampled
+            // colour (DiscoverArtwork.swift:21-207);
+            // the overlay gradient laid a second,
+            // solid-ending mask over it -- flat
+            // colour from the picture foot to the
+            // box bottom, stretching on pull as a
+            // solid block that did not follow the
+            // cover. One cover framework, one mask:
+            // baked fade only, ground colour below
+            // is the page ground, no solid band.
     }
 }
 
@@ -13231,247 +13210,5 @@ struct AlohaPluginHomeShelves: View {
                 trackCount: playlist.trackCount > 0 ? playlist.trackCount : nil))
         }
         return .playlist(playlist, provider: platform.provider, current: .recommend)
-    }
-}
-
-// MARK: - Coda artwork backdrop (沉浸 detail pages)
-//
-// Port of Coda 0.1.7 `DetailArtworkBackground.swift`
-// (Features/Detail, whole file): average colour of the
-// cover mixed toward neutral (dark: weight 0.38 over
-// 0.055*0.62; light: 0.30 over 0.94*0.70), blurred cover
-// at 0.22 over it, black/white gradient 0.08/0.24/0.40
-// (dark) or 0.06/0.16/0.30 (light), foreground colour
-// scheme follows the artwork verdict (luminance < 0.52),
-// dissolve 0.4/0.55 timingCurve(0.25,0,0.2,1), outgoing
-// layer held opaque, Reduce Motion static, legacy bars
-// (<iOS 26) follow the scheme. Applied only while the
-// mini bar is 沉浸 (Jack 2026-12-13: 用 Coda 迷你条时
-// 专辑页元素也应该是 Coda 原本的，背景随封面变色);
-// 经典 keeps the Aloha theme canvas. Deviations, stated:
-// cover bytes come from Aloha's CoverImageCache (no
-// Coda ImageCache / resizedImageURL 160 variant — the
-// 160px downscale below is Coda's own), no
-// AppPageBackgroundKey preference (Aloha has no page-
-// background reader), no PhonePageLayout gate (the
-// 沉浸 pick is the gate).
-final class AlohaDetailArtworkAssets: @unchecked Sendable {
-    let red: Double
-    let green: Double
-    let blue: Double
-    let isDark: Bool
-    let blurredImage: CGImage?
-
-    init(red: Double, green: Double, blue: Double, isDark: Bool, blurredImage: CGImage?) {
-        self.red = red
-        self.green = green
-        self.blue = blue
-        self.isDark = isDark
-        self.blurredImage = blurredImage
-    }
-
-    static func fallback(dark: Bool) -> AlohaDetailArtworkAssets {
-        let value = dark ? 0.16 : 0.88
-        return AlohaDetailArtworkAssets(red: value, green: value, blue: value,
-                                        isDark: dark, blurredImage: nil)
-    }
-
-    var background: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
-}
-
-actor AlohaDetailArtworkProvider {
-    static let shared = AlohaDetailArtworkProvider()
-    private let context = CIContext(options: [.cacheIntermediates: false])
-    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private final class Box: NSObject {
-        let assets: AlohaDetailArtworkAssets
-        init(_ assets: AlohaDetailArtworkAssets) { self.assets = assets }
-    }
-    private let cache: NSCache<NSURL, Box> = {
-        let cache = NSCache<NSURL, Box>()
-        cache.countLimit = 80
-        cache.totalCostLimit = 12 * 1_024 * 1_024
-        return cache
-    }()
-
-    private var inflight: [URL: Task<AlohaDetailArtworkAssets?, Never>] = [:]
-
-    func cachedAssets(for url: URL) -> AlohaDetailArtworkAssets? {
-        cache.object(forKey: url as NSURL)?.assets
-    }
-
-    func assets(for url: URL) async -> AlohaDetailArtworkAssets? {
-        if let cached = cache.object(forKey: url as NSURL) { return cached.assets }
-        if let existing = inflight[url] { return await existing.value }
-        let task = Task<AlohaDetailArtworkAssets?, Never> {
-            await computeAssets(for: url)
-        }
-        inflight[url] = task
-        let result = await task.value
-        inflight[url] = nil
-        return result
-    }
-
-    private func computeAssets(for url: URL) async -> AlohaDetailArtworkAssets? {
-        guard let data = await CoverImageCache.shared.data(for: url),
-              !Task.isCancelled,
-              let cgImage = UIImage(data: data)?.cgImage else {
-            return nil
-        }
-        var image = CIImage(cgImage: cgImage)
-        let dimension = max(image.extent.width, image.extent.height)
-        if dimension > 160 {
-            let scale = CIFilter.lanczosScaleTransform()
-            scale.inputImage = image
-            scale.scale = Float(160 / dimension)
-            scale.aspectRatio = 1
-            image = scale.outputImage ?? image
-        }
-        let average = CIFilter.areaAverage()
-        average.inputImage = image
-        average.extent = image.extent
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard let averageImage = average.outputImage else { return nil }
-        context.render(averageImage, toBitmap: &pixel, rowBytes: 4,
-                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                       format: .RGBA8, colorSpace: colorSpace)
-        let red = Double(pixel[0]) / 255
-        let green = Double(pixel[1]) / 255
-        let blue = Double(pixel[2]) / 255
-        let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
-        let sourceWeight = isDark ? 0.38 : 0.30
-        let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
-        let blur = CIFilter.gaussianBlur()
-        blur.inputImage = image.clampedToExtent()
-        blur.radius = 18
-        let blurred = blur.outputImage.flatMap {
-            context.createCGImage($0.cropped(to: image.extent.integral), from: image.extent.integral,
-                                  format: .RGBA8, colorSpace: colorSpace)
-        }
-        let assets = AlohaDetailArtworkAssets(red: red * sourceWeight + neutral,
-                                              green: green * sourceWeight + neutral,
-                                              blue: blue * sourceWeight + neutral,
-                                              isDark: isDark, blurredImage: blurred)
-        cache.setObject(Box(assets), forKey: url as NSURL,
-                        cost: blurred.map { $0.width * $0.height * 4 } ?? 0)
-        return assets
-    }
-}
-
-/// Coda `DetailArtworkBackground` (:128-202) with the
-/// 沉浸 pick as `enabled`; disabled draws nothing (the
-/// caller keeps its theme canvas behind).
-struct AlohaDetailArtworkBackground: ViewModifier {
-    let artworkURL: URL?
-    var enabled = true
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var assets: AlohaDetailArtworkAssets?
-    @State private var backgroundID = 0
-    @State private var foregroundScheme: ColorScheme?
-    @State private var verdictToken = UUID()
-
-    private var palette: AlohaDetailArtworkAssets {
-        assets ?? .fallback(dark: systemScheme == .dark)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                if enabled {
-                    GeometryReader { geometry in
-                        ZStack {
-                            AlohaDetailArtworkAssets.fallback(dark: systemScheme == .dark).background
-                            artworkLayer(palette, size: geometry.size)
-                                .id(backgroundID)
-                                .transition(reduceMotion ? .identity : .asymmetric(
-                                    insertion: .opacity,
-                                    removal: .opacity.animation(.linear(duration: 0.001).delay(0.55))))
-                                .zIndex(Double(backgroundID))
-                        }
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                    }
-                    .ignoresSafeArea().accessibilityHidden(true)
-                }
-            }
-            .environment(\.colorScheme, enabled ? (foregroundScheme ?? systemScheme) : systemScheme)
-            .modifier(AlohaBarColorScheme(scheme: enabled ? (foregroundScheme ?? systemScheme) : systemScheme))
-            .task(id: "\(artworkURL?.absoluteString ?? ""):\(enabled)") {
-                guard enabled, let url = artworkURL else { return }
-                let provider = AlohaDetailArtworkProvider.shared
-                let cached = await provider.cachedAssets(for: url)
-                let loaded: AlohaDetailArtworkAssets?
-                if let cached { loaded = cached }
-                else { loaded = await provider.assets(for: url) }
-                guard !Task.isCancelled, let loaded else { return }
-                let duration = assets == nil ? 0.4 : 0.55
-                let animation: Animation? = reduceMotion || (assets == nil && cached != nil)
-                    ? nil : .timingCurve(0.25, 0, 0.2, 1, duration: duration)
-                withAnimation(animation) {
-                    assets = loaded
-                    backgroundID += 1
-                }
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    foregroundScheme = loaded.isDark ? .dark : .light
-                }
-            }
-            // Same verdict to the mini player as to the
-            // bars above (Jack 2026-12-26 16:45): these
-            // artwork pages decide by their cover too.
-            // Only once the artwork verdict exists —
-            // before that the page/theme verdict stands,
-            // as the bars keep the system scheme.
-            .onChange(of: foregroundScheme) { _, scheme in
-                if enabled, let scheme {
-                    AlohaDetailSchemeVerdict.shared.set(
-                        verdictToken, isDark: scheme == .dark)
-                } else {
-                    AlohaDetailSchemeVerdict.shared.clear(
-                        verdictToken)
-                }
-            }
-            .onDisappear {
-                AlohaDetailSchemeVerdict.shared.clear(
-                    verdictToken)
-            }
-    }
-
-    private func artworkLayer(_ palette: AlohaDetailArtworkAssets, size: CGSize) -> some View {
-        ZStack {
-            palette.background
-            if let image = palette.blurredImage {
-                Image(decorative: image, scale: 1)
-                    .resizable().scaledToFill()
-                    .frame(width: size.width, height: size.height)
-                    .opacity(0.22)
-            }
-            LinearGradient(colors: palette.isDark
-                ? [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.40)]
-                : [.white.opacity(0.06), .white.opacity(0.16), .white.opacity(0.30)],
-                startPoint: .top, endPoint: .bottom)
-        }
-        .frame(width: size.width, height: size.height)
-        .clipped()
-    }
-}
-
-/// Coda `LegacyBarColorScheme` (DetailArtworkBackground
-/// .swift:205-227), with its iOS 26 gate removed: Coda
-/// leaves the bars to Liquid Glass there, but on Jack's
-/// device the glass did not pick from the artwork
-/// beneath — the MV page showed white rows on a black
-/// ground under a black 「MV」 navigation title
-/// (2026-12-19), because the environment scheme above
-/// recolours the content while the toolbar, outside it,
-/// kept the system scheme. The bars therefore follow
-/// the artwork verdict on every iOS version.
-private struct AlohaBarColorScheme: ViewModifier {
-    let scheme: ColorScheme
-
-    func body(content: Content) -> some View {
-        content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
     }
 }

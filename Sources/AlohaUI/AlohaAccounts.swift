@@ -1418,8 +1418,16 @@ private struct AlohaPhoneLoginForm: View {
                     .focused($focus, equals: .code)
                     .onSubmit { submit() }
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
+                // The countdown only ticks while a resend
+                // wait is actually running; idle on this
+                // page it re-rendered every second for
+                // nothing (heat, Jack 2026-12-27).
+                if login.resendDate != nil {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
+                    }
+                } else {
+                    sendButton(wait: 0)
                 }
             }
             .alohaLoginFieldChrome(panel: settingsStore.settings.themePanel)
