@@ -1791,6 +1791,8 @@
 "about.update.checkFailed" = "Couldn't check for updates: %@";
 "about.update.ok" = "OK";
 "about.update.autoCheck" = "Automatically Check for Updates";
+"about.update.on" = "On";
+"about.update.off" = "Off";
 "automix.detail" = "Blend smoothly between songs instead of cutting abruptly.";
 "automix.mode" = "Mixing Mode";
 "automix.mode.smart" = "Smart Mix";

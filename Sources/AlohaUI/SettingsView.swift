@@ -9054,16 +9054,28 @@ struct AlohaAboutSection: View {
                         .frame(maxWidth: .infinity).padding(.top, 28)
                 }
             }
-            // Yingxia update-result alert (App/Updates.swift:754-756):
-            // "Software Update" / message / OK, OK in the accent
-            // (Aloha colour theme, Jack 2026-12-27), with the
-            // auto-check switch inside the popup (Jack
-            // 2026-12-27). A system alert cannot hold a switch,
-            // so the same card is presented over a dimmed page.
-            .fullScreenCover(isPresented: Binding(get: { updater.message != nil },
-                                                  set: { if !$0 { updater.message = nil } })) {
-                updateResultPopup
-                    .presentationBackground(.clear)
+            // Yingxia update-result alert, exactly as Yingxia
+            // presents it (App/Updates.swift:754-756): system
+            // .alert, "Software Update" / message / OK with the
+            // cancel role — no custom card (Jack 2026-12-28).
+            // The auto-check switch Jack asked for inside the
+            // popup (2026-12-27) is an alert action showing its
+            // state, the system form: a system alert holds
+            // buttons only, no Toggle. Buttons take the Aloha
+            // colour theme through the tint below, as Yingxia's
+            // OK takes its accent.
+            .alert(L.string("about.update.alertTitle"),
+                   isPresented: Binding(get: { updater.message != nil },
+                                        set: { if !$0 { updater.message = nil } })) {
+                Button(autoCheckButtonTitle) {
+                    autoCheckUpdates.toggle()
+                    updater.message = nil
+                }
+                Button(L.string("about.update.ok"), role: .cancel) {
+                    updater.message = nil
+                }
+            } message: {
+                Text(updater.message ?? "")
             }
             .tint(settingsStore.settings.themeAccent)
     }
@@ -9073,50 +9085,10 @@ struct AlohaAboutSection: View {
         return false
     }
 
-    /// Update-result popup card: title, message, the
-    /// auto-check switch, OK — switch and OK in the Aloha
-    /// colour theme, text primary/secondary.
-    private var updateResultPopup: some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .onTapGesture { updater.message = nil }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(L.string("about.update.alertTitle"))
-                    .font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                Text(updater.message ?? "")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                HStack(spacing: 12) {
-                    Text(L.string("about.update.autoCheck"))
-                        .font(.body).foregroundStyle(.primary)
-                    Spacer(minLength: 8)
-                    Toggle("", isOn: $autoCheckUpdates)
-                        .labelsHidden()
-                        .tint(settingsStore.settings.themeAccent)
-                }
-                .padding(.top, 20)
-                Button {
-                    updater.message = nil
-                } label: {
-                    Text(L.string("about.update.ok"))
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(settingsStore.settings.themeAccent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 20)
-            }
-            .padding(24)
-            .frame(maxWidth: 340)
-            .background(.regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .padding(.horizontal, 28)
-        }
+    /// Auto-check switch as the alert action's title, with
+    /// its current state: "自动检查更新：开".
+    private var autoCheckButtonTitle: String {
+        "\(L.string("about.update.autoCheck")): \(L.string(autoCheckUpdates ? "about.update.on" : "about.update.off"))"
     }
 
     /// Yingxia `appRow` (App/SettingsView.swift:1832-1858):
@@ -9371,20 +9343,23 @@ struct AlohaReleaseNotesView: View {
 
 /// History What's New (Jack's phone build; layout per
 /// Yingxia `ReleaseNotesView`, App/Updates.swift:219-):
-/// the same hero (mark + eyebrow, heavy title, subtitle,
-/// :329-350, iOS sizes :531-535) and phone feature list
-/// (50pt tile, title/detail rows, divider inset past the
-/// tile, :429-453) as this version's notes — not a Form
-/// list of links (Jack 2026-12-27: 历史版本新功能布局
-/// 不一样). Every published Aloha release, newest first,
-/// is one section under the hero: version/date eyebrow,
-/// then its feature rows. Gap, stated plainly: the local
+/// a settings sub-page in Yingxia's own layout
+/// (`SettingsPage(title:glassCards:)`, App/SettingsView
+/// .swift:227-244): titled grouped Form, glass-card
+/// sections, every published Aloha release newest first
+/// one framed section — version/date header, then its
+/// feature rows in ReleaseNotesView's phone form
+/// (50pt tile, title/detail, App/Updates.swift:429-453).
+/// No hero: that stacking was invented (Jack 2026-12-28:
+/// 布局也不一样，一起照映匣源码逐项). Gap, stated plainly: the local
 /// Yingxia clone has no history page (the row is from
 /// Jack's phone build), so the section stacking follows
 /// ReleaseNotesView's own layout item by item; no
 /// cinematic backdrop, page keeps Aloha's themed glass
 /// canvas (colour-theme premise), icons follow both
-/// icon styles, text primary/secondary.
+/// icon styles, text primary/secondary. Framed like
+/// every Yingxia settings sub-page (Jack 2026-12-28:
+/// 没有了框体) — see `body`.
 struct AlohaReleaseHistoryView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @State private var releases: [AlohaReleaseChecker.Release] = []
@@ -9392,31 +9367,48 @@ struct AlohaReleaseHistoryView: View {
     @State private var loading = true
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
 
+    // Frame per Yingxia's settings sub-pages: LicensesView
+    // is `SettingsPage(glassCards: true)` holding
+    // `SettingsGroup`s (App/SettingsView.swift:3700-3712),
+    // whose Aloha construction is the grouped Form with
+    // glass row backgrounds every settings sub-page takes
+    // (`settingsGlassRows` + `settingsGlassPage`, see the
+    // glass-card note at the top of this file) — Jack
+    // 2026-12-28: 历史版本新功能页也不是映匣的，没有了
+    // 框体. Each release sits in its own framed section;
+    // feature rows keep ReleaseNotesView's
+    // phone form (App/Updates.swift:429-453).
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 36) {
-                hero
+        Form {
+            Group {
                 if loading {
-                    HStack(spacing: 10) {
-                        AlohaLoadingMark(size: 20)
-                        Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
+                    Section {
+                        HStack(spacing: 10) {
+                            AlohaLoadingMark(size: 20)
+                            Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
+                        }
                     }
-                    .padding(.horizontal, 24)
                 } else if releases.isEmpty {
-                    Text(L.string("about.notes.empty"))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 24)
+                    Section {
+                        Text(L.string("about.notes.empty"))
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
                     ForEach(Array(releases.enumerated()), id: \.element.id) { _, release in
                         releaseSection(release)
                     }
                 }
             }
-            .padding(.top, 24).padding(.bottom, 24)
+            .settingsGlassRows(store: settingsStore, glow: true)
         }
-        .scrollIndicators(.hidden)
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle("")
+        // Yingxia `SettingsPage(title:glassCards:)`
+        // (App/SettingsView.swift:227-244) titles the page
+        // through `settingsForm(title)` (:966-996) — the
+        // page title is 历史版本新功能, not an invented
+        // hero inside the form (Jack 2026-12-28: 布局也
+        // 不一样，一起照映匣源码逐项).
+        .navigationTitle(L.string("about.history"))
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -9430,64 +9422,19 @@ struct AlohaReleaseHistoryView: View {
         }
     }
 
-    /// Yingxia hero (App/Updates.swift:329-350): mark and
-    /// eyebrow, heavy title, subtitle.
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 9) {
-                if let icon = AlohaAboutSection.primaryIcon {
-                    Image(uiImage: icon).resizable().scaledToFill()
-                        .frame(width: 26, height: 26)
-                        .clipShape(RoundedRectangle(cornerRadius: 26 * 0.225, style: .continuous))
-                        .accessibilityHidden(true)
-                }
-                Text(L.string("about.history.eyebrow"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            Text(L.string("about.history"))
-                .font(.system(size: 40, weight: .heavy)).tracking(-0.6)
-                .lineLimit(2).minimumScaleFactor(0.7)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(L.string("about.history.subtitle"))
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 520, alignment: .leading)
-        }
-        .padding(.horizontal, 24)
-    }
-
-    /// One release: version/date eyebrow over its feature
-    /// rows, same list form as ReleaseNotesView's phone
-    /// feature list (App/Updates.swift:429-453).
+    /// One release in its own framed section: version/date
+    /// header over its feature rows, same row form as
+    /// ReleaseNotesView's phone feature list
+    /// (App/Updates.swift:429-453); the Form supplies the
+    /// card frame and the row separators.
     private func releaseSection(_ release: AlohaReleaseChecker.Release) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                Text(String(format: L.string("about.notes.eyebrow"), release.version))
-                    .font(.system(size: 12, weight: .semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
-                if let date = release.publishedAt {
-                    Text(date.formatted(date: .abbreviated, time: .omitted))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 24)
-            .accessibilityElement(children: .combine)
+        Section {
             let features = Self.features(release.body)
             if features.isEmpty {
                 Text(L.string("about.notes.empty"))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 24).padding(.top, 14)
             } else {
                 ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
-                    if index > 0 {
-                        Divider().padding(.leading, 24 + 50 + 14)
-                    }
                     HStack(alignment: .top, spacing: 14) {
                         featureTile(index)
                         VStack(alignment: .leading, spacing: 3) {
@@ -9504,11 +9451,17 @@ struct AlohaReleaseHistoryView: View {
                         .textSelection(.enabled)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 14)
                     .accessibilityElement(children: .combine)
                 }
             }
+        } header: {
+            HStack(spacing: 9) {
+                Text(String(format: L.string("about.notes.eyebrow"), release.version))
+                if let date = release.publishedAt {
+                    Text(date.formatted(date: .abbreviated, time: .omitted))
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 

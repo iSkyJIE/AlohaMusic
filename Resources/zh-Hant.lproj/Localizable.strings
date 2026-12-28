@@ -1764,6 +1764,8 @@
 "about.update.checkFailed" = "無法檢查更新：%@";
 "about.update.ok" = "好";
 "about.update.autoCheck" = "自動檢查更新";
+"about.update.on" = "開";
+"about.update.off" = "關";
 "automix.detail" = "在歌曲之間平滑過渡，不再生硬切歌。";
 "automix.mode" = "混音方式";
 "automix.mode.smart" = "智能混音";

@@ -9613,14 +9613,18 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     let red: Double
     let green: Double
     let blue: Double
-    // batchLD: colour sampled at the picture's foot
-    // edge, for the dissolve join below.
-    let footRed: Double
-    let footGreen: Double
-    let footBlue: Double
+    // batchLK (Jack 2026-12-28 01:37 HST, Apple
+    // material-mask form + foot multi-column
+    // colour, found on GitHub/official docs --
+    // not guessed): five colours sampled across
+    // the picture's foot edge, left to right, so
+    // the solid reconnect below starts from the
+    // colours the cover actually ends in at each
+    // column, not one averaged foot colour.
+    let footColumns: [(Double, Double, Double)]
     var color: Color { Color(red: red, green: green, blue: blue) }
-    var footColor: Color {
-        Color(red: footRed, green: footGreen, blue: footBlue)
+    var footColumnColors: [Color] {
+        footColumns.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
     }
     var aspect: CGFloat { image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 1 }
     var isDark: Bool { red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.58 }
@@ -9732,13 +9736,12 @@ actor AlohaYingxiaPainter {
             image: decoded,
             red: sampled.main.0, green: sampled.main.1,
             blue: sampled.main.2,
-            footRed: sampled.foot.0, footGreen: sampled.foot.1,
-            footBlue: sampled.foot.2)
+            footColumns: sampled.footColumns)
     }
 
     private func palette(_ image: CGImage)
         -> (main: (Double, Double, Double),
-            foot: (Double, Double, Double)) {
+            footColumns: [(Double, Double, Double)]) {
         let width = 24, height = 36
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         guard let bitmap = CGContext(
@@ -9746,7 +9749,11 @@ actor AlohaYingxiaPainter {
             bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return ((0.08, 0.08, 0.08), (0.08, 0.08, 0.08)) }
+        else {
+            return ((0.08, 0.08, 0.08),
+                    Array(repeating: (0.08, 0.08, 0.08),
+                          count: 5))
+        }
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         struct Bin { var weight = 0.0; var r = 0.0; var g = 0.0; var b = 0.0 }
         var bins: [Int: Bin] = [:]
@@ -9767,50 +9774,36 @@ actor AlohaYingxiaPainter {
                 bins[key] = bin
             }
         }
-        // batchLD (Jack 2026-12-27 22:36 HST, Cassette
-        // edge-alpha form): sample the foot edge itself
-        // (bottom quarter, weighted toward the last
-        // row) so the dissolve gradient starts from
-        // the colour the cover actually ends in, not
-        // the upper dominant colour the ground uses.
-        var footBins: [Int: Bin] = [:]
-        var footAvg = Bin()
+        // batchLK: sample the foot edge in five
+        // columns (bottom quarter, weighted toward
+        // the last row); each column keeps its own
+        // average so left/right foot colours both
+        // reconnect, where batchLD's single foot
+        // colour left a visible boundary whenever
+        // the ground colour differed from the foot.
+        var columns = [Bin](repeating: Bin(), count: 5)
         for y in 27..<height {
             for x in 0..<width {
                 let i = (y * width + x) * 4
-                let r = Double(pixels[i]) / 255
-                let g = Double(pixels[i + 1]) / 255
-                let b = Double(pixels[i + 2]) / 255
                 let near = 0.4 + Double(y - 27) / 9
-                footAvg.weight += near
-                footAvg.r += r * near
-                footAvg.g += g * near
-                footAvg.b += b * near
-                let high = max(r, g, b), low = min(r, g, b)
-                guard high > 0.055, low < 0.88 else { continue }
-                let saturation = high > 0 ? (high - low) / high : 0
-                let weight = (0.35 + saturation * 0.65) * near
-                let key = Int(r * 5) * 36 + Int(g * 5) * 6 + Int(b * 5)
-                var bin = footBins[key, default: Bin()]
-                bin.weight += weight
-                bin.r += r * weight; bin.g += g * weight; bin.b += b * weight
-                footBins[key] = bin
+                let column = min(4, x * 5 / width)
+                columns[column].weight += near
+                columns[column].r += Double(pixels[i]) / 255 * near
+                columns[column].g += Double(pixels[i + 1]) / 255 * near
+                columns[column].b += Double(pixels[i + 2]) / 255 * near
             }
         }
-        let footBin = footBins.values.max(by: { $0.weight < $1.weight })
-        let foot = (footBin != nil && footBin!.weight > 0)
-            ? (footBin!.r / footBin!.weight,
-               footBin!.g / footBin!.weight,
-               footBin!.b / footBin!.weight)
-            : (footAvg.r / max(footAvg.weight, 0.001),
-               footAvg.g / max(footAvg.weight, 0.001),
-               footAvg.b / max(footAvg.weight, 0.001))
+        let footColumns = columns.map { bin in
+            (bin.r / max(bin.weight, 0.001),
+             bin.g / max(bin.weight, 0.001),
+             bin.b / max(bin.weight, 0.001))
+        }
         guard let dominant = bins.values.max(by: { $0.weight < $1.weight }),
               dominant.weight > 0
-        else { return ((0.08, 0.08, 0.08), foot) }
+        else { return ((0.08, 0.08, 0.08), footColumns) }
         return ((dominant.r / dominant.weight,
                  dominant.g / dominant.weight,
-                 dominant.b / dominant.weight), foot)
+                 dominant.b / dominant.weight), footColumns)
     }
 }
 
@@ -10176,34 +10169,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .rounded()
             let solidProgress = min(1, max(0,
                 (scrollProgress - 2.0 / 3.0) * 3))
-            // batchLJ (Jack 2026-12-28 01:32 HST
-            // screenshot, Jay Chou artist page:
-            // 滑到一半时全露出来了，渐变蒙板全没了):
-            // the cover layers drift up 0.78 x
-            // scrollY (artwork/dynamic offset below)
-            // but batchLD's dissolve mask and the
-            // foot-edge gradient behind it stayed
-            // fixed to the frame, so by half scroll
-            // the cover foot had drifted up to the
-            // mask's opaque start and ended in a
-            // hard edge over flat ground -- the
-            // gradient zone sat below the foot,
-            // dissolving solid ground into the
-            // same solid ground, invisible. The
-            // mask and foot gradient now shift up
-            // by the same drift, registered with
-            // the cover foot at every scroll
-            // position: alpha per cover point is
-            // unchanged, the foot always dissolves
-            // through the full smoothstep into
-            // paint colour at its own edge, and
-            // the solid reconnect above still
-            // takes over from the last third.
-            // Pull (scrollY < 0) drifts nothing;
-            // the frame extension stretches the
-            // dissolve as before.
-            let dissolveShift = 0.78 * scrollProgress
-                * heroHeight / max(frameHeight, 1)
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10237,27 +10202,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // the white page showing at the foot).
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: frameHeight)
-                // batchLD foot dissolve join (Jack
-                // 2026-12-27 22:36 HST): no solid band
-                // drawn over the cover foot. Behind the
-                // cover, the sampled foot-edge colour
-                // gradients into the ground colour; the
-                // one alpha mask on the container below
-                // dissolves static and dynamic alike
-                // into it (Cassette edge-alpha form).
-                LinearGradient(
-                    stops: [
-                        .init(color: paint?.footColor
-                                  ?? Color(white: 0.06),
-                              location: max(0, 0.58
-                                            - dissolveShift)),
-                        .init(color: paint?.color
-                                  ?? Color(white: 0.06),
-                              location: max(0, 1
-                                            - dissolveShift))],
-                    startPoint: .top, endPoint: .bottom)
-                .frame(width: width, height: frameHeight)
-                .allowsHitTesting(false)
                 if let paint {
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
@@ -10377,16 +10321,82 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // (DiscoverArtwork.swift:339)
                     // moved down 0.72 -> 0.86
                     // (batchKE above).
-                    // batchLD: the drawn solid footFade
-                    // overlay is gone; the container's
-                    // one alpha dissolve mask below
-                    // joins video and still alike.
+                    // batchLK: no drawn solid footFade
+                    // and no container dissolve; the
+                    // material-mask transition layer
+                    // below joins video and still alike.
                   }
                   .scaleEffect(1 + coverBlur * 2
                                / max(width, 1))
                   .blur(radius: coverBlur, opaque: true)
                   .allowsHitTesting(false)
                 }
+                // batchLK transition layer (Jack
+                // 2026-12-28 01:37 HST approved the
+                // GitHub/official-docs form; batchLD
+                // dissolve deleted -- it never melted
+                // together and broke at half scroll,
+                // batchLJ): Apple's material gradient
+                // mask (Creating a tvOS media catalog
+                // app in SwiftUI: regularMaterial
+                // masked by a LinearGradient, content
+                // frosts gradually into the backdrop)
+                // over the cover from one third,
+                // deepening to two thirds, then the
+                // foot's five sampled column colours
+                // fade in and turn solid into the
+                // ground colour at the foot, joining
+                // the list. One layer over static and
+                // dynamic alike. It carries the
+                // cover's own transform -- pull scale
+                // from the top anchor and the 0.78
+                // scroll drift -- so it can never
+                // detach from the cover foot at half
+                // scroll the way the fixed dissolve
+                // mask did. One material layer only,
+                // for heat.
+                ZStack(alignment: .top) {
+                    Rectangle()
+                        .fill(.regularMaterial)
+                        .mask {
+                            LinearGradient(
+                                stops: Self.smoothstepStops(
+                                    from: 1.0 / 3.0,
+                                    to: 2.0 / 3.0),
+                                startPoint: .top,
+                                endPoint: .bottom)
+                        }
+                    Rectangle()
+                        .fill(LinearGradient(
+                            stops: Self.footColumnStops(
+                                paint?.footColumnColors
+                                    ?? Array(repeating:
+                                        Color(white: 0.06),
+                                        count: 5)),
+                            startPoint: .leading,
+                            endPoint: .trailing))
+                        .mask {
+                            LinearGradient(
+                                stops: Self.smoothstepStops(
+                                    from: 2.0 / 3.0, to: 0.92),
+                                startPoint: .top,
+                                endPoint: .bottom)
+                        }
+                    Rectangle()
+                        .fill(paint?.color
+                              ?? Color(white: 0.06))
+                        .mask {
+                            LinearGradient(
+                                stops: Self.smoothstepStops(
+                                    from: 0.78, to: 1),
+                                startPoint: .top,
+                                endPoint: .bottom)
+                        }
+                }
+                .frame(width: width, height: heroHeight)
+                .offset(y: -max(0, scrollY) * 0.78)
+                .scaleEffect(pullScale, anchor: .top)
+                .allowsHitTesting(false)
                 // Solid reconnect (batchKP above):
                 // sampled colour gradually over the
                 // blurred cover from the last third,
@@ -10399,23 +10409,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             }
             .frame(width: width, height: frameHeight,
                    alignment: .top)
-            // batchLD: the one foot mask for the whole
-            // framework -- alpha long gradient
-            // (smoothstep, opaque to 0.58 of the
-            // frame, clear at the foot) dissolving
-            // cover, ground gradient and solid
-            // reconnect together into the page ground
-            // below. Static and dynamic share it, so
-            // their joins cannot differ; pull extends
-            // the frame and the dissolve with it, and
-            // the rail mirror copies the dissolved
-            // composite.
-            .mask {
-                LinearGradient(
-                    stops: Self.footDissolveStops(
-                        shift: dissolveShift),
-                    startPoint: .top, endPoint: .bottom)
-            }
             // #603's approved form, restored: the
             // extension directly on the container,
             // then a maxWidth frame placing it at
@@ -10461,45 +10454,51 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// picture foot into the sampled colour and holds
     /// it solid to the box bottom (bottom frosted
     /// transition with the painter's baked blur).
-    /// batchLJ: `shift` is the cover drift as a
-    /// frame fraction (see dissolveShift above);
-    /// the whole smoothstep moves up with the
-    /// cover foot, locations clamped to the
-    /// frame with alpha sampled at the clamped
-    /// position, so a half-scrolled cover keeps
-    /// the same gradient it had at rest instead
-    /// of exposing its foot past the mask.
-    private static func footDissolveStops(
-        shift: CGFloat) -> [Gradient.Stop] {
-        let start: CGFloat = 0.58 - shift
-        let length: CGFloat = 0.42
-        func alpha(at location: CGFloat) -> CGFloat {
-            let t = min(1, max(0,
-                (location - start) / length))
-            return 1 - (3 * t * t - 2 * t * t * t)
-        }
+    /// batchLK: smoothstep alpha stops for the
+    /// transition masks above -- clear before
+    /// `from`, full at `to`, zero slope at both
+    /// ends so no fold line shows where the
+    /// frost or the solid reconnect begins.
+    private static func smoothstepStops(
+        from: CGFloat, to: CGFloat) -> [Gradient.Stop] {
         var stops: [Gradient.Stop] = [
-            .init(color: .black.opacity(alpha(at: 0)),
-                  location: 0)]
-        if start > 0 {
-            stops.append(.init(color: .black,
-                               location: start))
+            .init(color: .black.opacity(0), location: 0)]
+        if from > 0 {
+            stops.append(.init(color: .black.opacity(0),
+                               location: from))
         }
         for step in 1...8 {
-            let location = start + length
-                * CGFloat(step) / 8
-            guard location > 0 else { continue }
+            let t = CGFloat(step) / 8
             stops.append(.init(
-                color: .black.opacity(
-                    alpha(at: location)),
-                location: min(1, location)))
+                color: .black.opacity(3 * t * t - 2 * t * t * t),
+                location: from + (to - from) * t))
         }
-        if (stops.last?.location ?? 0) < 1 {
-            stops.append(.init(
-                color: .black.opacity(alpha(at: 1)),
-                location: 1))
+        if to < 1 {
+            stops.append(.init(color: .black, location: 1))
         }
         return stops
+    }
+
+    /// batchLK: the five foot column colours as
+    /// horizontal gradient stops, left to right;
+    /// horizontal interpolation joins the columns
+    /// with no seams (MeshGradient would need
+    /// iOS 18, deployment stays 17).
+    private static func footColumnStops(
+        _ colors: [Color]) -> [Gradient.Stop] {
+        guard colors.count > 1 else {
+            return [.init(color: colors.first
+                              ?? Color(white: 0.06),
+                          location: 0),
+                    .init(color: colors.first
+                              ?? Color(white: 0.06),
+                          location: 1)]
+        }
+        return colors.enumerated().map { index, color in
+            .init(color: color,
+                  location: CGFloat(index)
+                      / CGFloat(colors.count - 1))
+        }
     }
 
     @ViewBuilder
@@ -10548,9 +10547,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // height, so static and dynamic join
             // the ground in one layer with one
             // algorithm. The painter bakes no foot.
-            // batchLD: no solid footFade over the
-            // still either; same container alpha
-            // dissolve mask as the dynamic layer.
+            // batchLK: no solid footFade over the
+            // still either; same material-mask
+            // transition layer as the dynamic one.
         }
             .frame(width: width, height: heroHeight, alignment: .top)
             // Sampled ground behind the still

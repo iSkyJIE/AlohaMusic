@@ -1764,6 +1764,8 @@
 "about.update.checkFailed" = "アップデートを確認できませんでした：%@";
 "about.update.ok" = "OK";
 "about.update.autoCheck" = "アップデートを自動的に確認";
+"about.update.on" = "オン";
+"about.update.off" = "オフ";
 "automix.detail" = "曲の切り替えを滑らかにつなぎ、唐突な切断をなくします。";
 "automix.mode" = "ミックス方式";
 "automix.mode.smart" = "スマートミックス";
