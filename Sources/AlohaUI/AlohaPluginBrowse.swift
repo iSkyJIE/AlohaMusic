@@ -10176,6 +10176,34 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .rounded()
             let solidProgress = min(1, max(0,
                 (scrollProgress - 2.0 / 3.0) * 3))
+            // batchLJ (Jack 2026-12-28 01:32 HST
+            // screenshot, Jay Chou artist page:
+            // 滑到一半时全露出来了，渐变蒙板全没了):
+            // the cover layers drift up 0.78 x
+            // scrollY (artwork/dynamic offset below)
+            // but batchLD's dissolve mask and the
+            // foot-edge gradient behind it stayed
+            // fixed to the frame, so by half scroll
+            // the cover foot had drifted up to the
+            // mask's opaque start and ended in a
+            // hard edge over flat ground -- the
+            // gradient zone sat below the foot,
+            // dissolving solid ground into the
+            // same solid ground, invisible. The
+            // mask and foot gradient now shift up
+            // by the same drift, registered with
+            // the cover foot at every scroll
+            // position: alpha per cover point is
+            // unchanged, the foot always dissolves
+            // through the full smoothstep into
+            // paint colour at its own edge, and
+            // the solid reconnect above still
+            // takes over from the last third.
+            // Pull (scrollY < 0) drifts nothing;
+            // the frame extension stretches the
+            // dissolve as before.
+            let dissolveShift = 0.78 * scrollProgress
+                * heroHeight / max(frameHeight, 1)
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10221,10 +10249,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     stops: [
                         .init(color: paint?.footColor
                                   ?? Color(white: 0.06),
-                              location: 0.58),
+                              location: max(0, 0.58
+                                            - dissolveShift)),
                         .init(color: paint?.color
                                   ?? Color(white: 0.06),
-                              location: 1)],
+                              location: max(0, 1
+                                            - dissolveShift))],
                     startPoint: .top, endPoint: .bottom)
                 .frame(width: width, height: frameHeight)
                 .allowsHitTesting(false)
@@ -10382,7 +10412,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // composite.
             .mask {
                 LinearGradient(
-                    stops: Self.footDissolveStops,
+                    stops: Self.footDissolveStops(
+                        shift: dissolveShift),
                     startPoint: .top, endPoint: .bottom)
             }
             // #603's approved form, restored: the
@@ -10430,17 +10461,43 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// picture foot into the sampled colour and holds
     /// it solid to the box bottom (bottom frosted
     /// transition with the painter's baked blur).
-    private static var footDissolveStops: [Gradient.Stop] {
-        let start: CGFloat = 0.58
+    /// batchLJ: `shift` is the cover drift as a
+    /// frame fraction (see dissolveShift above);
+    /// the whole smoothstep moves up with the
+    /// cover foot, locations clamped to the
+    /// frame with alpha sampled at the clamped
+    /// position, so a half-scrolled cover keeps
+    /// the same gradient it had at rest instead
+    /// of exposing its foot past the mask.
+    private static func footDissolveStops(
+        shift: CGFloat) -> [Gradient.Stop] {
+        let start: CGFloat = 0.58 - shift
+        let length: CGFloat = 0.42
+        func alpha(at location: CGFloat) -> CGFloat {
+            let t = min(1, max(0,
+                (location - start) / length))
+            return 1 - (3 * t * t - 2 * t * t * t)
+        }
         var stops: [Gradient.Stop] = [
-            .init(color: .black, location: 0),
-            .init(color: .black, location: start)]
+            .init(color: .black.opacity(alpha(at: 0)),
+                  location: 0)]
+        if start > 0 {
+            stops.append(.init(color: .black,
+                               location: start))
+        }
         for step in 1...8 {
-            let t = CGFloat(step) / 8
-            let alpha = 1 - (3 * t * t - 2 * t * t * t)
+            let location = start + length
+                * CGFloat(step) / 8
+            guard location > 0 else { continue }
             stops.append(.init(
-                color: .black.opacity(alpha),
-                location: start + (1 - start) * t))
+                color: .black.opacity(
+                    alpha(at: location)),
+                location: min(1, location)))
+        }
+        if (stops.last?.location ?? 0) < 1 {
+            stops.append(.init(
+                color: .black.opacity(alpha(at: 1)),
+                location: 1))
         }
         return stops
     }
