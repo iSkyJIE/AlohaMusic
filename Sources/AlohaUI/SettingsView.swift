@@ -8665,6 +8665,11 @@ final class AlohaUpdater: NSObject, ObservableObject {
     }
     @Published var phase: Phase = .idle
     @Published var showSheet = false
+    /// Yingxia manual-check result alert (App/Updates.swift:69,
+    /// :155-160, presented :754-756): tapping the version row
+    /// always reports the outcome — latest version, or why the
+    /// check failed (Jack 2026-12-27).
+    @Published var message: String?
     /// Yingxia `lastChecked` (App/Updates.swift:77): when
     /// the release feed last answered, kept across launches
     /// for the About footer (SettingsView.swift:1585).
@@ -8686,7 +8691,6 @@ final class AlohaUpdater: NSObject, ObservableObject {
 
     func check(interactive: Bool) {
         phase = .checking
-        if interactive { showSheet = true }
         Task {
             do {
                 let latest = try await AlohaReleaseChecker.latest()
@@ -8697,11 +8701,22 @@ final class AlohaUpdater: NSObject, ObservableObject {
                     showSheet = true
                 } else {
                     phase = .upToDate
-                    if !interactive { showSheet = false }
+                    showSheet = false
+                    // Yingxia manual check (App/Updates.swift:159):
+                    // "Yingxia %@ is the latest version."
+                    if interactive {
+                        message = String(format: L.string("about.update.latestVersion"),
+                                         AlohaAboutInfo.displayVersion)
+                    }
                 }
             } catch {
                 phase = .failed(error.localizedDescription)
-                if !interactive { showSheet = false }
+                showSheet = false
+                // Yingxia manual check (App/Updates.swift:155).
+                if interactive {
+                    message = String(format: L.string("about.update.checkFailed"),
+                                     error.localizedDescription)
+                }
             }
         }
     }
@@ -8949,6 +8964,10 @@ struct AlohaProgressRing: View {
 struct AlohaAboutSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject private var updater = AlohaUpdater.shared
+    /// Launch auto-check switch, shown in the update-result
+    /// popup (Jack 2026-12-27). Same key `autoCheckIfEnabled`
+    /// reads, default on; writing it takes effect at once.
+    @AppStorage("aloha.autoCheckUpdates") private var autoCheckUpdates = true
 
     var body: some View {
             Section {
@@ -8960,7 +8979,7 @@ struct AlohaAboutSection: View {
                     if case .available = updater.phase {
                         updater.showSheet = true
                     } else {
-                        updater.check(interactive: false)
+                        updater.check(interactive: true)
                     }
                 } label: { appRow }
                 .tint(.primary)
@@ -9035,11 +9054,69 @@ struct AlohaAboutSection: View {
                         .frame(maxWidth: .infinity).padding(.top, 28)
                 }
             }
+            // Yingxia update-result alert (App/Updates.swift:754-756):
+            // "Software Update" / message / OK, OK in the accent
+            // (Aloha colour theme, Jack 2026-12-27), with the
+            // auto-check switch inside the popup (Jack
+            // 2026-12-27). A system alert cannot hold a switch,
+            // so the same card is presented over a dimmed page.
+            .fullScreenCover(isPresented: Binding(get: { updater.message != nil },
+                                                  set: { if !$0 { updater.message = nil } })) {
+                updateResultPopup
+                    .presentationBackground(.clear)
+            }
+            .tint(settingsStore.settings.themeAccent)
     }
 
     private var isChecking: Bool {
         if case .checking = updater.phase { return true }
         return false
+    }
+
+    /// Update-result popup card: title, message, the
+    /// auto-check switch, OK — switch and OK in the Aloha
+    /// colour theme, text primary/secondary.
+    private var updateResultPopup: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture { updater.message = nil }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L.string("about.update.alertTitle"))
+                    .font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                Text(updater.message ?? "")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                HStack(spacing: 12) {
+                    Text(L.string("about.update.autoCheck"))
+                        .font(.body).foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $autoCheckUpdates)
+                        .labelsHidden()
+                        .tint(settingsStore.settings.themeAccent)
+                }
+                .padding(.top, 20)
+                Button {
+                    updater.message = nil
+                } label: {
+                    Text(L.string("about.update.ok"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(settingsStore.settings.themeAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 20)
+            }
+            .padding(24)
+            .frame(maxWidth: 340)
+            .background(.regularMaterial,
+                        in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(.horizontal, 28)
+        }
     }
 
     /// Yingxia `appRow` (App/SettingsView.swift:1832-1858):
@@ -9292,43 +9369,52 @@ struct AlohaReleaseNotesView: View {
     }
 }
 
-/// History What's New (Jack's phone build): every published
-/// Aloha release, newest first, each opening its notes.
+/// History What's New (Jack's phone build; layout per
+/// Yingxia `ReleaseNotesView`, App/Updates.swift:219-):
+/// the same hero (mark + eyebrow, heavy title, subtitle,
+/// :329-350, iOS sizes :531-535) and phone feature list
+/// (50pt tile, title/detail rows, divider inset past the
+/// tile, :429-453) as this version's notes — not a Form
+/// list of links (Jack 2026-12-27: 历史版本新功能布局
+/// 不一样). Every published Aloha release, newest first,
+/// is one section under the hero: version/date eyebrow,
+/// then its feature rows. Gap, stated plainly: the local
+/// Yingxia clone has no history page (the row is from
+/// Jack's phone build), so the section stacking follows
+/// ReleaseNotesView's own layout item by item; no
+/// cinematic backdrop, page keeps Aloha's themed glass
+/// canvas (colour-theme premise), icons follow both
+/// icon styles, text primary/secondary.
 struct AlohaReleaseHistoryView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @State private var releases: [AlohaReleaseChecker.Release] = []
     @State private var failed = false
     @State private var loading = true
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
 
     var body: some View {
-        Form {
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 36) {
+                hero
                 if loading {
                     HStack(spacing: 10) {
                         AlohaLoadingMark(size: 20)
                         Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 24)
                 } else if releases.isEmpty {
-                    Text(L.string("about.notes.empty")).foregroundStyle(.secondary)
+                    Text(L.string("about.notes.empty"))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 24)
                 } else {
-                    ForEach(releases) { release in
-                        AlohaPreservedSettingsLink(id: "about.history.\(release.version)") {
-                            AlohaReleaseNotesView(settingsStore: settingsStore, release: release)
-                        } label: {
-                            SettingsFormLabel(
-                                symbol: "sparkles", tint: .purple,
-                                title: String(format: L.string("about.whatsNew"), release.version),
-                                subtitle: release.publishedAt?.formatted(
-                                    date: .abbreviated, time: .omitted))
-                                .lineLimit(1)
-                        }
+                    ForEach(Array(releases.enumerated()), id: \.element.id) { _, release in
+                        releaseSection(release)
                     }
                 }
-            } header: {
-                Text(L.string("about.history"))
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
+            .padding(.top, 24).padding(.bottom, 24)
         }
+        .scrollIndicators(.hidden)
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
@@ -9342,6 +9428,137 @@ struct AlohaReleaseHistoryView: View {
             }
             loading = false
         }
+    }
+
+    /// Yingxia hero (App/Updates.swift:329-350): mark and
+    /// eyebrow, heavy title, subtitle.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                if let icon = AlohaAboutSection.primaryIcon {
+                    Image(uiImage: icon).resizable().scaledToFill()
+                        .frame(width: 26, height: 26)
+                        .clipShape(RoundedRectangle(cornerRadius: 26 * 0.225, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+                Text(L.string("about.history.eyebrow"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Text(L.string("about.history"))
+                .font(.system(size: 40, weight: .heavy)).tracking(-0.6)
+                .lineLimit(2).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(L.string("about.history.subtitle"))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 520, alignment: .leading)
+        }
+        .padding(.horizontal, 24)
+    }
+
+    /// One release: version/date eyebrow over its feature
+    /// rows, same list form as ReleaseNotesView's phone
+    /// feature list (App/Updates.swift:429-453).
+    private func releaseSection(_ release: AlohaReleaseChecker.Release) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                Text(String(format: L.string("about.notes.eyebrow"), release.version))
+                    .font(.system(size: 12, weight: .semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+                if let date = release.publishedAt {
+                    Text(date.formatted(date: .abbreviated, time: .omitted))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 24)
+            .accessibilityElement(children: .combine)
+            let features = Self.features(release.body)
+            if features.isEmpty {
+                Text(L.string("about.notes.empty"))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 24).padding(.top, 14)
+            } else {
+                ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
+                    if index > 0 {
+                        Divider().padding(.leading, 24 + 50 + 14)
+                    }
+                    HStack(alignment: .top, spacing: 14) {
+                        featureTile(index)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Self.markdown(feature.title))
+                                .font(.system(size: 16, weight: .semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !feature.detail.isEmpty {
+                                Text(Self.markdown(feature.detail))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    /// Yingxia `ReleaseArt` tile (App/Updates.swift:
+    /// 540-575), same as this version's notes: palette
+    /// gradient, lit corner, symbol in both icon styles.
+    private func featureTile(_ index: Int) -> some View {
+        let palettes: [[Color]] = [
+            [Color(red: 1.0, green: 0.60, blue: 0.28), Color(red: 0.78, green: 0.20, blue: 0.28)],
+            [Color(red: 0.52, green: 0.42, blue: 1.0), Color(red: 0.16, green: 0.14, blue: 0.50)],
+            [Color(red: 0.18, green: 0.80, blue: 0.72), Color(red: 0.05, green: 0.30, blue: 0.56)],
+            [Color(red: 1.0, green: 0.82, blue: 0.32), Color(red: 0.88, green: 0.38, blue: 0.12)],
+            [Color(red: 1.0, green: 0.45, blue: 0.62), Color(red: 0.45, green: 0.12, blue: 0.42)],
+        ]
+        let colors = palettes[index % palettes.count]
+        return ZStack {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [.white.opacity(0.32), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 50)
+            if iconStyle == .kubai {
+                KubaiGlyph(name: "k-history-amber", side: 34, active: false)
+            } else {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 50, height: 50)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    /// Body paragraphs as feature rows, same parsing as
+    /// this version's notes.
+    private static func features(_ body: String) -> [(title: String, detail: String)] {
+        guard !body.isEmpty else { return [] }
+        return body.components(separatedBy: "\n\n").compactMap { block in
+            let lines = block.split(separator: "\n").map {
+                $0.trimmingCharacters(in: CharacterSet(charactersIn: " #-*"))
+            }.filter { !$0.isEmpty }
+            guard let first = lines.first else { return nil }
+            return (first, lines.dropFirst().joined(separator: " "))
+        }
+    }
+
+    private static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
     }
 }
 

@@ -1738,6 +1738,8 @@
 "about.checkNow" = "Check Now";
 "about.whatsNew" = "What's New in Version %@";
 "about.history" = "What's New in Past Versions";
+"about.history.eyebrow" = "Aloha · Past Versions";
+"about.history.subtitle" = "Here's what each past version brought.";
 "about.officialWebsite" = "Official Website";
 "about.share" = "Share Aloha";
 "about.lastChecked" = "Last checked %@";
@@ -1784,6 +1786,11 @@
 "about.update.handedOff" = "Handed off to TrollStore";
 "about.update.handedOffHint" = "Finish the install in TrollStore";
 "about.update.done" = "Done";
+"about.update.alertTitle" = "Software Update";
+"about.update.latestVersion" = "Aloha %@ is the latest version.";
+"about.update.checkFailed" = "Couldn't check for updates: %@";
+"about.update.ok" = "OK";
+"about.update.autoCheck" = "Automatically Check for Updates";
 "automix.detail" = "Blend smoothly between songs instead of cutting abruptly.";
 "automix.mode" = "Mixing Mode";
 "automix.mode.smart" = "Smart Mix";

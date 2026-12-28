@@ -1738,6 +1738,8 @@
 "about.checkNow" = "立即检查";
 "about.whatsNew" = "%@ 版本新功能";
 "about.history" = "历史版本新功能";
+"about.history.eyebrow" = "Aloha · 历史版本";
+"about.history.subtitle" = "以下是每个历史版本的新功能。";
 "about.officialWebsite" = "官方网站";
 "about.share" = "分享 Aloha";
 "about.lastChecked" = "上次检查：%@";
@@ -1784,6 +1786,11 @@
 "about.update.handedOff" = "已移交 TrollStore 安装";
 "about.update.handedOffHint" = "请在 TrollStore 中完成安装";
 "about.update.done" = "完成";
+"about.update.alertTitle" = "软件更新";
+"about.update.latestVersion" = "Aloha %@ 已是最新版本。";
+"about.update.checkFailed" = "无法检查更新：%@";
+"about.update.ok" = "好";
+"about.update.autoCheck" = "自动检查更新";
 "automix.detail" = "在歌曲之间平滑过渡，不再生硬切歌。";
 "automix.mode" = "混音方式";
 "automix.mode.smart" = "智能混音";

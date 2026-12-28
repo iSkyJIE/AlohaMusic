@@ -9613,7 +9613,15 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     let red: Double
     let green: Double
     let blue: Double
+    // batchLD: colour sampled at the picture's foot
+    // edge, for the dissolve join below.
+    let footRed: Double
+    let footGreen: Double
+    let footBlue: Double
     var color: Color { Color(red: red, green: green, blue: blue) }
+    var footColor: Color {
+        Color(red: footRed, green: footGreen, blue: footBlue)
+    }
     var aspect: CGFloat { image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 1 }
     var isDark: Bool { red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.58 }
 }
@@ -9707,7 +9715,7 @@ actor AlohaYingxiaPainter {
                 kCGImageSourceThumbnailMaxPixelSize: 1600,
                 kCGImageSourceShouldCacheImmediately: true,
               ] as CFDictionary) else { return nil }
-        let rgb = palette(decoded)
+        let sampled = palette(decoded)
         // batchKM (Jack 2026-12-27 10:17 HST: 视角上
         // 静态没有动态视频衔接好，是否同一套框架):
         // same framework, but the still's foot was
@@ -9720,10 +9728,17 @@ actor AlohaYingxiaPainter {
         // still gets the dynamic layer's own footFade
         // gradient in artwork() below, one layer, one
         // join, static and dynamic alike.
-        return AlohaYingxiaPaint(image: decoded, red: rgb.0, green: rgb.1, blue: rgb.2)
+        return AlohaYingxiaPaint(
+            image: decoded,
+            red: sampled.main.0, green: sampled.main.1,
+            blue: sampled.main.2,
+            footRed: sampled.foot.0, footGreen: sampled.foot.1,
+            footBlue: sampled.foot.2)
     }
 
-    private func palette(_ image: CGImage) -> (Double, Double, Double) {
+    private func palette(_ image: CGImage)
+        -> (main: (Double, Double, Double),
+            foot: (Double, Double, Double)) {
         let width = 24, height = 36
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         guard let bitmap = CGContext(
@@ -9731,7 +9746,7 @@ actor AlohaYingxiaPainter {
             bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return (0.08, 0.08, 0.08) }
+        else { return ((0.08, 0.08, 0.08), (0.08, 0.08, 0.08)) }
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         struct Bin { var weight = 0.0; var r = 0.0; var g = 0.0; var b = 0.0 }
         var bins: [Int: Bin] = [:]
@@ -9752,11 +9767,50 @@ actor AlohaYingxiaPainter {
                 bins[key] = bin
             }
         }
+        // batchLD (Jack 2026-12-27 22:36 HST, Cassette
+        // edge-alpha form): sample the foot edge itself
+        // (bottom quarter, weighted toward the last
+        // row) so the dissolve gradient starts from
+        // the colour the cover actually ends in, not
+        // the upper dominant colour the ground uses.
+        var footBins: [Int: Bin] = [:]
+        var footAvg = Bin()
+        for y in 27..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                let r = Double(pixels[i]) / 255
+                let g = Double(pixels[i + 1]) / 255
+                let b = Double(pixels[i + 2]) / 255
+                let near = 0.4 + Double(y - 27) / 9
+                footAvg.weight += near
+                footAvg.r += r * near
+                footAvg.g += g * near
+                footAvg.b += b * near
+                let high = max(r, g, b), low = min(r, g, b)
+                guard high > 0.055, low < 0.88 else { continue }
+                let saturation = high > 0 ? (high - low) / high : 0
+                let weight = (0.35 + saturation * 0.65) * near
+                let key = Int(r * 5) * 36 + Int(g * 5) * 6 + Int(b * 5)
+                var bin = footBins[key, default: Bin()]
+                bin.weight += weight
+                bin.r += r * weight; bin.g += g * weight; bin.b += b * weight
+                footBins[key] = bin
+            }
+        }
+        let footBin = footBins.values.max(by: { $0.weight < $1.weight })
+        let foot = (footBin != nil && footBin!.weight > 0)
+            ? (footBin!.r / footBin!.weight,
+               footBin!.g / footBin!.weight,
+               footBin!.b / footBin!.weight)
+            : (footAvg.r / max(footAvg.weight, 0.001),
+               footAvg.g / max(footAvg.weight, 0.001),
+               footAvg.b / max(footAvg.weight, 0.001))
         guard let dominant = bins.values.max(by: { $0.weight < $1.weight }),
-              dominant.weight > 0 else { return (0.08, 0.08, 0.08) }
-        return (dominant.r / dominant.weight,
-                dominant.g / dominant.weight,
-                dominant.b / dominant.weight)
+              dominant.weight > 0
+        else { return ((0.08, 0.08, 0.08), foot) }
+        return ((dominant.r / dominant.weight,
+                 dominant.g / dominant.weight,
+                 dominant.b / dominant.weight), foot)
     }
 }
 
@@ -10155,6 +10209,25 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // the white page showing at the foot).
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: frameHeight)
+                // batchLD foot dissolve join (Jack
+                // 2026-12-27 22:36 HST): no solid band
+                // drawn over the cover foot. Behind the
+                // cover, the sampled foot-edge colour
+                // gradients into the ground colour; the
+                // one alpha mask on the container below
+                // dissolves static and dynamic alike
+                // into it (Cassette edge-alpha form).
+                LinearGradient(
+                    stops: [
+                        .init(color: paint?.footColor
+                                  ?? Color(white: 0.06),
+                              location: 0.58),
+                        .init(color: paint?.color
+                                  ?? Color(white: 0.06),
+                              location: 1)],
+                    startPoint: .top, endPoint: .bottom)
+                .frame(width: width, height: frameHeight)
+                .allowsHitTesting(false)
                 if let paint {
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
@@ -10274,23 +10347,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // (DiscoverArtwork.swift:339)
                     // moved down 0.72 -> 0.86
                     // (batchKE above).
-                    LinearGradient(
-                        stops: [
-                            .init(color: (paint?.color
-                                          ?? Color(white: 0.06))
-                                      .opacity(0),
-                                  location: 0.86),
-                            .init(color: paint?.color
-                                      ?? Color(white: 0.06),
-                                  location: 1)],
-                        startPoint: .top, endPoint: .bottom)
-                    .frame(width: width, height: heroHeight)
-                    .scaleEffect(pullScale, anchor: .top)
-                    .offset(y: -max(0, scrollY) * 0.78)
-                    .opacity(motionReady ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.35),
-                               value: motionReady)
-                    .allowsHitTesting(false)
+                    // batchLD: the drawn solid footFade
+                    // overlay is gone; the container's
+                    // one alpha dissolve mask below
+                    // joins video and still alike.
                   }
                   .scaleEffect(1 + coverBlur * 2
                                / max(width, 1))
@@ -10309,6 +10369,22 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             }
             .frame(width: width, height: frameHeight,
                    alignment: .top)
+            // batchLD: the one foot mask for the whole
+            // framework -- alpha long gradient
+            // (smoothstep, opaque to 0.58 of the
+            // frame, clear at the foot) dissolving
+            // cover, ground gradient and solid
+            // reconnect together into the page ground
+            // below. Static and dynamic share it, so
+            // their joins cannot differ; pull extends
+            // the frame and the dissolve with it, and
+            // the rail mirror copies the dissolved
+            // composite.
+            .mask {
+                LinearGradient(
+                    stops: Self.footDissolveStops,
+                    startPoint: .top, endPoint: .bottom)
+            }
             // #603's approved form, restored: the
             // extension directly on the container,
             // then a maxWidth frame placing it at
@@ -10354,6 +10430,21 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// picture foot into the sampled colour and holds
     /// it solid to the box bottom (bottom frosted
     /// transition with the painter's baked blur).
+    private static var footDissolveStops: [Gradient.Stop] {
+        let start: CGFloat = 0.58
+        var stops: [Gradient.Stop] = [
+            .init(color: .black, location: 0),
+            .init(color: .black, location: start)]
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            let alpha = 1 - (3 * t * t - 2 * t * t * t)
+            stops.append(.init(
+                color: .black.opacity(alpha),
+                location: start + (1 - start) * t))
+        }
+        return stops
+    }
+
     @ViewBuilder
     private func artwork(_ paint: AlohaYingxiaPaint,
                          width: CGFloat, heroHeight: CGFloat,
@@ -10400,15 +10491,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // height, so static and dynamic join
             // the ground in one layer with one
             // algorithm. The painter bakes no foot.
-            LinearGradient(
-                stops: [
-                    .init(color: paint.color.opacity(0),
-                          location: 0.86),
-                    .init(color: paint.color,
-                          location: 1)],
-                startPoint: .top, endPoint: .bottom)
-            .frame(width: width, height: heroHeight)
-            .allowsHitTesting(false)
+            // batchLD: no solid footFade over the
+            // still either; same container alpha
+            // dissolve mask as the dynamic layer.
         }
             .frame(width: width, height: heroHeight, alignment: .top)
             // Sampled ground behind the still
