@@ -822,6 +822,13 @@ public final class PlayerViewModel {
     /// `MusicPlaybackSession.lastSavedPosition`): the periodic
     /// save only writes once playback moved 5 s past it.
     private var lastSavedResumePosition: Double = 0
+    /// Position of the session restored paused at launch
+    /// (Coda `restoreState`, PlayerService.swift:506,
+    /// :3041-3085): no item is loaded until Play, which
+    /// re-resolves and starts at this second (Coda
+    /// `togglePlayPause`, :699-710). Cleared by any load
+    /// staging, stop, or give-up.
+    private var restoredResumePosition: Double?
 
     /// The media resolved for the current track (audio source, HLS
     /// master URL for the video player, true length), in memory
@@ -1362,6 +1369,66 @@ public final class PlayerViewModel {
         if downloadQueue?.pending.contains(where: \.isActive) == true {
             beginDownloadBackgroundTask()
         }
+        restoreSavedSessionIfImmersive()
+    }
+
+    /// Coda launch restore (PlayerService.swift:506 init
+    /// `restoreState()`, :3041-3085): the saved queue,
+    /// current track and position come back paused, so
+    /// the mini bar shows the last song and Play resumes
+    /// at the breakpoint. 沉浸 only (Jack 2026-12-27
+    /// 沉浸就是按 Coda; 默认映匣不动 — its Continue card
+    /// stays the way back), and only while the resume
+    /// setting is on (the same `resumePlayback` gate as
+    /// `resumeFromPoint`). Nothing loads or sounds here:
+    /// the stream resolves on Play (`resume()`), exactly
+    /// as Coda's restored session re-resolves in
+    /// `togglePlayPause` (:699-710). A tap that starts
+    /// something first wins — the guards re-check after
+    /// the store read.
+    private func restoreSavedSessionIfImmersive() {
+        // Absent key = the AppStorage default `.coda`.
+        guard UserDefaults.standard.string(forKey: AlohaMiniBarStyle.key)
+                != AlohaMiniBarStyle.aloha.rawValue,
+              settingsStore?.settings.resumePlayback ?? true,
+              let historyStore else { return }
+        Task { [weak self] in
+            guard let self,
+                  let point = await historyStore.resumePoint(),
+                  point.isResumable, let track = point.currentTrack,
+                  currentTrack == nil, queue == nil,
+                  !isPlaying, stagedRun == nil else { return }
+            playlist = SavedPlaylist(
+                playlistId: "resume",
+                title: point.source ?? L.string("history.title"),
+                sourceInput: "",
+                isComplete: true,
+                tracks: point.tracks,
+                source: point.tracks.first?.source
+            )
+            detachedTrack = nil
+            dropPrepared()
+            lastSavedResumePosition = point.position
+            restoredResumePosition = point.position
+            queue = PlaybackQueue(
+                tracks: point.tracks,
+                startIndex: point.currentIndex,
+                isShuffling: point.isShuffling,
+                order: point.order,
+                collection: point.collection
+            )
+            currentTrack = track
+            currentCollection = point.collection
+            currentSavedPlaylist = nil
+            currentTime = max(0, point.position)
+            duration = track.durationSeconds ?? 0
+            isPlaying = false
+            updateNowPlaying()
+            // Coda loads the restored track's lyrics before
+            // the player first opens (PlayerService.swift:
+            // 507-510).
+            Task { await lyricsStore?.load(for: track) }
+        }
     }
 
     /// The player's settings and observers, again for each new player
@@ -1411,6 +1478,11 @@ public final class PlayerViewModel {
     /// watch. Runs on the main actor; never touches `isPlaying`
     /// (the 1.0.45 lesson).
     private func tick(_ time: CMTime) async {
+        // Launch-restored paused session: no item, no
+        // clock — the tick must not reconcile the
+        // restored position/duration back to zero
+        // before Play loads the stream.
+        if restoredResumePosition != nil, player.currentItem == nil { return }
         // Display trusts the known true duration, not the item
         // clock: the progressive itag-140 fallback reports
         // ~2x the real length with silence in the second half
@@ -1757,7 +1829,14 @@ public final class PlayerViewModel {
             player.play()
             isPlaying = true
         } else {
-            launchLoad()
+            // No item: a launch-restored session (or a
+            // give-up retry) re-resolves from here, at
+            // the restored breakpoint when there is one
+            // (Coda PlayerService.swift:708-710
+            // `startPlaying(track, resumeAt: progress)`).
+            let position = restoredResumePosition
+            restoredResumePosition = nil
+            launchLoad(resumePosition: position)
         }
         updateNowPlaying()
     }
@@ -2040,7 +2119,18 @@ public final class PlayerViewModel {
     }
 
     public func seek(to seconds: Double) {
-        guard player.currentItem != nil else { return }
+        guard player.currentItem != nil else {
+            // Restored paused, nothing loaded yet: the
+            // seek moves the breakpoint Play will start
+            // from (Coda's `progress` is the same value
+            // its seek writes, PlayerService.swift:710).
+            if restoredResumePosition != nil {
+                restoredResumePosition = seconds
+                currentTime = seconds
+                updateNowPlaying()
+            }
+            return
+        }
         listeningRecorder.discontinuity()
         // (1.0.106) Yingxia `seek` ends the tail
         // (`MusicPlaybackSession.swift:703-706`); the incoming
@@ -2057,6 +2147,7 @@ public final class PlayerViewModel {
     }
 
     public func stop() {
+        restoredResumePosition = nil
         endRadio()
         listeningRecorder.finish()
         recordHistoryPosition()
@@ -2141,6 +2232,7 @@ public final class PlayerViewModel {
     /// the bar stays, Now Playing stays open on the error, and
     /// the retry button can try the same track again.
     private func giveUpOnCurrentTrack() {
+        restoredResumePosition = nil
         recordHistoryPosition()
         saveResumePoint(force: true)
         cancelStartWatch()
@@ -3719,6 +3811,10 @@ public final class PlayerViewModel {
     /// here), and the generation claim is what `stop()` (1.0.58)
     /// invalidates.
     private func stageCurrentTrack() -> Int? {
+        // Any load supersedes the launch-restored
+        // breakpoint; `resume()` already captured it
+        // into the load's `resumePosition`.
+        restoredResumePosition = nil
         recordHistoryPosition()
         // (1.0.106) A new load drops the incoming crossfade song
         // and ends any fading tail — unless this load IS the

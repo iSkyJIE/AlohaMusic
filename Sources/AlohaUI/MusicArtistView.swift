@@ -127,7 +127,7 @@ struct MusicArtistView: View {
     // to the section page (:41-49, ArtistSectionView
     // :313-418) over the horizontal 7-row panel
     // (:126-131 MusicTrackPanel scrollsHorizontally),
-    // 专辑 shelf of 178 cards with publish-year subtitle
+    // 专辑 shelf of 148 cards (music-page shelf size, Jack 2026-12-27) with publish-year subtitle
     // (:92-105, :258-268), loading skeleton (:52-65) and
     // error + retry (:66-76). Host gaps, no fake items:
     // no EP 与单曲 split (host album search carries no
@@ -418,7 +418,7 @@ struct MusicArtistView: View {
                         } label: {
                             AlohaArtistAlbumCard(
                                 title: album.title, subtitle: album.year,
-                                coverURL: album.artworkURL, width: 178)
+                                coverURL: album.artworkURL, width: 148)
                         }
                         .buttonStyle(.plain)
                     }
@@ -446,7 +446,7 @@ struct MusicArtistView: View {
                             AlohaArtistAlbumCard(
                                 title: album.title,
                                 subtitle: album.releaseDate.map { String($0.prefix(4)) },
-                                coverURL: album.artworkURL, width: 178)
+                                coverURL: album.artworkURL, width: 148)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1166,15 +1166,15 @@ struct AppleAlbumCard: View {
 
 // MARK: - Coda artist section pages (ArtistSectionView,
 // ArtistDetailView.swift:313-418) and album card
-// (CoverCardBody, HomeView.swift:299-368: 178 cover
-// r22 hairline, title body-medium 2 lines, subtitle
+// (CoverCardBody, HomeView.swift:299-368: 148 cover
+// (music-page shelf size, Jack 2026-12-27) r22 hairline, title body-medium 2 lines, subtitle
 // footnote secondary).
 
 struct AlohaArtistAlbumCard: View {
     let title: String
     let subtitle: String?
     let coverURL: URL?
-    var width: CGFloat? = 178
+    var width: CGFloat? = 148
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1198,8 +1198,8 @@ struct AlohaArtistAlbumCard: View {
             .frame(width: width, height: width)
             .frame(maxWidth: width == nil ? .infinity : nil)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: min(22, (width ?? 178) * 22 / 178), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: min(22, (width ?? 178) * 22 / 178), style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 2) {
                 Text(AlohaContentText.display(title))
                     .font(.body.weight(.medium))
@@ -1261,7 +1261,7 @@ struct AlohaHostArtistAlbumsPage: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35),
                                           spacing: 16)],
                       spacing: 24) {
                 ForEach(albums) { album in
@@ -1294,7 +1294,7 @@ struct AlohaHostArtistAppleAlbumsPage: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35),
                                           spacing: 16)],
                       spacing: 24) {
                 ForEach(albums) { album in

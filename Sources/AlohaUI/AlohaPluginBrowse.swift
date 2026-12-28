@@ -9082,7 +9082,7 @@ struct AlohaPluginArtistSectionPage: View {
                     }
                     .padding(.horizontal, 8)
                 } else if !shownAlbums.isEmpty, let platform {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35),
                                                   spacing: 16)],
                               spacing: 24) {
                         ForEach(shownAlbums) { album in
@@ -11675,7 +11675,7 @@ private struct AlohaPluginSongListPage: View {
                                                 trackCount: other.trackCount ?? 0, ownerID: nil,
                                                 isOwned: nil, isSubscribed: nil, data: [:],
                                                 provider: other.provider),
-                                            width: 178, reservesTitleSpace: false,
+                                            width: 148, reservesTitleSpace: false,
                                             placeholderAccent: highlight, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: other.id), zoomNamespace: viewModel.player.zoomNamespace)
                                     }
                                     .buttonStyle(.plain)
@@ -13313,7 +13313,7 @@ private struct AlohaPluginSongListPage: View {
                                             from: Date(timeIntervalSince1970: Double($0) / 1000),
                                             dateStyle: .medium, timeStyle: .none)
                                     },
-                                    width: 178, codaCover: true,
+                                    width: 148, codaCover: true,
                                     reservesTitleSpace: false, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: other.id), zoomNamespace: viewModel.player.zoomNamespace)
                             }
                             .buttonStyle(.plain)
@@ -13337,7 +13337,7 @@ private struct AlohaPluginSongListPage: View {
     /// Artist shelves (ArtistDetailView.swift:41-49,92-125):
     /// 热门单曲 header + hot songs horizontal panel (7 rows,
     /// row 64/artwork 48, inset trackListInset=8), then
-    /// 专辑 / EP 与单曲 shelves of 178 cards, subtitle
+    /// 专辑 / EP 与单曲 shelves of 148 cards (music-page shelf size, Jack 2026-12-27), subtitle
     /// publish year, then 相似歌手 when data exists.
     /// Headers are SectionHeader with its chevron action
     /// (Components.swift:113-151, title2 semibold, inset
@@ -13536,7 +13536,7 @@ private struct AlohaPluginSongListPage: View {
                                             from: Date(timeIntervalSince1970:
                                                         Double($0) / 1000)))
                                     },
-                                    width: 178, codaCover: true,
+                                    width: 148, codaCover: true,
                                     reservesTitleSpace: false, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
                             }
                             .buttonStyle(AlohaExplorePressStyle())

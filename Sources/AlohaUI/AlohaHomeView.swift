@@ -5800,9 +5800,11 @@ extension View {
 /// - `.coda`: portrait Coda's mini-player capsule above
 ///   the tab bar (GlassTabBar.swift:226-340 legacyOverlay;
 ///   Theme.Layout.FloatingChrome horizontalMargin 12,
-///   barSpacing 8, miniPlayerHeight 52), only while a
-///   track plays (Jack 2026-12-13: 竖屏未在播放不显示
-///   迷你条，横屏除外), landscape
+///   barSpacing 8, miniPlayerHeight 52), always up —
+///   no track shows 未在播放 / Aloha (Coda
+///   GlassTabBar.swift:307,314; Jack 2026-12-27
+///   沉浸就是按 Coda, superseding the 2026-12-13
+///   portrait hide rule), landscape
 ///   (window orientation, `AlohaLandscapeState`) the
 ///   chrome bar instead of the capsule/panel, always up
 ///   like Coda's window bar (IOSMainWindow.swift:
@@ -5942,12 +5944,11 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                     // page-inset capsule below ran full
                     // width (Jack 2026-12-27).
                     EmptyView()
-                } else if miniBarStyle == .coda,
-                          player.currentTrack != nil {
-                    // Portrait Coda capsule, only while a
-                    // track plays — no 未在播放 bar when
-                    // idle (Jack 2026-12-13; landscape
-                    // above keeps the chrome bar always).
+                } else if miniBarStyle == .coda {
+                    // Portrait Coda capsule, always up:
+                    // idle shows 未在播放 / Aloha (Coda
+                    // GlassTabBar.swift:307,314; Jack
+                    // 2026-12-27 沉浸就是按 Coda).
                     VStack(spacing: 0) {
                         Color.clear.frame(height: contentGap)
                         AlohaCoverFlowMiniPlayer(player: player)

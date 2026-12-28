@@ -1834,7 +1834,8 @@ private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
 ///   placement inline -> compact metrics, else bottom
 ///   metrics (GlassTabBar.swift:266-340). Landscape:
 ///   disabled, chrome bar carries mini player. No track:
-///   empty (Jack portrait hide rule).
+///   still up, 未在播放 / Aloha (Coda GlassTabBar.swift:
+///   307,314; Jack 2026-12-27 沉浸就是按 Coda).
 /// - 经典: Yingxia `MusicAccessoryModifier`
 ///   (App/MusicMiniPlayer.swift:147-163), applied at the
 ///   root with `enabled: showsStrip && phoneTabs`
@@ -1888,9 +1889,9 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
         let classicEnabled = enabled && !orientation.isRailPortrait
         if immersive {
             if #available(iOS 26.1, *) {
-                content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
+                content.tabViewBottomAccessory(isEnabled: enabled) { accessory }
             } else if #available(iOS 26.0, *) {
-                content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
+                content.tabViewBottomAccessory { if enabled { accessory } }
             } else { content }
         } else if #available(iOS 26.1, *) {
             content.tabViewBottomAccessory(isEnabled: classicEnabled && player.currentTrack != nil) {
