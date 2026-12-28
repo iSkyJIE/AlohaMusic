@@ -10202,12 +10202,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // transform (pull growth, 0.78 drift),
             // expressed by moving the stops inside
             // the plate, never by moving a layer.
-            let coverFoot = heroHeight + pull
-                - max(0, scrollY) * 0.78
-            let bandLength = heroHeight * 0.28
-                * pullScale
-            let bandTop = coverFoot - bandLength
-            let plateHeight = frameHeight
+            // batchLS alpha dissolve (Jack
+            // 2026-12-28 04:36 HST, 91vrvd/Coda
+            // reference form): plate extends
+            // 0.4 hero below the foot so the
+            // mirrored blurred extension can
+            // dissolve into the whole-window
+            // ground. GitHub alternatives
+            // (Glur/BlurUIKit progressive blur)
+            // need a new dependency; this form
+            // needs none.
+            let plateHeight = frameHeight + heroHeight * 0.4
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10242,6 +10247,28 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
                 if let paint {
+                    // Mirrored blurred extension
+                    // (batchLS): flipped still below
+                    // the foot, blurred, alpha
+                    // fading to clear over 0.4 hero
+                    // into the ground. Same pull
+                    // scale and drift as the cover,
+                    // one plate, one transform.
+                    Image(decorative: paint.image, scale: 1)
+                        .resizable().scaledToFit()
+                        .frame(width: width, height: heroHeight)
+                        .clipped()
+                        .scaleEffect(x: 1.05, y: -1.05)
+                        .blur(radius: 18)
+                        .mask {
+                            LinearGradient(
+                                stops: Self.dissolveStops(from: 0, to: 0.4),
+                                startPoint: .top, endPoint: .bottom)
+                        }
+                        .offset(y: heroHeight
+                                - max(0, scrollY) * 0.78)
+                        .scaleEffect(pullScale, anchor: .top)
+                        .allowsHitTesting(false)
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
                             coverBlur: coverBlur)
@@ -10346,7 +10373,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // layer's original form, denominator
                     // heroHeight, anchor top
                     // (DiscoverArtwork.swift:318).
-                    .offset(y: -max(0, scrollY) * 0.78)
                     .allowsHitTesting(false)
                     // The foot fade over the video
                     // (batchKD above), registered
@@ -10365,84 +10391,25 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // material-mask transition layer
                     // below joins video and still alike.
                   }
+                  .mask {
+                      LinearGradient(
+                          stops: Self.dissolveStops(from: 0.72, to: 1),
+                          startPoint: .top, endPoint: .bottom)
+                  }
                   .scaleEffect(1 + coverBlur * 2
                                / max(width, 1))
                   .blur(radius: coverBlur, opaque: true)
+                  .offset(y: -max(0, scrollY) * 0.78)
                   .allowsHitTesting(false)
                 }
-                // batchLO plate transition (batchLK
-                // form, batchLP foot position, one plate):
-                // Apple's material gradient mask
-                // (Creating a tvOS media catalog app
-                // in SwiftUI: regularMaterial masked
-                // by a LinearGradient, content frosts
-                // gradually into the backdrop), then
-                // the foot's five sampled column
-                // colours, then the ground colour
-                // solid to the plate foot. Every
-                // layer ends at the cover foot; the
-                // joins are gradient stops in plate
-                // coordinates (bandTop above), so
-                // mask, cover and ground cannot drift
-                // apart at half scroll or anywhere
-                // else -- the batchLD/LJ/LN floating
-                // layer and its offset are deleted.
-                // One material layer only, for heat.
-                // Static and dynamic alike; the rail
-                // mirror copies the whole plate.
-                Rectangle()
-                    .fill(.regularMaterial)
-                    .mask {
-                        LinearGradient(
-                            stops: Self.smoothstepStops(
-                                from: Self.plateFraction(bandTop, coverFoot: coverFoot),
-                                to: Self.plateFraction(
-                                    bandTop + bandLength * 0.5, coverFoot: coverFoot)),
-                            startPoint: .top,
-                            endPoint: .bottom)
-                    }
-                    .frame(width: width,
-                           height: max(coverFoot, 0))
-                    .allowsHitTesting(false)
-                Rectangle()
-                    .fill(LinearGradient(
-                        stops: Self.footColumnStops(
-                            paint?.footColumnColors
-                                ?? Array(repeating:
-                                    Color(white: 0.06),
-                                    count: 5)),
-                        startPoint: .leading,
-                        endPoint: .trailing))
-                    .mask {
-                        LinearGradient(
-                            stops: Self.smoothstepStops(
-                                from: Self.plateFraction(
-                                    bandTop + bandLength * 0.5,
-                                    coverFoot: coverFoot),
-                                to: Self.plateFraction(
-                                    bandTop + bandLength * 0.88, coverFoot: coverFoot)),
-                            startPoint: .top,
-                            endPoint: .bottom)
-                    }
-                    .frame(width: width,
-                           height: max(coverFoot, 0))
-                    .allowsHitTesting(false)
-                Rectangle()
-                    .fill(paint?.color
-                          ?? Color(white: 0.06))
-                    .mask {
-                        LinearGradient(
-                            stops: Self.smoothstepStops(
-                                from: Self.plateFraction(
-                                    bandTop + bandLength * 0.67, coverFoot: coverFoot),
-                                to: Self.plateFraction(
-                                    coverFoot, coverFoot: coverFoot)),
-                            startPoint: .top,
-                            endPoint: .bottom)
-                    }
-                    .frame(width: width,
-                           height: max(coverFoot, 0))
-                    .allowsHitTesting(false)
+                // batchLS: material/foot-colour/
+                // ground transition rectangles
+                // deleted. The cover itself alpha-
+                // dissolves (mask in artwork() and
+                // on the motion layer above) into
+                // the mirrored blurred extension,
+                // which dissolves into the ground:
+                // no floating mask, no solid band.
                 // Solid reconnect (batchKP), inside
                 // the same plate frame: sampled
                 // colour gradually over the blurred
@@ -10499,9 +10466,28 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// ViewBuilder body (Build #674: nested
     /// function declaration does not compile
     /// there). Same formula as batchLP.
-    private static func plateFraction(
-        _ y: CGFloat, coverFoot: CGFloat) -> CGFloat {
-        min(1, max(0, y / max(coverFoot, 1)))
+    /// batchLS: alpha dissolve stops --
+    /// opaque through `from`, smoothstep to
+    /// clear at `to`, clear below.
+    private static func dissolveStops(
+        from: CGFloat, to: CGFloat) -> [Gradient.Stop] {
+        var stops: [Gradient.Stop] = [
+            .init(color: .black, location: 0)]
+        if from > 0 {
+            stops.append(.init(color: .black, location: from))
+        }
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            stops.append(.init(
+                color: .black.opacity(
+                    1 - (3 * t * t - 2 * t * t * t)),
+                location: from + (to - from) * t))
+        }
+        if to < 1 {
+            stops.append(.init(color: .black.opacity(0),
+                               location: 1))
+        }
+        return stops
     }
 
     private static func smoothstepStops(
@@ -10522,28 +10508,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             stops.append(.init(color: .black, location: 1))
         }
         return stops
-    }
-
-    /// batchLK: the five foot column colours as
-    /// horizontal gradient stops, left to right;
-    /// horizontal interpolation joins the columns
-    /// with no seams (MeshGradient would need
-    /// iOS 18, deployment stays 17).
-    private static func footColumnStops(
-        _ colors: [Color]) -> [Gradient.Stop] {
-        guard colors.count > 1 else {
-            return [.init(color: colors.first
-                              ?? Color(white: 0.06),
-                          location: 0),
-                    .init(color: colors.first
-                              ?? Color(white: 0.06),
-                          location: 1)]
-        }
-        return colors.enumerated().map { index, color in
-            .init(color: color,
-                  location: CGFloat(index)
-                      / CGFloat(colors.count - 1))
-        }
     }
 
     @ViewBuilder
@@ -10608,6 +10572,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // + ground composite as one opaque
             // layer before the blur.
             .background(paint.color)
+            // batchLS alpha dissolve: still
+            // opaque through 0.72, clear at the
+            // foot, revealing the mirrored
+            // extension below. Same mask as the
+            // motion layer, static/dynamic one
+            // form, no crop above the band.
+            .mask {
+                LinearGradient(
+                    stops: Self.dissolveStops(from: 0.72, to: 1),
+                    startPoint: .top, endPoint: .bottom)
+            }
             // Foot overlay above (batchKM); the
             // ground layer continues that colour
             // past the box bottom, so the foot
