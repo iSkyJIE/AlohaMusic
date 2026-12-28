@@ -10169,16 +10169,48 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .rounded()
             let solidProgress = min(1, max(0,
                 (scrollProgress - 2.0 / 3.0) * 3))
-            // batchLN: play-button top in backdrop
-            // coordinates (see the transition layer
-            // below); the material mask starts one
-            // third into its layer, so the layer
-            // offset puts that start on the button.
-            let placeholderHeight = width < 600
-                ? width * placeholderFraction
-                : width * 0.25
-            let maskLayerOffset = placeholderHeight + 124
-                - heroHeight / 3 - scrollY
+            // batchLO (Jack 2026-12-28 03:16 HST:
+            // 蒙板为什么是和底板分开的，不是应该
+            // 一体的吗): one plate. The backdrop is
+            // a single frame; ground, cover,
+            // material and foot colours all live
+            // in that frame, and the mask is
+            // gradient stops in plate coordinates --
+            // no floating layer, no offset, nothing
+            // at a different scroll speed from the
+            // plate it joins.
+            // batchLP (Jack 2026-12-28 03:24 HST:
+            // 蒙板刚好渐变到封面脚就可以，不能挡
+            // 封面太多): the band now ends exactly
+            // at the cover foot and starts low --
+            // the last 0.28 of the hero (Yingxia's
+            // foot-fade start, DiscoverArtwork
+            // .swift:339, before batchKE moved the
+            // drawn fade to 0.86) -- instead of
+            // batchLN's band below the play button
+            // frosting the ground under the title.
+            // Cover above the band stays clear;
+            // material frosts the first half of
+            // the band, foot columns fade in over
+            // the second, the ground colour turns
+            // solid exactly at the foot and
+            // continues as the whole-window ground
+            // of the same colour -- one colour,
+            // one plate, no seam to expose, and
+            // no frosted band over the title.
+            // The foot rides the cover's own
+            // transform (pull growth, 0.78 drift),
+            // expressed by moving the stops inside
+            // the plate, never by moving a layer.
+            let coverFoot = heroHeight + pull
+                - max(0, scrollY) * 0.78
+            let bandLength = heroHeight * 0.28
+                * pullScale
+            let bandTop = coverFoot - bandLength
+            let plateHeight = frameHeight
+            func plateFraction(_ y: CGFloat) -> CGFloat {
+                min(1, max(0, y / max(coverFoot, 1)))
+            }
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10211,7 +10243,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // above; JY's clear static fill left
                 // the white page showing at the foot).
                 (paint?.color ?? Color(white: 0.06))
-                    .frame(width: width, height: frameHeight)
+                    .frame(width: width, height: plateHeight)
                 if let paint {
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
@@ -10341,107 +10373,90 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   .blur(radius: coverBlur, opaque: true)
                   .allowsHitTesting(false)
                 }
-                // batchLK transition layer (Jack
-                // 2026-12-28 01:37 HST approved the
-                // GitHub/official-docs form; batchLD
-                // dissolve deleted -- it never melted
-                // together and broke at half scroll,
-                // batchLJ): Apple's material gradient
-                // mask (Creating a tvOS media catalog
-                // app in SwiftUI: regularMaterial
-                // masked by a LinearGradient, content
-                // frosts gradually into the backdrop),
-                // then the foot's five sampled column
-                // colours fade in and turn solid into
-                // the ground colour, joining the
-                // list. One layer over static and
-                // dynamic alike. One material layer
-                // only, for heat.
-                // batchLN (Jack 2026-12-28 03:02 HST:
-                // 蒙板做错地方了，做的太靠上了，
-                // 应该做在播放按钮开始，不是封面
-                // 脚): the mask started one third
-                // down the cover, frosting its
-                // middle. The whole transition layer
-                // moves down so the material starts
-                // fading in at the play button --
-                // placeholder (0.95 of the hero, wide
-                // 0.25 of the width) plus the identity
-                // block above the action row (title
-                // 24 + ~28, subtitle 8 + ~20,
-                // metadata 8 + ~20, action row 16)
-                // -- with its gradient stops and
-                // lengths unchanged. It now rides
-                // with the scrolling content (offset
-                // by -scrollY: pull moves it down
-                // with the play button, scrolling up
-                // carries it away with the header),
-                // not the cover's 0.78 drift or pull
-                // scale, which belonged to the foot.
-                ZStack(alignment: .top) {
-                    Rectangle()
-                        .fill(.regularMaterial)
-                        .mask {
-                            LinearGradient(
-                                stops: Self.smoothstepStops(
-                                    from: 1.0 / 3.0,
-                                    to: 2.0 / 3.0),
-                                startPoint: .top,
-                                endPoint: .bottom)
-                        }
-                    Rectangle()
-                        .fill(LinearGradient(
-                            stops: Self.footColumnStops(
-                                paint?.footColumnColors
-                                    ?? Array(repeating:
-                                        Color(white: 0.06),
-                                        count: 5)),
-                            startPoint: .leading,
-                            endPoint: .trailing))
-                        .mask {
-                            LinearGradient(
-                                stops: Self.smoothstepStops(
-                                    from: 2.0 / 3.0, to: 0.92),
-                                startPoint: .top,
-                                endPoint: .bottom)
-                        }
-                    Rectangle()
-                        .fill(paint?.color
-                              ?? Color(white: 0.06))
-                        .mask {
-                            LinearGradient(
-                                stops: Self.smoothstepStops(
-                                    from: 0.78, to: 1),
-                                startPoint: .top,
-                                endPoint: .bottom)
-                        }
-                }
-                .frame(width: width, height: heroHeight)
-                .offset(y: maskLayerOffset)
-                .allowsHitTesting(false)
-                // Solid reconnect (batchKP above):
-                // sampled colour gradually over the
-                // blurred cover from the last third,
-                // same layer for static and dynamic,
-                // mirrored with the composite.
+                // batchLO plate transition (batchLK
+                // form, batchLP foot position, one plate):
+                // Apple's material gradient mask
+                // (Creating a tvOS media catalog app
+                // in SwiftUI: regularMaterial masked
+                // by a LinearGradient, content frosts
+                // gradually into the backdrop), then
+                // the foot's five sampled column
+                // colours, then the ground colour
+                // solid to the plate foot. Every
+                // layer ends at the cover foot; the
+                // joins are gradient stops in plate
+                // coordinates (bandTop above), so
+                // mask, cover and ground cannot drift
+                // apart at half scroll or anywhere
+                // else -- the batchLD/LJ/LN floating
+                // layer and its offset are deleted.
+                // One material layer only, for heat.
+                // Static and dynamic alike; the rail
+                // mirror copies the whole plate.
+                Rectangle()
+                    .fill(.regularMaterial)
+                    .mask {
+                        LinearGradient(
+                            stops: Self.smoothstepStops(
+                                from: plateFraction(bandTop),
+                                to: plateFraction(
+                                    bandTop + bandLength * 0.5)),
+                            startPoint: .top,
+                            endPoint: .bottom)
+                    }
+                    .frame(width: width,
+                           height: max(coverFoot, 0))
+                    .allowsHitTesting(false)
+                Rectangle()
+                    .fill(LinearGradient(
+                        stops: Self.footColumnStops(
+                            paint?.footColumnColors
+                                ?? Array(repeating:
+                                    Color(white: 0.06),
+                                    count: 5)),
+                        startPoint: .leading,
+                        endPoint: .trailing))
+                    .mask {
+                        LinearGradient(
+                            stops: Self.smoothstepStops(
+                                from: plateFraction(
+                                    bandTop + bandLength * 0.5),
+                                to: plateFraction(
+                                    bandTop + bandLength * 0.88)),
+                            startPoint: .top,
+                            endPoint: .bottom)
+                    }
+                    .frame(width: width,
+                           height: max(coverFoot, 0))
+                    .allowsHitTesting(false)
+                Rectangle()
+                    .fill(paint?.color
+                          ?? Color(white: 0.06))
+                    .mask {
+                        LinearGradient(
+                            stops: Self.smoothstepStops(
+                                from: plateFraction(
+                                    bandTop + bandLength * 0.67),
+                                to: plateFraction(
+                                    coverFoot)),
+                            startPoint: .top,
+                            endPoint: .bottom)
+                    }
+                    .frame(width: width,
+                           height: max(coverFoot, 0))
+                    .allowsHitTesting(false)
+                // Solid reconnect (batchKP), inside
+                // the same plate frame: sampled
+                // colour gradually over the blurred
+                // cover from the last third, static
+                // and dynamic alike.
                 (paint?.color ?? Color(white: 0.06))
-                    .frame(width: width, height: frameHeight)
+                    .frame(width: width, height: plateHeight)
                     .opacity(solidProgress)
                     .allowsHitTesting(false)
             }
-            .frame(width: width, height: frameHeight,
+            .frame(width: width, height: plateHeight,
                    alignment: .top)
-            // #603's approved form, restored: the
-            // extension directly on the container,
-            // then a maxWidth frame placing it at
-            // the safe-area leading edge -- no
-            // GeometryReader offset, no clip around
-            // the extended view (the still/dynamic
-            // layers clip themselves inside). The
-            // offset+clip pair sat between the
-            // extended view and its copies and the
-            // rail stayed solid (#636). Capped
-            // regular forms centre, extension off.
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
             // Re-register the extension when the
