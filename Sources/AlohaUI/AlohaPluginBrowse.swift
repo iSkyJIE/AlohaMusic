@@ -10208,9 +10208,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 * pullScale
             let bandTop = coverFoot - bandLength
             let plateHeight = frameHeight
-            func plateFraction(_ y: CGFloat) -> CGFloat {
-                min(1, max(0, y / max(coverFoot, 1)))
-            }
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10398,9 +10395,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .mask {
                         LinearGradient(
                             stops: Self.smoothstepStops(
-                                from: plateFraction(bandTop),
-                                to: plateFraction(
-                                    bandTop + bandLength * 0.5)),
+                                from: Self.plateFraction(bandTop, coverFoot: coverFoot),
+                                to: Self.plateFraction(
+                                    bandTop + bandLength * 0.5, coverFoot: coverFoot)),
                             startPoint: .top,
                             endPoint: .bottom)
                     }
@@ -10419,10 +10416,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .mask {
                         LinearGradient(
                             stops: Self.smoothstepStops(
-                                from: plateFraction(
-                                    bandTop + bandLength * 0.5),
-                                to: plateFraction(
-                                    bandTop + bandLength * 0.88)),
+                                from: Self.plateFraction(
+                                    bandTop + bandLength * 0.5,
+                                    coverFoot: coverFoot),
+                                to: Self.plateFraction(
+                                    bandTop + bandLength * 0.88, coverFoot: coverFoot)),
                             startPoint: .top,
                             endPoint: .bottom)
                     }
@@ -10435,10 +10433,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .mask {
                         LinearGradient(
                             stops: Self.smoothstepStops(
-                                from: plateFraction(
-                                    bandTop + bandLength * 0.67),
-                                to: plateFraction(
-                                    coverFoot)),
+                                from: Self.plateFraction(
+                                    bandTop + bandLength * 0.67, coverFoot: coverFoot),
+                                to: Self.plateFraction(
+                                    coverFoot, coverFoot: coverFoot)),
                             startPoint: .top,
                             endPoint: .bottom)
                     }
@@ -10496,6 +10494,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// `from`, full at `to`, zero slope at both
     /// ends so no fold line shows where the
     /// frost or the solid reconnect begins.
+    /// batchLQ: plate-coordinate fraction for the
+    /// transition stops above, moved out of the
+    /// ViewBuilder body (Build #674: nested
+    /// function declaration does not compile
+    /// there). Same formula as batchLP.
+    private static func plateFraction(
+        _ y: CGFloat, coverFoot: CGFloat) -> CGFloat {
+        min(1, max(0, y / max(coverFoot, 1)))
+    }
+
     private static func smoothstepStops(
         from: CGFloat, to: CGFloat) -> [Gradient.Stop] {
         var stops: [Gradient.Stop] = [
