@@ -10073,12 +10073,26 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // quantised to whole points so the
             // layer does not re-blur on every
             // sub-point scroll tick.
+            // batchKP (Jack 2026-12-27 15:24 HST:
+            // 模糊过渡没做好，先是一半后开始模糊
+            // 慢慢加深到剩三分之一的地方就开始
+            // 变实色接回): clear through the
+            // first half of the hero scroll, blur
+            // deepens gradually over the second
+            // half, and once only a third of the
+            // cover remains the sampled solid
+            // gradually reconnects over it (the
+            // overlay below), reaching full solid
+            // as the cover leaves -- no jump, no
+            // sudden block. Static/dynamic alike.
             let scrollProgress = min(1, max(0,
-                scrollY / max(heroHeight * 0.55, 1)))
+                scrollY / max(heroHeight, 1)))
             let blurProgress = max(0,
                 (scrollProgress - 0.5) * 2)
             let coverBlur = (blurProgress * 24)
                 .rounded()
+            let solidProgress = min(1, max(0,
+                (scrollProgress - 2.0 / 3.0) * 3))
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10248,6 +10262,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   .blur(radius: coverBlur, opaque: true)
                   .allowsHitTesting(false)
                 }
+                // Solid reconnect (batchKP above):
+                // sampled colour gradually over the
+                // blurred cover from the last third,
+                // same layer for static and dynamic,
+                // mirrored with the composite.
+                (paint?.color ?? Color(white: 0.06))
+                    .frame(width: width, height: frameHeight)
+                    .opacity(solidProgress)
+                    .allowsHitTesting(false)
             }
             .frame(width: width, height: frameHeight,
                    alignment: .top)
