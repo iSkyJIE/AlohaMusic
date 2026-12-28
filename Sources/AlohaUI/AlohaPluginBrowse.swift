@@ -9858,14 +9858,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// title does not jump when the paint arrives;
     /// artist pages assume tall art.
     private var placeholderFraction: CGFloat {
-        if motionReady { return 0.95 }
-        guard let paint else {
-            return motionQuery?.kind == .artist ? 0.95 : 0.86
-        }
-        let aspect = CGFloat(max(paint.image.width, 1))
-            / CGFloat(max(paint.image.height, 1))
-        guard aspect >= 1 else { return 0.95 }
-        return min(0.95, 0.86 / aspect)
+        // batchKO (Jack 2026-12-27 14:44 HST: 静态
+        // 仍然不是动态封面那层蒙板): the still now
+        // fills the hero box exactly as the dynamic
+        // cover does, so the title placeholder is
+        // Yingxia's 0.95 for static and dynamic
+        // alike -- no shorter static foot, no title
+        // jump when the video lands.
+        0.95
     }
 
     func body(content: Content) -> some View {
@@ -10300,24 +10300,22 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private func artwork(_ paint: AlohaYingxiaPaint,
                          width: CGFloat, heroHeight: CGFloat,
                          coverBlur: CGFloat) -> some View {
-        let aspect = CGFloat(max(paint.image.width, 1))
-            / CGFloat(max(paint.image.height, 1))
-        // batchID (Jack 2026-12-26 17:24 HST artist
-        // screenshot): aspect-fit whole inside the
-        // 1.5x box made tall art narrower than the
-        // safe width (pictureWidth = heroHeight x
-        // aspect), leaving a ground-colour band
-        // between the cover's right edge and the
-        // rail, and the extension mirrored that
-        // transparent band -- no mirror under the
-        // rail, cover two-thirds wide. Yingxia's
-        // portrait branch fills the box
-        // (DiscoverArtwork.swift:308-325); the
-        // picture now always takes the full safe
-        // width, whole when its height fits the
-        // box (square/landscape), filling the box
-        // height when taller (tall artist art).
-        let pictureHeight = min(heroHeight, width / aspect)
+        // batchKO (Jack 2026-12-27 14:44 HST two
+        // screenshots: static JJ Lin foot faded
+        // pale and cut off above the title, dynamic
+        // cover fills the whole hero with no cut):
+        // KM gave the still the dynamic footFade
+        // stops but kept it on the picture's own
+        // height (square = width, hero = 1.5 x
+        // width), so the mask still ended mid-box
+        // over sampled ground -- not the dynamic
+        // layer's mask. The still now fills the
+        // hero box exactly as the video does
+        // (scaledToFill, clipped, Yingxia portrait
+        // branch DiscoverArtwork.swift:308-325),
+        // and the same footFade runs over the full
+        // hero height: one box, one mask, static
+        // and dynamic alike, no pale cut-off.
         // Pull geometry (batchJR, Jack 2026-12-27
         // 04:25 HST #647: 人物都比拉长了，实色还在).
         // JN's vertical-only stretch elongated
@@ -10334,18 +10332,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // edges exactly as Yingxia's clipped box.
         ZStack(alignment: .top) {
             Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
-                .frame(width: width, height: pictureHeight)
+                .frame(width: width, height: heroHeight)
                 // Clip tall art overflow to its frame.
                 .clipped()
             // Foot fade: the dynamic layer's own
-            // footFade gradient (batchKD/KM above),
-            // same stops 0.86 -> 1 in the sampled
-            // colour, over the picture's own height
-            // (the video fills the hero box; the
-            // still's foot is its picture foot), so
-            // static and dynamic join the ground in
-            // one layer with one algorithm. The
-            // painter no longer bakes a foot.
+            // footFade gradient (batchKD/KM/KO
+            // above), same stops 0.86 -> 1 in the
+            // sampled colour over the full hero
+            // height, so static and dynamic join
+            // the ground in one layer with one
+            // algorithm. The painter bakes no foot.
             LinearGradient(
                 stops: [
                     .init(color: paint.color.opacity(0),
@@ -10353,7 +10349,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .init(color: paint.color,
                           location: 1)],
                 startPoint: .top, endPoint: .bottom)
-            .frame(width: width, height: pictureHeight)
+            .frame(width: width, height: heroHeight)
             .allowsHitTesting(false)
         }
             .frame(width: width, height: heroHeight, alignment: .top)
