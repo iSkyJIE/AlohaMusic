@@ -10204,14 +10204,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // the plate, never by moving a layer.
             // batchLS alpha dissolve (Jack
             // 2026-12-28 04:36 HST, 91vrvd/Coda
-            // reference form): plate extends
-            // 0.4 hero below the foot so the
-            // mirrored blurred extension can
-            // dissolve into the whole-window
-            // ground. GitHub alternatives
-            // (Glur/BlurUIKit progressive blur)
-            // need a new dependency; this form
-            // needs none.
+            // reference form), batchLT one
+            // plate: plate extends 0.4 hero
+            // below the foot so the wash can
+            // cross-dissolve with the cover
+            // and fall to clear into the
+            // whole-window ground. GitHub
+            // alternatives (Glur/BlurUIKit
+            // progressive blur) need a new
+            // dependency; this form needs none.
             let plateHeight = frameHeight + heroHeight * 0.4
             ZStack(alignment: .top) {
                 // The extended container must never be
@@ -10247,26 +10248,69 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
                 if let paint {
-                    // Mirrored blurred extension
-                    // (batchLS): flipped still below
-                    // the foot, blurred, alpha
-                    // fading to clear over 0.4 hero
-                    // into the ground. Same pull
-                    // scale and drift as the cover,
-                    // one plate, one transform.
+                    // Mirrored blurred wash, one plate
+                    // (batchLT, Jack 2026-12-28
+                    // 05:33 HST: 蒙板底板为什么分两
+                    // 截; others' form 05:29 HST:
+                    // cover dissolves down into the
+                    // whole-page ground, title inside
+                    // the dissolve, no hard edge).
+                    // batchLS put this layer wholly
+                    // below the foot with an opaque
+                    // top edge: cover dissolved to
+                    // solid ground, then the blurred
+                    // block started at full strength
+                    // -- two pieces hard-joined at
+                    // the foot, across the title.
+                    // Now the wash lives in the same
+                    // plate frame as the cover and
+                    // overlaps its dissolve zone:
+                    // alpha rises smoothstep over
+                    // exactly the cover's 0.72 -> 1
+                    // fade (cross-dissolve, neither
+                    // layer ever ends where the
+                    // other begins), peaks muted at
+                    // the foot, then falls smoothstep
+                    // to clear at the plate foot
+                    // (1.4 hero), so title and play
+                    // row ride inside one continuous
+                    // dissolve into the ground. The
+                    // flipped still is stretched over
+                    // the wash zone only, blurred
+                    // hard and washed toward the
+                    // sampled ground colour, so it
+                    // reads as the ground's own
+                    // colour variation, never as a
+                    // second picture; static and
+                    // dynamic alike (the dynamic
+                    // layer cross-dissolves into the
+                    // same wash over the same zone),
+                    // same drift and pull scale as
+                    // the cover, one transform.
                     Image(decorative: paint.image, scale: 1)
-                        .resizable().scaledToFit()
-                        .frame(width: width, height: heroHeight)
+                        .resizable().scaledToFill()
+                        .frame(width: width,
+                               height: heroHeight * 0.68)
                         .clipped()
                         .scaleEffect(x: 1.05, y: -1.05)
-                        .blur(radius: 18)
+                        .blur(radius: 28)
+                        .saturation(0.7)
+                        .overlay(paint.color.opacity(0.45))
+                        // Bottom-aligned in the plate
+                        // frame: wash top lands at
+                        // 1.4 - 0.68 = 0.72 hero, the
+                        // dissolve start, and the mask
+                        // gradient shares the plate
+                        // frame exactly.
+                        .frame(width: width,
+                               height: plateHeight,
+                               alignment: .bottom)
                         .mask {
                             LinearGradient(
-                                stops: Self.dissolveStops(from: 0, to: 0.4),
+                                stops: Self.washStops(),
                                 startPoint: .top, endPoint: .bottom)
                         }
-                        .offset(y: heroHeight
-                                - max(0, scrollY) * 0.78)
+                        .offset(y: -max(0, scrollY) * 0.78)
                         .scaleEffect(pullScale, anchor: .top)
                         .allowsHitTesting(false)
                     artwork(paint, width: width,
@@ -10402,14 +10446,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   .offset(y: -max(0, scrollY) * 0.78)
                   .allowsHitTesting(false)
                 }
-                // batchLS: material/foot-colour/
+                // batchLS/LT: material/foot-colour/
                 // ground transition rectangles
                 // deleted. The cover itself alpha-
                 // dissolves (mask in artwork() and
-                // on the motion layer above) into
-                // the mirrored blurred extension,
-                // which dissolves into the ground:
-                // no floating mask, no solid band.
+                // on the motion layer above),
+                // cross-dissolving with the wash
+                // in the same plate, which falls
+                // to clear into the ground: no
+                // floating mask, no solid band,
+                // no second piece.
                 // Solid reconnect (batchKP), inside
                 // the same plate frame: sampled
                 // colour gradually over the blurred
@@ -10486,6 +10532,39 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         if to < 1 {
             stops.append(.init(color: .black.opacity(0),
                                location: 1))
+        }
+        return stops
+    }
+
+    /// batchLT: wash alpha in plate coordinates
+    /// (plate = 1.4 hero). Clear through the
+    /// cover's clear zone, smoothstep rise over
+    /// the cover's own 0.72 -> 1 dissolve to a
+    /// muted peak at the foot, smoothstep fall
+    /// to clear at the plate foot. Zero slope
+    /// at rise start, peak and fall end, so no
+    /// fold line at any join -- one plate.
+    private static func washStops() -> [Gradient.Stop] {
+        let riseStart = 0.72 / 1.4
+        let peak = 1.0 / 1.4
+        let peakAlpha = 0.85
+        var stops: [Gradient.Stop] = [
+            .init(color: .black.opacity(0), location: 0),
+            .init(color: .black.opacity(0),
+                  location: riseStart)]
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            stops.append(.init(
+                color: .black.opacity(
+                    peakAlpha * (3 * t * t - 2 * t * t * t)),
+                location: riseStart + (peak - riseStart) * t))
+        }
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            stops.append(.init(
+                color: .black.opacity(
+                    peakAlpha * (1 - (3 * t * t - 2 * t * t * t))),
+                location: peak + (1 - peak) * t))
         }
         return stops
     }
@@ -10572,12 +10651,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // + ground composite as one opaque
             // layer before the blur.
             .background(paint.color)
-            // batchLS alpha dissolve: still
+            // batchLS/LT alpha dissolve: still
             // opaque through 0.72, clear at the
-            // foot, revealing the mirrored
-            // extension below. Same mask as the
-            // motion layer, static/dynamic one
-            // form, no crop above the band.
+            // foot, cross-dissolving with the
+            // wash rising over the same zone.
+            // Same mask as the motion layer,
+            // static/dynamic one form, no crop
+            // above the band.
             .mask {
                 LinearGradient(
                     stops: Self.dissolveStops(from: 0.72, to: 1),
