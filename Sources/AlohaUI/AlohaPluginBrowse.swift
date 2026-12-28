@@ -10290,7 +10290,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     Image(decorative: paint.image, scale: 1)
                         .resizable().scaledToFill()
                         .frame(width: width,
-                               height: heroHeight * 0.68)
+                               height: heroHeight * 0.68
+                                   + pull * 0.28)
                         .clipped()
                         .scaleEffect(x: 1.05, y: -1.05)
                         .blur(radius: 28)
@@ -10307,11 +10308,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                alignment: .bottom)
                         .mask {
                             LinearGradient(
-                                stops: Self.washStops(),
+                                stops: Self.washStops(
+                                    heroHeight: heroHeight,
+                                    pull: pull),
                                 startPoint: .top, endPoint: .bottom)
                         }
-                        .offset(y: -max(0, scrollY) * 0.78)
-                        .scaleEffect(pullScale, anchor: .top)
+                        // batchLU: no pullScale here --
+                        // plateHeight already extends by
+                        // pull, scaling again double-counted
+                        // it and left the wash behind while
+                        // the title slid down (Jack
+                        // 2026-12-28 06:17 HST: 下拉时整块
+                        // 没有向下滑). Drift is 1.0, the
+                        // content's own speed: plate and
+                        // title are one block, no relative
+                        // motion, no title ghosting over a
+                        // slower dissolve.
+                        .offset(y: -max(0, scrollY))
                         .allowsHitTesting(false)
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
@@ -10376,7 +10389,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     }
                     .frame(width: width, height: heroHeight)
                     .clipped()
-                    .scaleEffect(pullScale, anchor: .top)
                     // Foot fade drawn over the video
                     // in the sampled colour, below
                     // (batchKD, Jack 2026-12-27
@@ -10435,15 +10447,28 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // material-mask transition layer
                     // below joins video and still alike.
                   }
+                  // batchLU: blur before mask, mask
+                  // last. Blur after the dissolve mask
+                  // (opaque) resurrected the masked
+                  // foot as a solid blurred rectangle
+                  // once scroll blur started -- the
+                  // hard edge across the title on
+                  // scroll-up. Pull scale outside the
+                  // mask: scaling inside left the mask
+                  // at hero height and cut the grown
+                  // cover at the old foot while the
+                  // title slid down. Drift 1.0 with
+                  // the content, one block.
+                  .scaleEffect(1 + coverBlur * 2
+                               / max(width, 1))
+                  .blur(radius: coverBlur, opaque: true)
                   .mask {
                       LinearGradient(
                           stops: Self.dissolveStops(from: 0.72, to: 1),
                           startPoint: .top, endPoint: .bottom)
                   }
-                  .scaleEffect(1 + coverBlur * 2
-                               / max(width, 1))
-                  .blur(radius: coverBlur, opaque: true)
-                  .offset(y: -max(0, scrollY) * 0.78)
+                  .scaleEffect(pullScale, anchor: .top)
+                  .offset(y: -max(0, scrollY))
                   .allowsHitTesting(false)
                 }
                 // batchLS/LT: material/foot-colour/
@@ -10463,6 +10488,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // and dynamic alike.
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
+                    .offset(y: -max(0, scrollY))
                     .opacity(solidProgress)
                     .allowsHitTesting(false)
             }
@@ -10544,9 +10570,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// to clear at the plate foot. Zero slope
     /// at rise start, peak and fall end, so no
     /// fold line at any join -- one plate.
-    private static func washStops() -> [Gradient.Stop] {
-        let riseStart = 0.72 / 1.4
-        let peak = 1.0 / 1.4
+    private static func washStops(
+        heroHeight: CGFloat, pull: CGFloat) -> [Gradient.Stop] {
+        // batchLU: stops in plate points, not fixed
+        // fractions. Plate = hero + pull + 0.4 hero;
+        // the cover dissolve start and foot scale
+        // with pull (0.72 / 1.0 of hero + pull), so
+        // fixed 0.72/1.4 fractions lagged the foot
+        // on pull and the wash separated from the
+        // title. At pull 0 these are LT's values.
+        let plate = heroHeight + pull + heroHeight * 0.4
+        let riseStart = (heroHeight + pull) * 0.72 / plate
+        let peak = (heroHeight + pull) / plate
         let peakAlpha = 0.85
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
@@ -10651,23 +10686,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // + ground composite as one opaque
             // layer before the blur.
             .background(paint.color)
-            // batchLS/LT alpha dissolve: still
-            // opaque through 0.72, clear at the
-            // foot, cross-dissolving with the
-            // wash rising over the same zone.
-            // Same mask as the motion layer,
-            // static/dynamic one form, no crop
-            // above the band.
-            .mask {
-                LinearGradient(
-                    stops: Self.dissolveStops(from: 0.72, to: 1),
-                    startPoint: .top, endPoint: .bottom)
-            }
             // Foot overlay above (batchKM); the
             // ground layer continues that colour
             // past the box bottom, so the foot
             // joins with no hard edge.
-            .offset(y: -max(0, scrollY) * 0.78)
+            .offset(y: -max(0, scrollY))
             // Same scroll blur as the dynamic
             // layer (batchKI/KJ/KL above): the
             // caller passes its one coverBlur --
@@ -10684,6 +10707,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             .scaleEffect(1 + coverBlur * 2
                          / max(width, 1))
             .blur(radius: coverBlur, opaque: true)
+            // batchLS/LT alpha dissolve, batchLU
+            // mask last (after blur, as motion):
+            // still opaque through 0.72, clear at
+            // the foot, cross-dissolving with the
+            // wash rising over the same zone.
+            // Blur after this mask resurrected
+            // the foot as a hard-edged solid on
+            // scroll-up. Same mask as the motion
+            // layer, static/dynamic one form, no
+            // crop above the band. Drift above is
+            // 1.0 with the content (batchLU), so
+            // title and dissolve never separate.
+            .mask {
+                LinearGradient(
+                    stops: Self.dissolveStops(from: 0.72, to: 1),
+                    startPoint: .top, endPoint: .bottom)
+            }
     }
 }
 
