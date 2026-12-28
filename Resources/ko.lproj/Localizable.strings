@@ -1711,6 +1711,7 @@
 "about.checkNow" = "지금 확인";
 "about.whatsNew" = "버전 %@의 새로운 기능";
 "about.history" = "이전 버전의 새로운 기능";
+"about.history.version" = "버전 %@";
 "about.history.eyebrow" = "Aloha · 이전 버전";
 "about.history.subtitle" = "이전 각 버전의 새로운 기능을 소개합니다.";
 "about.officialWebsite" = "공식 웹사이트";

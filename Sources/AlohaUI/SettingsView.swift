@@ -8964,11 +8964,6 @@ struct AlohaProgressRing: View {
 struct AlohaAboutSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject private var updater = AlohaUpdater.shared
-    /// Launch auto-check switch, shown in the update-result
-    /// popup (Jack 2026-12-27). Same key `autoCheckIfEnabled`
-    /// reads, default on; writing it takes effect at once.
-    @AppStorage("aloha.autoCheckUpdates") private var autoCheckUpdates = true
-
     var body: some View {
             Section {
                 // The app itself: icon, name and version, update
@@ -8995,12 +8990,13 @@ struct AlohaAboutSection: View {
                                       AlohaAboutInfo.displayVersion))
                         .foregroundStyle(.primary).lineLimit(1)
                 }
-                // History What's New (Jack's phone build;
-                // clock.arrow.circlepath/orange).
+                // What's New in Earlier Versions (Yingxia latest
+                // App/SettingsView.swift:2315-2317:
+                // clock.arrow.circlepath/indigo).
                 AlohaPreservedSettingsLink(id: "about.history") {
                     AlohaReleaseHistoryView(settingsStore: settingsStore)
                 } label: {
-                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange,
+                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .indigo,
                                       title: L.string("about.history"))
                         .lineLimit(1)
                 }
@@ -9055,22 +9051,17 @@ struct AlohaAboutSection: View {
                 }
             }
             // Yingxia update-result alert, exactly as Yingxia
-            // presents it (App/Updates.swift:754-756): system
-            // .alert, "Software Update" / message / OK with the
-            // cancel role — no custom card (Jack 2026-12-28).
-            // The auto-check switch Jack asked for inside the
-            // popup (2026-12-27) is an alert action showing its
-            // state, the system form: a system alert holds
-            // buttons only, no Toggle. Buttons take the Aloha
-            // colour theme through the tint below, as Yingxia's
-            // OK takes its accent.
+            // presents it (jo32/tvbox-silicon latest
+            // App/Updates.swift:821-824, UpdatePresentation):
+            // system .alert, "Software Update" / message / one
+            // OK button with the cancel role — single button,
+            // no custom card, no second action (Jack
+            // 2026-12-28: 更新弹窗按最新源码单按钮形). The OK
+            // takes the Aloha colour theme through the tint
+            // below, as Yingxia's OK takes its accent.
             .alert(L.string("about.update.alertTitle"),
                    isPresented: Binding(get: { updater.message != nil },
                                         set: { if !$0 { updater.message = nil } })) {
-                Button(autoCheckButtonTitle) {
-                    autoCheckUpdates.toggle()
-                    updater.message = nil
-                }
                 Button(L.string("about.update.ok"), role: .cancel) {
                     updater.message = nil
                 }
@@ -9083,12 +9074,6 @@ struct AlohaAboutSection: View {
     private var isChecking: Bool {
         if case .checking = updater.phase { return true }
         return false
-    }
-
-    /// Auto-check switch as the alert action's title, with
-    /// its current state: "自动检查更新：开".
-    private var autoCheckButtonTitle: String {
-        "\(L.string("about.update.autoCheck")): \(L.string(autoCheckUpdates ? "about.update.on" : "about.update.off"))"
     }
 
     /// Yingxia `appRow` (App/SettingsView.swift:1832-1858):
@@ -9341,25 +9326,28 @@ struct AlohaReleaseNotesView: View {
     }
 }
 
-/// History What's New (Jack's phone build; layout per
-/// Yingxia `ReleaseNotesView`, App/Updates.swift:219-):
-/// a settings sub-page in Yingxia's own layout
-/// (`SettingsPage(title:glassCards:)`, App/SettingsView
-/// .swift:227-244): titled grouped Form, glass-card
-/// sections, every published Aloha release newest first
-/// one framed section — version/date header, then its
-/// feature rows in ReleaseNotesView's phone form
-/// (50pt tile, title/detail, App/Updates.swift:429-453).
-/// No hero: that stacking was invented (Jack 2026-12-28:
-/// 布局也不一样，一起照映匣源码逐项). Gap, stated plainly: the local
-/// Yingxia clone has no history page (the row is from
-/// Jack's phone build), so the section stacking follows
-/// ReleaseNotesView's own layout item by item; no
-/// cinematic backdrop, page keeps Aloha's themed glass
-/// canvas (colour-theme premise), icons follow both
-/// icon styles, text primary/secondary. Framed like
-/// every Yingxia settings sub-page (Jack 2026-12-28:
-/// 没有了框体) — see `body`.
+/// What's New in Earlier Versions, item by item per
+/// jo32/tvbox-silicon latest `ReleaseHistoryView`
+/// (App/Updates.swift:552-603, #8200; entry row
+/// App/SettingsView.swift:2315-2317): pushed settings page
+/// `SettingsPage(title:glassCards: true)` — Aloha's
+/// construction is the grouped Form with glass row
+/// backgrounds (`settingsGlassRows` + `settingsGlassPage`,
+/// themed canvas + glow per Jack's colour-theme premise) —
+/// one `SettingsGroup` per release, newest first, header
+/// "Version %@" and the date as the group footer
+/// (Updates.swift:566), each feature a row: top-aligned
+/// HStack spacing 12, 36pt `ReleaseArt` tile, title
+/// `.headline`, detail `.subheadline` secondary, text
+/// spacing 3 (Updates.swift:579-601). Releases before the
+/// current version only, as `Updates.history` is
+/// `feed.history(before: current)` (Updates.swift:116-124);
+/// Aloha's notes come from its GitHub releases, body
+/// paragraphs as feature rows. Gap, stated plainly: Aloha
+/// has no structured feature feed, so a row's symbol is
+/// the history symbol in both icon styles (Kubai artwork /
+/// system symbol, Jack's two-icon-set premise) instead of
+/// each feature's own symbol.
 struct AlohaReleaseHistoryView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @State private var releases: [AlohaReleaseChecker.Release] = []
@@ -9367,17 +9355,6 @@ struct AlohaReleaseHistoryView: View {
     @State private var loading = true
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
 
-    // Frame per Yingxia's settings sub-pages: LicensesView
-    // is `SettingsPage(glassCards: true)` holding
-    // `SettingsGroup`s (App/SettingsView.swift:3700-3712),
-    // whose Aloha construction is the grouped Form with
-    // glass row backgrounds every settings sub-page takes
-    // (`settingsGlassRows` + `settingsGlassPage`, see the
-    // glass-card note at the top of this file) — Jack
-    // 2026-12-28: 历史版本新功能页也不是映匣的，没有了
-    // 框体. Each release sits in its own framed section;
-    // feature rows keep ReleaseNotesView's
-    // phone form (App/Updates.swift:429-453).
     var body: some View {
         Form {
             Group {
@@ -9402,19 +9379,15 @@ struct AlohaReleaseHistoryView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        // Yingxia `SettingsPage(title:glassCards:)`
-        // (App/SettingsView.swift:227-244) titles the page
-        // through `settingsForm(title)` (:966-996) — the
-        // page title is 历史版本新功能, not an invented
-        // hero inside the form (Jack 2026-12-28: 布局也
-        // 不一样，一起照映匣源码逐项).
         .navigationTitle(L.string("about.history"))
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard loading else { return }
             do {
+                // Earlier versions only (Updates.swift:118-120).
                 releases = try await AlohaReleaseChecker.releases()
+                    .filter { $0.version != AlohaAboutInfo.version }
             } catch {
                 failed = true
             }
@@ -9422,11 +9395,8 @@ struct AlohaReleaseHistoryView: View {
         }
     }
 
-    /// One release in its own framed section: version/date
-    /// header over its feature rows, same row form as
-    /// ReleaseNotesView's phone feature list
-    /// (App/Updates.swift:429-453); the Form supplies the
-    /// card frame and the row separators.
+    /// One release's group (Updates.swift:565-577): header
+    /// "Version %@", footer the release date, feature rows.
     private func releaseSection(_ release: AlohaReleaseChecker.Release) -> some View {
         Section {
             let features = Self.features(release.body)
@@ -9435,39 +9405,43 @@ struct AlohaReleaseHistoryView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
-                    HStack(alignment: .top, spacing: 14) {
-                        featureTile(index)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(Self.markdown(feature.title))
-                                .font(.system(size: 16, weight: .semibold))
-                                .fixedSize(horizontal: false, vertical: true)
-                            if !feature.detail.isEmpty {
-                                Text(Self.markdown(feature.detail))
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .textSelection(.enabled)
-                        Spacer(minLength: 0)
-                    }
-                    .accessibilityElement(children: .combine)
+                    row(index, feature)
                 }
             }
         } header: {
-            HStack(spacing: 9) {
-                Text(String(format: L.string("about.notes.eyebrow"), release.version))
-                if let date = release.publishedAt {
-                    Text(date.formatted(date: .abbreviated, time: .omitted))
-                }
+            Text(String(format: L.string("about.history.version"), release.version))
+        } footer: {
+            if let date = release.publishedAt {
+                Text(date.formatted(date: .abbreviated, time: .omitted))
             }
-            .accessibilityElement(children: .combine)
         }
     }
 
-    /// Yingxia `ReleaseArt` tile (App/Updates.swift:
-    /// 540-575), same as this version's notes: palette
-    /// gradient, lit corner, symbol in both icon styles.
+    /// Feature row (Updates.swift:579-590): top-aligned,
+    /// spacing 12, headline title, subheadline secondary
+    /// detail, spacing 3.
+    private func row(_ index: Int, _ feature: (title: String, detail: String)) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            featureTile(index)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Self.markdown(feature.title)).font(.headline)
+                if !feature.detail.isEmpty {
+                    Text(Self.markdown(feature.detail))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Yingxia `ReleaseArt` tile at the history size
+    /// (App/Updates.swift:604-636, tile 36 :598): palette
+    /// gradient, lit corner radius width*0.9, symbol
+    /// 0.46 of the tile semibold hierarchical white with
+    /// shadow, corner tile*0.24, white 0.12 border. The
+    /// symbol follows both icon styles.
     private func featureTile(_ index: Int) -> some View {
         let palettes: [[Color]] = [
             [Color(red: 1.0, green: 0.60, blue: 0.28), Color(red: 0.78, green: 0.20, blue: 0.28)],
@@ -9480,17 +9454,22 @@ struct AlohaReleaseHistoryView: View {
         return ZStack {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             RadialGradient(colors: [.white.opacity(0.32), .clear],
-                           center: .topLeading, startRadius: 0, endRadius: 50)
+                           center: .topLeading, startRadius: 0, endRadius: 36 * 0.9)
             if iconStyle == .kubai {
-                KubaiGlyph(name: "k-history-amber", side: 34, active: false)
+                KubaiGlyph(name: "k-history-amber", side: 36 * 0.68, active: false)
             } else {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 23, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 36 * 0.46, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.28), radius: 36 * 0.08, y: 36 * 0.03)
             }
         }
-        .frame(width: 50, height: 50)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(width: 36, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 36 * 0.24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 36 * 0.24, style: .continuous)
+                .strokeBorder(.white.opacity(0.12))
+        }
         .accessibilityHidden(true)
     }
 

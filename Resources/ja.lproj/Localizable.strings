@@ -1711,6 +1711,7 @@
 "about.checkNow" = "今すぐ確認";
 "about.whatsNew" = "バージョン %@ の新機能";
 "about.history" = "過去のバージョンの新機能";
+"about.history.version" = "バージョン %@";
 "about.history.eyebrow" = "Aloha · 過去のバージョン";
 "about.history.subtitle" = "過去の各バージョンの新機能をご紹介します。";
 "about.officialWebsite" = "公式サイト";

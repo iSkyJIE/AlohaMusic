@@ -1738,6 +1738,7 @@
 "about.checkNow" = "Check Now";
 "about.whatsNew" = "What's New in Version %@";
 "about.history" = "What's New in Past Versions";
+"about.history.version" = "Version %@";
 "about.history.eyebrow" = "Aloha · Past Versions";
 "about.history.subtitle" = "Here's what each past version brought.";
 "about.officialWebsite" = "Official Website";

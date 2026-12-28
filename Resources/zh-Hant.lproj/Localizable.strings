@@ -1711,6 +1711,7 @@
 "about.checkNow" = "立即檢查";
 "about.whatsNew" = "%@ 版本新功能";
 "about.history" = "歷史版本新功能";
+"about.history.version" = "版本 %@";
 "about.history.eyebrow" = "Aloha · 歷史版本";
 "about.history.subtitle" = "以下是每個歷史版本的新功能。";
 "about.officialWebsite" = "官方網站";
