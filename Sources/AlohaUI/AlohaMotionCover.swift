@@ -872,6 +872,11 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// through the aspect-fill video as a second
     /// overlapping cover.
     var onReady: (() -> Void)? = nil
+    /// batchLA (Jack 2026-12-27 21:37 HST: 要显示全):
+    /// report the video's own aspect so the caller's
+    /// hero box takes the source ratio (square box,
+    /// tall 3:4, original ratio) and nothing crops.
+    var onAspect: ((CGFloat) -> Void)? = nil
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     /// The dynamic cover's own aspect (width/height),
@@ -938,12 +943,14 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
          pageWidth: CGFloat,
          yingxiaBackgroundHeight: CGFloat? = nil,
          onReady: (() -> Void)? = nil,
+         onAspect: ((CGFloat) -> Void)? = nil,
          @ViewBuilder content: @escaping () -> Content) {
         self.query = query
         self.coverURL = coverURL
         self.pageWidth = pageWidth
         self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
         self.onReady = onReady
+        self.onAspect = onAspect
         self.content = content
         // Seed a cached dynamic cover before the
         // first frame, aspect included, so entry
@@ -1377,11 +1384,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                      // its box,
                                      // DiscoverArtwork
                                      // .swift:308-325).
-                                     fitWhole: yingxiaBackgroundHeight == nil,
+                                     fitWhole: true, // batchLA: never crop, Yingxia box too
                                      onAspect: { aspect in
                                          if abs(aspect - videoAspect) > 0.01 {
                                              videoAspect = aspect
                                          }
+                                         onAspect?(aspect)
                                      }) {
                                          // Level, not edge:
                                          // the caller resets

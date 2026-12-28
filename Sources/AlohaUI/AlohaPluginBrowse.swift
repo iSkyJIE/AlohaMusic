@@ -9614,6 +9614,7 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     let green: Double
     let blue: Double
     var color: Color { Color(red: red, green: green, blue: blue) }
+    var aspect: CGFloat { image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 1 }
     var isDark: Bool { red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.58 }
 }
 
@@ -9843,6 +9844,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// (Jack 2026-12-26 #636 上滑重叠封面).
     /// Reset whenever the cover or query changes.
     @State private var motionReady = false
+    /// batchLA: dynamic source aspect, reported by
+    /// the motion layer; hero box takes source ratio.
+    @State private var motionAspect: CGFloat?
     @Environment(\.horizontalSizeClass)
     private var horizontalSizeClass
     /// This cover's slot in the verdict stack
@@ -9857,15 +9861,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// pages assume the square music cover so the
     /// title does not jump when the paint arrives;
     /// artist pages assume tall art.
+    /// Source aspect driving the hero box (batchLA):
+    /// dynamic once ready, else the still's own.
+    private var coverAspect: CGFloat {
+        let aspect = motionReady
+            ? (motionAspect ?? paint?.aspect ?? 1)
+            : (paint?.aspect ?? motionAspect ?? 1)
+        return min(max(aspect, 0.4), 2.5)
+    }
+
     private var placeholderFraction: CGFloat {
-        // batchKO (Jack 2026-12-27 14:44 HST: 静态
-        // 仍然不是动态封面那层蒙板): the still now
-        // fills the hero box exactly as the dynamic
-        // cover does, so the title placeholder is
-        // Yingxia's 0.95 for static and dynamic
-        // alike -- no shorter static foot, no title
-        // jump when the video lands.
-        0.95
+        // batchLA (Jack 2026-12-27 17:40 HST:
+        // 封面不能裁): hero box takes the source
+        // ratio, so the title placeholder follows
+        // the box foot: 0.95 of the box height as
+        // a width fraction (square 0.95, tall 3:4
+        // ~1.27, wide proportionally less).
+        0.95 / coverAspect
     }
 
     func body(content: Content) -> some View {
@@ -9940,11 +9952,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     }))
                 .task(id: coverURL?.absoluteString ?? "") {
                     motionReady = false
+                    motionAspect = nil
                     guard let coverURL else { paint = nil; return }
                     paint = await AlohaYingxiaPainter.shared.paint(coverURL)
                 }
                 .onChange(of: motionQuery?.identity) { _, _ in
                     motionReady = false
+                    motionAspect = nil
                 }
                 // Jack 2026-12-26 16:45: the mini player
                 // follows this same verdict as the
@@ -10027,7 +10041,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 ? safeWidth
                 : min(max(pageWidth ?? safeWidth, 1),
                       safeWidth, 1240)
-            let heroHeight = width < 600 ? width * 1.5
+            // batchLA: box = source ratio at safe
+            // width (square box, tall 3:4, original
+            // ratio), whole cover, no crop; wide
+            // forms keep the capped band, aspect-fit
+            // whole inside it.
+            let heroHeight = width < 600
+                ? width / coverAspect
                 : min(760, width * 0.7)
             // Framework extends down (batchKG,
             // Jack 2026-12-27 08:16 HST: 不是扩大
@@ -10179,7 +10199,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
-                        onReady: { motionReady = true }) {
+                        onReady: { motionReady = true },
+                        onAspect: { aspect in
+                            if motionAspect == nil
+                                || abs((motionAspect ?? 0) - aspect) > 0.01 {
+                                motionAspect = aspect
+                            }
+                        }) {
                         Color.clear.frame(height: 0)
                     }
                     .frame(width: width, height: heroHeight)
@@ -10354,7 +10380,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // deforms, sides crop under the container
         // edges exactly as Yingxia's clipped box.
         ZStack(alignment: .top) {
-            Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
+            Image(decorative: paint.image, scale: 1).resizable().scaledToFit()
                 .frame(width: width, height: heroHeight)
                 // Clip tall art overflow to its frame.
                 .clipped()
