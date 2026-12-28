@@ -10169,6 +10169,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .rounded()
             let solidProgress = min(1, max(0,
                 (scrollProgress - 2.0 / 3.0) * 3))
+            // batchLN: play-button top in backdrop
+            // coordinates (see the transition layer
+            // below); the material mask starts one
+            // third into its layer, so the layer
+            // offset puts that start on the button.
+            let placeholderHeight = width < 600
+                ? width * placeholderFraction
+                : width * 0.25
+            let maskLayerOffset = placeholderHeight + 124
+                - heroHeight / 3 - scrollY
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10340,21 +10350,34 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // mask (Creating a tvOS media catalog
                 // app in SwiftUI: regularMaterial
                 // masked by a LinearGradient, content
-                // frosts gradually into the backdrop)
-                // over the cover from one third,
-                // deepening to two thirds, then the
-                // foot's five sampled column colours
-                // fade in and turn solid into the
-                // ground colour at the foot, joining
-                // the list. One layer over static and
-                // dynamic alike. It carries the
-                // cover's own transform -- pull scale
-                // from the top anchor and the 0.78
-                // scroll drift -- so it can never
-                // detach from the cover foot at half
-                // scroll the way the fixed dissolve
-                // mask did. One material layer only,
-                // for heat.
+                // frosts gradually into the backdrop),
+                // then the foot's five sampled column
+                // colours fade in and turn solid into
+                // the ground colour, joining the
+                // list. One layer over static and
+                // dynamic alike. One material layer
+                // only, for heat.
+                // batchLN (Jack 2026-12-28 03:02 HST:
+                // 蒙板做错地方了，做的太靠上了，
+                // 应该做在播放按钮开始，不是封面
+                // 脚): the mask started one third
+                // down the cover, frosting its
+                // middle. The whole transition layer
+                // moves down so the material starts
+                // fading in at the play button --
+                // placeholder (0.95 of the hero, wide
+                // 0.25 of the width) plus the identity
+                // block above the action row (title
+                // 24 + ~28, subtitle 8 + ~20,
+                // metadata 8 + ~20, action row 16)
+                // -- with its gradient stops and
+                // lengths unchanged. It now rides
+                // with the scrolling content (offset
+                // by -scrollY: pull moves it down
+                // with the play button, scrolling up
+                // carries it away with the header),
+                // not the cover's 0.78 drift or pull
+                // scale, which belonged to the foot.
                 ZStack(alignment: .top) {
                     Rectangle()
                         .fill(.regularMaterial)
@@ -10394,8 +10417,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         }
                 }
                 .frame(width: width, height: heroHeight)
-                .offset(y: -max(0, scrollY) * 0.78)
-                .scaleEffect(pullScale, anchor: .top)
+                .offset(y: maskLayerOffset)
                 .allowsHitTesting(false)
                 // Solid reconnect (batchKP above):
                 // sampled colour gradually over the
