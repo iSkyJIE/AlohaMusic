@@ -1210,15 +1210,26 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // again — the entry slide (19:07 HST).
             guard fetchEnabled else { videoURL = nil; return }
             if let cached = AlohaMotionCoverStore.shared.cachedCollection(query) {
+                // batchLC: report the cached aspect
+                // before ready so the caller's box is
+                // full-width from the first frame.
+                if let aspect = Self.syncAspect(cached) {
+                    videoAspect = aspect
+                    onAspect?(aspect)
+                }
                 if videoURL != cached { videoURL = cached }
                 return
             }
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             if let fetched = await AlohaMotionCoverStore.shared.video(forCollection: query) {
-                // Square hero stays for this entry
-                // (heroAspect frozen at 1); the video
-                // aspect-fits whole inside it and the
-                // next entry seeds its true aspect.
+                // batchLC: probe and report aspect
+                // BEFORE showing, so the box takes
+                // the source ratio first and the
+                // first frame is already full width
+                // (never centred with empty sides).
+                let aspect = await Self.probeAspect(fetched)
+                videoAspect = aspect
+                onAspect?(aspect)
                 videoURL = fetched
             }
         }
@@ -1663,7 +1674,19 @@ struct AlohaMotionCoverView: UIViewRepresentable {
         // and a callback assigned only in updateUIView
         // would miss it.
         view.onReady = onReady
+        // batchLC: onAspect in makeUIView too, like
+        // onReady -- assigned only in updateUIView,
+        // the presentationSize KVO's first report
+        // fired into a nil callback and some pages
+        // never got the aspect, leaving the tall
+        // video centred with empty sides.
+        view.onAspect = onAspect.map { callback in
+            { aspect in
+                DispatchQueue.main.async { callback(aspect) }
+            }
+        }
         view.fitWhole = fitWhole
+        view.reportAspect()
         return view
     }
     func updateUIView(_ view: AlohaLoopingVideoView, context: Context) {
@@ -1770,7 +1793,13 @@ final class AlohaLoopingVideoView: UIView {
         readiness = playerLayer.observe(\.isReadyForDisplay,
                                   options: [.initial, .new]) { [weak self] layer, _ in
             guard layer.isReadyForDisplay else { return }
-            DispatchQueue.main.async { self?.onReady() }
+            DispatchQueue.main.async {
+                // Aspect before ready (batchLC): the
+                // caller sizes the box from it, so it
+                // must land no later than ready.
+                self?.reportAspect()
+                self?.onReady()
+            }
         }
         presentation = item.observe(\.presentationSize,
                                     options: [.initial, .new]) { [weak self] _, _ in

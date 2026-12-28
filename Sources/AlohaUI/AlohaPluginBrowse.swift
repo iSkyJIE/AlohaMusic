@@ -9864,9 +9864,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// Source aspect driving the hero box (batchLA):
     /// dynamic once ready, else the still's own.
     private var coverAspect: CGFloat {
-        let aspect = motionReady
-            ? (motionAspect ?? paint?.aspect ?? 1)
-            : (paint?.aspect ?? motionAspect ?? 1)
+        // batchLC (Jack 2026-12-27 22:30 HST: 有些
+        // 页面进去动态封面显示在中间两边空，要切
+        // 页面才恢复正常): the motion aspect drives
+        // the box as soon as it is known, not only
+        // once ready. Gating it on motionReady left
+        // the box at the still's square ratio while
+        // the tall video aspect-fit inside it --
+        // centred, empty bands both sides -- until
+        // a page switch re-ran layout with both
+        // values set. Known aspect = correct box
+        // before the first frame, full width.
+        let aspect = motionAspect ?? paint?.aspect ?? 1
         return min(max(aspect, 0.4), 2.5)
     }
 
