@@ -423,7 +423,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins, about
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins
 }
 
 /// Settings navigation carries VALUES in the stack path,
@@ -708,7 +708,6 @@ struct SettingsView: View {
         case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
         case .accounts: AlohaAccountsView(settingsStore: settingsStore)
         case .plugins: AlohaPluginsView(settingsStore: settingsStore)
-        case .about: AlohaAboutView(settingsStore: settingsStore)
         }
     }
 
@@ -736,6 +735,11 @@ struct SettingsView: View {
             Group {
                 librarySection
                 advancedSection
+                // Yingxia About section sits on the settings
+                // page itself, last (App/SettingsView.swift:
+                // 1548-1596), not behind a row (Jack
+                // 2026-12-27).
+                AlohaAboutSection(settingsStore: settingsStore)
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
@@ -882,19 +886,6 @@ struct SettingsView: View {
                 settingsRow(symbol: "doc.text.magnifyingglass", tint: .gray,
                             title: L.string("settings.diagnostics.title"),
                             value: "\(AlohaDiagnostics.shared.entries.count)")
-            }
-            .settingsFormRowButton()
-            .navigationLinkIndicatorVisibility(.hidden)
-            // Coda SettingsView.swift:64-67: 运行日志 then
-            // 关于 (info.circle) in the same section
-            // (Jack 2026-12-15). Icon follows both icon
-            // styles: Kubai k-info-blue / system info.circle
-            // (Yingxia SettingsView.swift:669,1339 tint .blue;
-            // Jack 2026-12-16).
-            NavigationLink(value: SettingsRoute.about) {
-                settingsRow(symbol: "info.circle", tint: .blue,
-                            title: L.string("about.title"),
-                            value: AlohaAboutInfo.version)
             }
             .settingsFormRowButton()
             .navigationLinkIndicatorVisibility(.hidden)
@@ -8522,23 +8513,29 @@ struct AlohaLoadingAnimationView: View {
 }
 
 
-// MARK: - About + update prompt (Coda port, Jack 2026-12-15)
+// MARK: - About (Yingxia port, Jack 2026-12-27)
 //
-// Coda `AboutView.swift:1-260` (Wow-CaiCai/Coda 0.1.7):
-// AboutSections header/version/build/developer, update rows
-// (:63-89), link rows, licenses page (:166-260) and the
-// disclaimer row; `AppAboutInfo.swift:1-58` for the facts,
-// `IOSUpdater.swift:1-290` + `ReleaseChecker.swift:1-55` for
-// the new-version sheet, mounted at the root with a launch
-// auto-check (`IOSMainWindow.swift:810,896-905`), the toggle
-// defaulting on (`SettingsManager.swift:419-424,546`).
-// Aloha adaptations: repository iSkyJIE/AlohaMusic (the
-// manifest updateURL already points at its releases/latest),
-// theme accent instead of Coda Theme.accent (colour-theme
-// premise), glass settings rows, five-language strings, and
-// 映匣 + Coda added at the head of 本仓库中集成或改编的代码
-// 与资源 (Jack 2026-12-15). Coda's Telegram community row is
-// dropped — that group is Coda's, not Aloha's (gap stated).
+// Yingxia About section (App/SettingsView.swift:1548-1596,
+// iOS form): app row (icon/name/version + update state,
+// appRow :1832-1858, tap checks or shows the waiting
+// update), What's New (sparkles/purple, :1565-1576),
+// Open Source Licenses (doc.plaintext.fill/gray, :1577),
+// footer last-checked + centred copyright (:1582-1595);
+// UpToDateLabel :2610-2617. Jack's phone build (1.7.7
+// (107), screenshot 2026-12-27) adds three rows the local
+// Yingxia clone lacks, ported in the same FormLabel form
+// (:857-876): history What's New (clock.arrow.circlepath/
+// orange), official website (globe/teal, address as the
+// subtitle), share (square.and.arrow.up/blue). Name,
+// version, website and notes are Aloha's own: version
+// from the bundle, notes from iSkyJIE/AlohaMusic GitHub
+// releases (the update channel already in use). The old
+// Coda-form about options (header, version/build/
+// developer, auto-check toggle, check row, repository/
+// issues/releases, disclaimer row) are removed at Jack's
+// direction; launch auto-check itself stays. Gap: the
+// notes pages are plain glass pages, not Yingxia's
+// cinematic ReleaseNotesView (App/Updates.swift:220+).
 
 enum AlohaAboutInfo {
     static let repository = "iSkyJIE/AlohaMusic"
@@ -8557,10 +8554,19 @@ enum AlohaAboutInfo {
         Bundle(for: AlohaModule.self).infoDictionary?["CFBundleVersion"] as? String ?? "—"
         #endif
     }
+    /// Yingxia `displayVersion` (App/Updates.swift:44):
+    /// "1.7.7 (107)" — version with the build in brackets.
+    static var displayVersion: String {
+        build == "—" ? version : "\(version) (\(build))"
+    }
+    /// Yingxia `Brand.copyright` (App/GlassKit.swift:634),
+    /// Aloha's own credit.
+    static let copyright = "© 2026 iSkyJIE"
     static var repositoryURL: URL? { URL(string: "https://github.com/\(repository)") }
     static var issuesURL: URL? { repositoryURL?.appendingPathComponent("issues") }
     static var releasesURL: URL? { repositoryURL?.appendingPathComponent("releases") }
     static var websiteURL: URL? { URL(string: "https://iskyJIE.github.io/AlohaMusic/".lowercased()) }
+    static var shareURL: URL? { websiteURL ?? repositoryURL }
     static func displayAddress(_ url: URL) -> String {
         var text = (url.host ?? "") + url.path
         while text.hasSuffix("/") { text.removeLast() }
@@ -8570,29 +8576,55 @@ enum AlohaAboutInfo {
 
 /// Coda `ReleaseChecker` (ReleaseChecker.swift:5-55), Aloha repo.
 enum AlohaReleaseChecker {
-    struct Release {
+    struct Release: Identifiable {
         let version: String
+        let name: String
+        let body: String
+        let publishedAt: Date?
         let url: URL
         let ipaURL: URL?
+        var id: String { version + "|" + url.absoluteString }
     }
     static var currentVersion: String { AlohaAboutInfo.version }
     static func latest() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(AlohaAboutInfo.repository)/releases/latest")!)
+        let obj = try await fetchJSON("releases/latest")
+        guard let dict = obj as? [String: Any], let release = parse(dict)
+        else { throw URLError(.cannotParseResponse) }
+        return release
+    }
+    /// Every published release, newest first — the
+    /// history What's New list (Jack 2026-12-27).
+    static func releases() async throws -> [Release] {
+        let obj = try await fetchJSON("releases?per_page=30")
+        guard let list = obj as? [[String: Any]]
+        else { throw URLError(.cannotParseResponse) }
+        return list.filter { ($0["draft"] as? Bool) != true }.compactMap(parse)
+    }
+    private static func fetchJSON(_ path: String) async throws -> Any {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(AlohaAboutInfo.repository)/\(path)")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 15
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 404 { throw AlohaUpdateError.noRelease }
         guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = obj["tag_name"] as? String,
+        return try JSONSerialization.jsonObject(with: data)
+    }
+    private static func parse(_ obj: [String: Any]) -> Release? {
+        guard let tag = obj["tag_name"] as? String,
               let html = obj["html_url"] as? String, let url = URL(string: html)
-        else { throw URLError(.cannotParseResponse) }
+        else { return nil }
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         let assets = obj["assets"] as? [[String: Any]] ?? []
         let ipa = assets.first { ($0["name"] as? String)?.lowercased().hasSuffix(".ipa") == true }
         let ipaURL = (ipa?["browser_download_url"] as? String).flatMap(URL.init)
-        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
-                       url: url, ipaURL: ipaURL)
+        let published = (obj["published_at"] as? String).flatMap {
+            ISO8601DateFormatter().date(from: $0)
+        }
+        return Release(version: version,
+                       name: (obj["name"] as? String) ?? version,
+                       body: (obj["body"] as? String) ?? "",
+                       publishedAt: published, url: url, ipaURL: ipaURL)
     }
     static func isNewer(_ remote: String, than local: String) -> Bool {
         let a = remote.split(separator: ".").map { Int($0) ?? 0 }
@@ -8633,6 +8665,11 @@ final class AlohaUpdater: NSObject, ObservableObject {
     }
     @Published var phase: Phase = .idle
     @Published var showSheet = false
+    /// Yingxia `lastChecked` (App/Updates.swift:77): when
+    /// the release feed last answered, kept across launches
+    /// for the About footer (SettingsView.swift:1585).
+    @Published private(set) var lastChecked: Date? =
+        UserDefaults.standard.object(forKey: "aloha.updates.lastChecked") as? Date
     private var downloadTask: URLSessionDownloadTask?
     private var progressContinuation: CheckedContinuation<URL, Error>?
     nonisolated(unsafe) private var pendingDownloadFilename = "Aloha.ipa"
@@ -8653,6 +8690,8 @@ final class AlohaUpdater: NSObject, ObservableObject {
         Task {
             do {
                 let latest = try await AlohaReleaseChecker.latest()
+                lastChecked = Date()
+                UserDefaults.standard.set(lastChecked, forKey: "aloha.updates.lastChecked")
                 if AlohaReleaseChecker.isNewer(latest.version, than: AlohaReleaseChecker.currentVersion) {
                     phase = .available(latest)
                     showSheet = true
@@ -8901,112 +8940,158 @@ struct AlohaProgressRing: View {
     }
 }
 
-/// Coda `AboutSections` (AboutView.swift:5-61) on Aloha's
-/// glass settings page; the disclaimer sheet is hosted here
-/// (Coda SettingsView.swift:311-317).
-struct AlohaAboutView: View {
+/// Yingxia About section (App/SettingsView.swift:1548-1596)
+/// on Aloha's glass settings page, with the three rows
+/// Jack's phone build adds (history / website / share).
+/// Every old Coda-form about option is gone (Jack
+/// 2026-12-27); the licenses page below keeps Aloha's own
+/// entries behind Yingxia's row.
+struct AlohaAboutSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
-    @State private var showsDisclaimer = false
-    @AppStorage("aloha.autoCheckUpdates") private var autoCheckUpdates = true
+    @ObservedObject private var updater = AlohaUpdater.shared
 
     var body: some View {
-        Form {
             Section {
-                header
-                Group {
-                    LabeledContent { Text(AlohaAboutInfo.version) }
-                        label: { SettingsFormLabel(symbol: "number", tint: .gray, title: L.string("about.version")) }
-                    LabeledContent { Text(AlohaAboutInfo.build) }
-                        label: { SettingsFormLabel(symbol: "hammer", tint: .gray, title: L.string("about.build")) }
-                    LabeledContent { Text("iSkyJIE") }
-                        label: { SettingsFormLabel(symbol: "person", tint: .gray, title: L.string("about.developer")) }
+                // The app itself: icon, name and version, update
+                // state on the right; a tap checks for an update,
+                // or shows the one that's waiting
+                // (SettingsView.swift:1552-1564).
+                Button {
+                    if case .available = updater.phase {
+                        updater.showSheet = true
+                    } else {
+                        updater.check(interactive: false)
+                    }
+                } label: { appRow }
+                .tint(.primary)
+                .disabled(isChecking)
+                // What's New in this version (sparkles/purple,
+                // SettingsView.swift:1565-1576).
+                AlohaPreservedSettingsLink(id: "about.whatsNew") {
+                    AlohaReleaseNotesView(settingsStore: settingsStore, release: nil)
+                } label: {
+                    SettingsFormLabel(
+                        symbol: "sparkles", tint: .purple,
+                        title: String(format: L.string("about.whatsNew"),
+                                      AlohaAboutInfo.displayVersion))
+                        .foregroundStyle(.primary).lineLimit(1)
                 }
-                .textSelection(.enabled)
-
-                Toggle(isOn: $autoCheckUpdates) {
-                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange, title: L.string("about.autoCheck"))
+                // History What's New (Jack's phone build;
+                // clock.arrow.circlepath/orange).
+                AlohaPreservedSettingsLink(id: "about.history") {
+                    AlohaReleaseHistoryView(settingsStore: settingsStore)
+                } label: {
+                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange,
+                                      title: L.string("about.history"))
+                        .lineLimit(1)
                 }
-                Button { AlohaUpdater.shared.check(interactive: true) } label: {
-                    SettingsFormLabel(symbol: "arrow.triangle.2.circlepath", tint: settingsStore.settings.themeAccent, title: L.string("about.checkUpdate"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
+                // Official website (Jack's phone build;
+                // globe/teal, address as the subtitle).
                 if let url = AlohaAboutInfo.websiteURL {
-                    linkRow(title: L.string("about.website"), systemImage: "globe",
-                            detail: AlohaAboutInfo.displayAddress(url), url: url)
+                    Link(destination: url) {
+                        SettingsFormLabel(symbol: "globe", tint: .teal,
+                                          title: L.string("about.officialWebsite"),
+                                          subtitle: AlohaAboutInfo.displayAddress(url))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
                 }
-                if let url = AlohaAboutInfo.repositoryURL {
-                    linkRow(title: L.string("about.repository"),
-                            systemImage: "chevron.left.forwardslash.chevron.right",
-                            detail: AlohaAboutInfo.repository, url: url)
+                // Share (Jack's phone build;
+                // square.and.arrow.up/blue).
+                if let url = AlohaAboutInfo.shareURL {
+                    ShareLink(item: url) {
+                        SettingsFormLabel(symbol: "square.and.arrow.up", tint: .blue,
+                                          title: L.string("about.share"))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
                 }
-                if let url = AlohaAboutInfo.issuesURL {
-                    linkRow(title: L.string("about.issues"),
-                            systemImage: "exclamationmark.bubble", detail: nil, url: url)
-                }
-                if let url = AlohaAboutInfo.releasesURL {
-                    linkRow(title: L.string("about.releases"),
-                            systemImage: "shippingbox", detail: nil, url: url)
-                }
-
+                // Open Source Licenses (doc.plaintext.fill/gray,
+                // SettingsView.swift:1577-1578).
                 AlohaPreservedSettingsLink(id: "about.licenses") {
                     AlohaLicensesView(settingsStore: settingsStore)
                 } label: {
-                    SettingsFormLabel(symbol: "doc.text", tint: .blue, title: L.string("about.licenses"))
+                    SettingsFormLabel(symbol: "doc.plaintext.fill", tint: .gray,
+                                      title: L.string("about.licenses"))
+                        .lineLimit(1)
                 }
-
-                Button { showsDisclaimer = true } label: {
-                    SettingsFormLabel(symbol: "exclamationmark.shield", tint: .gray, title: L.string("about.disclaimer"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             } header: {
                 Text(L.string("about.title"))
             } footer: {
-                Text(L.string("about.footer"))
+                // Last checked, then the copyright centred
+                // (SettingsView.swift:1582-1595).
+                VStack(alignment: .leading, spacing: 0) {
+                    if case .available(let release) = updater.phase {
+                        Text(String(format: L.string("about.update.available"), release.version))
+                    } else if let checked = updater.lastChecked {
+                        Text(String(format: L.string("about.lastChecked"),
+                                    checked.formatted(date: .abbreviated, time: .shortened)))
+                    }
+                    Text(AlohaAboutInfo.copyright).font(.caption2).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity).padding(.top, 28)
+                }
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle("")
-        .alohaHiddenNavigationBarBackground()
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showsDisclaimer) {
-            AlohaDisclaimerView(accent: settingsStore.settings.themeAccent)
-        }
     }
 
-    /// Coda `AboutHeader` (AboutView.swift:91-110).
-    private var header: some View {
-        VStack(spacing: 10) {
+    private var isChecking: Bool {
+        if case .checking = updater.phase { return true }
+        return false
+    }
+
+    /// Yingxia `appRow` (App/SettingsView.swift:1832-1858):
+    /// 44pt app mark, name semibold, version line secondary,
+    /// update state on the right.
+    private var appRow: some View {
+        HStack(spacing: 12) {
             appIcon
-                .frame(width: 72, height: 72)
+                .frame(width: 44, height: 44)
                 .accessibilityHidden(true)
-            Text("Aloha").font(.title2.bold())
-            Text(L.string("about.subtitle"))
-                .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Aloha").font(.body.weight(.semibold)).foregroundStyle(.primary)
+                Text(String(format: L.string("about.versionLine"), AlohaAboutInfo.version))
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            if isChecking {
+                ProgressView()
+            } else if case .available = updater.phase {
+                Text(L.string("about.new"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(settingsStore.settings.themeAccent, in: Capsule())
+            } else if updater.lastChecked == nil {
+                Text(L.string("about.checkNow")).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Label(L.string("about.upToDate"), systemImage: "checkmark.seal.fill")
+                    .labelStyle(AlohaUpToDateLabel()).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
-    /// Coda `AppIconImage` (AboutView.swift:112-141).
+    /// The app's own icon (Yingxia `AppMark`,
+    /// App/HomeView.swift:544-552: artwork masked like a
+    /// home-screen icon, corner 0.225 of the side).
     @ViewBuilder private var appIcon: some View {
         if let icon = Self.primaryIcon {
-            Image(uiImage: icon).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Image(uiImage: icon).resizable().scaledToFill()
+                .clipShape(RoundedRectangle(cornerRadius: 44 * 0.225, style: .continuous))
         } else {
             Image(systemName: "music.note")
-                .font(.system(size: 40, weight: .semibold))
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(settingsStore.settings.themeAccent)
         }
     }
 
-    private static let primaryIcon: UIImage? = {
+    static let primaryIcon: UIImage? = {
         for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
             guard let icons = Bundle.main.object(forInfoDictionaryKey: key) as? [String: Any],
                   let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
@@ -9016,24 +9101,247 @@ struct AlohaAboutView: View {
         }
         return nil
     }()
+}
 
-    /// Coda `AboutLinkRow` (AboutView.swift:143-165).
-    private func linkRow(title: String, systemImage: String, detail: String?, url: URL) -> some View {
-        Link(destination: url) {
-            HStack(spacing: 12) {
-                SettingsFormLabel(symbol: systemImage, tint: settingsStore.settings.themeAccent, title: title)
-                Spacer(minLength: 8)
-                if let detail {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                Image(systemName: "arrow.up.right")
-                    .font(.caption).foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
+/// Yingxia `UpToDateLabel` (App/SettingsView.swift:2610-2617):
+/// "Up to Date" with a green seal before it.
+private struct AlohaUpToDateLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.foregroundStyle(.green).imageScale(.small)
+            configuration.title
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(Text(url.absoluteString))
+    }
+}
+
+/// One release's notes, subpage layout per Yingxia
+/// `ReleaseNotesView` (App/Updates.swift:219-): hero
+/// (mark + eyebrow, heavy title, subtitle, :329-350,
+/// iOS sizes :531-535) then the phone feature list
+/// (icon tile + title/detail rows, :429-453). `release`
+/// nil means this version's notes, loaded from Aloha's
+/// GitHub releases; each body paragraph is one feature
+/// row (Aloha has no structured feature feed — gap:
+/// no cinematic backdrop/artwork cards, and the page
+/// keeps Aloha's themed glass canvas instead of
+/// Yingxia's black, per the colour-theme premise).
+struct AlohaReleaseNotesView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let release: AlohaReleaseChecker.Release?
+    @State private var loaded: AlohaReleaseChecker.Release?
+    @State private var failed = false
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+
+    private var shown: AlohaReleaseChecker.Release? { release ?? loaded }
+    private var version: String { shown?.version ?? AlohaAboutInfo.version }
+
+    /// Body paragraphs as feature rows: first line the
+    /// title, the rest the detail, markdown markers cut.
+    private var features: [(title: String, detail: String)] {
+        guard let body = shown?.body, !body.isEmpty else { return [] }
+        return body.components(separatedBy: "\n\n").compactMap { block in
+            let lines = block.split(separator: "\n").map {
+                $0.trimmingCharacters(in: CharacterSet(charactersIn: " #-*"))
+            }.filter { !$0.isEmpty }
+            guard let first = lines.first else { return nil }
+            return (first, lines.dropFirst().joined(separator: " "))
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 36) {
+                hero
+                if shown != nil {
+                    if features.isEmpty {
+                        Text(L.string("about.notes.empty"))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 24)
+                    } else {
+                        featureList
+                    }
+                } else if failed {
+                    Text(L.string("about.notes.empty"))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 24)
+                } else {
+                    HStack(spacing: 10) {
+                        AlohaLoadingMark(size: 20)
+                        Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 24)
+                }
+            }
+            .padding(.top, 24).padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard release == nil, loaded == nil else { return }
+            do {
+                let all = try await AlohaReleaseChecker.releases()
+                loaded = all.first { $0.version == AlohaAboutInfo.version } ?? all.first
+                if loaded == nil { failed = true }
+            } catch {
+                failed = true
+            }
+        }
+    }
+
+    /// Yingxia hero (App/Updates.swift:329-350): mark and
+    /// eyebrow, heavy title, subtitle.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                if let icon = AlohaAboutSection.primaryIcon {
+                    Image(uiImage: icon).resizable().scaledToFill()
+                        .frame(width: 26, height: 26)
+                        .clipShape(RoundedRectangle(cornerRadius: 26 * 0.225, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+                Text(String(format: L.string("about.notes.eyebrow"), version))
+                    .font(.system(size: 12, weight: .semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Text(L.string("about.notes.title"))
+                .font(.system(size: 40, weight: .heavy)).tracking(-0.6)
+                .lineLimit(2).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(String(format: L.string("about.notes.subtitle"), version))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 520, alignment: .leading)
+        }
+        .padding(.horizontal, 24)
+    }
+
+    /// Yingxia phone feature list (App/Updates.swift:
+    /// 429-453): 50pt tile, title/detail beside it,
+    /// divider inset past the tile.
+    private var featureList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
+                if index > 0 {
+                    Divider().padding(.leading, 50 + 14)
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    featureTile(index)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(Self.markdown(feature.title))
+                            .font(.system(size: 16, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !feature.detail.isEmpty {
+                            Text(Self.markdown(feature.detail))
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 14)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, 24)
+    }
+
+    /// Yingxia `ReleaseArt` tile (App/Updates.swift:
+    /// 540-575): palette gradient, lit corner, symbol;
+    /// the symbol follows both icon styles (Kubai
+    /// sparkles artwork / system sparkles, Jack's
+    /// two-icon-set premise).
+    private func featureTile(_ index: Int) -> some View {
+        let palettes: [[Color]] = [
+            [Color(red: 1.0, green: 0.60, blue: 0.28), Color(red: 0.78, green: 0.20, blue: 0.28)],
+            [Color(red: 0.52, green: 0.42, blue: 1.0), Color(red: 0.16, green: 0.14, blue: 0.50)],
+            [Color(red: 0.18, green: 0.80, blue: 0.72), Color(red: 0.05, green: 0.30, blue: 0.56)],
+            [Color(red: 1.0, green: 0.82, blue: 0.32), Color(red: 0.88, green: 0.38, blue: 0.12)],
+            [Color(red: 1.0, green: 0.45, blue: 0.62), Color(red: 0.45, green: 0.12, blue: 0.42)],
+        ]
+        let colors = palettes[index % palettes.count]
+        return ZStack {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [.white.opacity(0.32), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 50)
+            if iconStyle == .kubai {
+                KubaiGlyph(name: "k-sparkles-purple", side: 34, active: false)
+            } else {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 50, height: 50)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+}
+
+/// History What's New (Jack's phone build): every published
+/// Aloha release, newest first, each opening its notes.
+struct AlohaReleaseHistoryView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @State private var releases: [AlohaReleaseChecker.Release] = []
+    @State private var failed = false
+    @State private var loading = true
+
+    var body: some View {
+        Form {
+            Section {
+                if loading {
+                    HStack(spacing: 10) {
+                        AlohaLoadingMark(size: 20)
+                        Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
+                    }
+                } else if releases.isEmpty {
+                    Text(L.string("about.notes.empty")).foregroundStyle(.secondary)
+                } else {
+                    ForEach(releases) { release in
+                        AlohaPreservedSettingsLink(id: "about.history.\(release.version)") {
+                            AlohaReleaseNotesView(settingsStore: settingsStore, release: release)
+                        } label: {
+                            SettingsFormLabel(
+                                symbol: "sparkles", tint: .purple,
+                                title: String(format: L.string("about.whatsNew"), release.version),
+                                subtitle: release.publishedAt?.formatted(
+                                    date: .abbreviated, time: .omitted))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            } header: {
+                Text(L.string("about.history"))
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard loading else { return }
+            do {
+                releases = try await AlohaReleaseChecker.releases()
+            } catch {
+                failed = true
+            }
+            loading = false
+        }
     }
 }
 
@@ -9117,6 +9425,19 @@ struct AlohaLicensesView: View {
     var body: some View {
         Form {
             Group {
+                // Yingxia LicensesView head group
+                // (App/SettingsView.swift:3700-3712): app
+                // name + copyright headline, website link
+                // under it; Aloha's own entries follow.
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Aloha \(AlohaAboutInfo.copyright)").font(.headline)
+                        if let url = AlohaAboutInfo.websiteURL {
+                            Link(AlohaAboutInfo.displayAddress(url), destination: url)
+                                .font(.subheadline)
+                        }
+                    }
+                }
                 Section {
                     documentRow(.license, title: "Aloha", license: "GNU AGPL v3.0")
                     documentRow(.copying, title: "GNU GPL v3.0", license: L.string("about.licenses.gplNote"))

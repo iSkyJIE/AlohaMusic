@@ -239,6 +239,11 @@ enum KubaiSymbols {
         "doc.badge.plus": "k-file-plus-orange",
         "doc.on.doc": "k-copy-blue",
         "doc.text": "k-file-text-blue",
+        // About rows (Jack 2026-12-27): two icon sets
+        // app-wide — sparkles/doc.plaintext.fill had no
+        // Kubai mapping, so About showed SF in Kubai style.
+        "sparkles": "k-sparkles-purple",
+        "doc.plaintext.fill": "k-file-text-blue",
         "doc.text.magnifyingglass": "k-file-search-gray",
         "doc.zipper": "k-file-archive-orange",
         "externaldrive.badge.timemachine": "k-hard-drive-gray",
