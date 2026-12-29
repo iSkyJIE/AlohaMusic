@@ -10338,7 +10338,29 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // artwork() is untouched and
                         // still governs pages with no
                         // dynamic cover.
+                        // batchMN (Jack 2026-12-29
+                        // 05:07 HST: 回退到#679，静态
+                        // 封面也要统一使用动态封面的
+                        // 框架蒙板): same chain order
+                        // as the motion layer below --
+                        // inner mask, overscan, blur,
+                        // outer mask (inside
+                        // artwork()), then pullScale,
+                        // then offset last, so the
+                        // whole composite (foot, both
+                        // masks, blur) moves as one
+                        // block with the wash. Offset
+                        // previously sat between the
+                        // two masks inside artwork():
+                        // picture and inner mask
+                        // scrolled up while the outer
+                        // dissolve stayed in the plate
+                        // frame, and opaque blur
+                        // smeared the foot into a
+                        // hard edge across the title
+                        // on scroll-up.
                         .scaleEffect(pullScale, anchor: .top)
+                        .offset(y: -max(0, scrollY))
                         .opacity(motionReady ? 0 : 1)
                         .animation(.easeInOut(duration: 0.35),
                                    value: motionReady)
@@ -10660,7 +10682,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // edges exactly as Yingxia's clipped box.
         ZStack(alignment: .top) {
             Image(decorative: paint.image, scale: 1).resizable().scaledToFit()
-                .frame(width: width, height: heroHeight)
+                // batchMN: top-aligned in the hero
+                // box, as the motion layer's video
+                // is (AlohaMotionCover top y: 0);
+                // centred letterboxing put the
+                // still's real foot inside the
+                // masks' opaque zone.
+                .frame(width: width, height: heroHeight,
+                       alignment: .top)
                 // Clip tall art overflow to its frame.
                 .clipped()
             // Foot fade: the dynamic layer's own
@@ -10675,22 +10704,40 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // transition layer as the dynamic one.
         }
             .frame(width: width, height: heroHeight, alignment: .top)
-            // Sampled ground behind the still
-            // inside its own frame (batchKK
-            // above): square art leaves the hero
-            // box's lower part transparent, and
-            // an opaque blur over transparency
-            // would invent colour there; filled
-            // with the same paint colour the
-            // ground layer carries, still + foot
-            // + ground composite as one opaque
-            // layer before the blur.
-            .background(paint.color)
-            // Foot overlay above (batchKM); the
-            // ground layer continues that colour
-            // past the box bottom, so the foot
-            // joins with no hard edge.
-            .offset(y: -max(0, scrollY))
+            // batchMN (Jack 2026-12-29 05:07
+            // HST: 回退到#679，静态统一动态
+            // 框架蒙板): the still takes the
+            // dynamic layer's exact treatment.
+            // Inner mask first, same stops as
+            // AlohaMotionCover's artwork mask
+            // (0.86 -> clear at the foot,
+            // linear), before the scroll blur
+            // and the outer 0.72 dissolve
+            // below -- the still previously
+            // had only the outer mask, so its
+            // foot stayed fuller than the
+            // dynamic cover's. No sampled-
+            // colour background inside the
+            // mask either (batchKK's
+            // .background(paint.color) is
+            // gone): the dynamic layer is
+            // transparent under the video, and
+            // the still now dissolves straight
+            // into the wash and ground of the
+            // same plate, not into a uniform
+            // solid block.
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.86),
+                    .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            // batchMN: no offset here -- it is
+            // last in the chain at the call
+            // site, after pullScale, exactly
+            // as the motion layer (see call
+            // site).
             // Same scroll blur as the dynamic
             // layer (batchKI/KJ/KL above): the
             // caller passes its one coverBlur --
