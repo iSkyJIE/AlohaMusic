@@ -10319,12 +10319,24 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // it and left the wash behind while
                         // the title slid down (Jack
                         // 2026-12-28 06:17 HST: 下拉时整块
-                        // 没有向下滑). Drift is 1.0, the
-                        // content's own speed: plate and
-                        // title are one block, no relative
-                        // motion, no title ghosting over a
-                        // slower dissolve.
-                        .offset(y: -max(0, scrollY))
+                        // 没有向下滑). batchMO (Jack
+                        // 2026-12-29 13:27 HST: 把#667
+                        // 动态封面那种上滑时标题也跟着
+                        // 上滑的效果做过来): drift back
+                        // to #667's 0.78 (batchLB
+                        // AlohaPluginBrowse.swift:10254,
+                        // 10280), whole plate alike --
+                        // wash, still, motion, solid
+                        // reconnect -- so the plate's
+                        // internal dissolve stays
+                        // registered while the title,
+                        // riding the scroll content at
+                        // 1.0, climbs over the slower
+                        // cover on scroll-up, #667's
+                        // form. batchLU's 1.0 drift
+                        // pinned title to plate and
+                        // killed that relative motion.
+                        .offset(y: -max(0, scrollY) * 0.78)
                         .allowsHitTesting(false)
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
@@ -10360,7 +10372,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // hard edge across the title
                         // on scroll-up.
                         .scaleEffect(pullScale, anchor: .top)
-                        .offset(y: -max(0, scrollY))
+                        .offset(y: -max(0, scrollY) * 0.78)
                         .opacity(motionReady ? 0 : 1)
                         .animation(.easeInOut(duration: 0.35),
                                    value: motionReady)
@@ -10479,8 +10491,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   // mask: scaling inside left the mask
                   // at hero height and cut the grown
                   // cover at the old foot while the
-                  // title slid down. Drift 1.0 with
-                  // the content, one block.
+                  // title slid down. Drift 0.78,
+                  // #667's value (batchMO above),
+                  // same as wash and still.
                   .scaleEffect(1 + coverBlur * 2
                                / max(width, 1))
                   .blur(radius: coverBlur, opaque: true)
@@ -10490,7 +10503,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                           startPoint: .top, endPoint: .bottom)
                   }
                   .scaleEffect(pullScale, anchor: .top)
-                  .offset(y: -max(0, scrollY))
+                  .offset(y: -max(0, scrollY) * 0.78)
                   .allowsHitTesting(false)
                 }
                 // batchLS/LT: material/foot-colour/
@@ -10510,7 +10523,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // and dynamic alike.
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
-                    .offset(y: -max(0, scrollY))
+                    .offset(y: -max(0, scrollY) * 0.78)
                     .opacity(solidProgress)
                     .allowsHitTesting(false)
             }
