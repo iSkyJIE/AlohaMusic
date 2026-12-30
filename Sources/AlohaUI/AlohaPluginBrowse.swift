@@ -10431,14 +10431,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
-                        playbackEnabled: scrollY < heroHeight * 1.3,
                         onReady: { motionReady = true },
                         onAspect: { aspect in
                             if motionAspect == nil
                                 || abs((motionAspect ?? 0) - aspect) > 0.01 {
                                 motionAspect = aspect
                             }
-                        }) {
+                        },
+                        playbackEnabled: scrollY < heroHeight * 1.3) {
                         Color.clear.frame(height: 0)
                     }
                     .frame(width: width, height: heroHeight)
