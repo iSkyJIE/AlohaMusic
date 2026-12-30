@@ -365,33 +365,51 @@ final class AlohaLandscapeState: ObservableObject {
     /// report no vertical bar and keep the slot.
     @Published private(set) var isRailPortrait = false
     /// Live window width + horizontal safe insets, for
-    /// the plugin's drawn mini bar: the IPA bar is the
-    /// system tabViewBottomAccessory capsule, 48pt
-    /// tall and ~20.33pt from the SCREEN edges (Apple
-    /// tabViewBottomAccessory docs: expanded above the
-    /// tab bar; capsule measured 48 / 20.33 in the
-    /// iOS 27 simulator, tab bar same width), so its
-    /// length is windowWidth - 41, centred on the
-    /// window. batchMV inset 21 from the plugin PAGE
-    /// column instead -- the host rail/safe area eats
-    /// part of that column, so the bar came out that
-    /// much shorter than the IPA bar (Jack
-    /// 2026-12-30 01:27 HST, second length miss).
-    /// The drawn bar therefore takes the window
-    /// length and shifts by half the safe-inset
-    /// difference to centre on the window, running
-    /// under the host rail as the IPA slot runs
-    /// under its own.
+    /// the plugin's drawn mini bar. Jack 2026-12-30
+    /// 02:27 HST: treat the Gnoix host's tab bar as
+    /// the plugin's own tab bar. The IPA bar is the
+    /// system tabViewBottomAccessory capsule of ITS
+    /// tab bar (Apple docs: expanded above the bottom
+    /// tab bar, or at the bottom of the tab's content
+    /// view where there is no bottom tab bar -- the
+    /// Duo outer portrait vertical-rail form), so
+    /// the drawn bar is laid out the same way
+    /// against the HOST tab bar: inside the column
+    /// that tab bar leaves (the safe-area column the
+    /// page inset already sits in, left of the host
+    /// rail in rail portrait), centred in that
+    /// column, never sized from the whole window.
+    /// batchMW sized it windowWidth - 41 and shifted
+    /// it by half the safe-inset difference: inside
+    /// the narrower safe column that pushed the
+    /// capsule's leading end off the screen edge,
+    /// cover and all (Jack's 2026-12-30 02:23 HST
+    /// plugin screenshot), longer than the IPA bar
+    /// in his paired screenshot. Side inset within
+    /// the column: 20.5 in the bottom-tab-bar form
+    /// (the system capsule's own ~20.33pt inset,
+    /// measured in the iOS 27 simulator, tab bar
+    /// same width); 51.5 in the vertical-rail form,
+    /// where Jack's IPA screenshot (466pt window,
+    /// rail column ~393pt) shows the system capsule
+    /// ~290pt long centred in that column, ~50pt
+    /// from the screen edge and ~53pt from the rail.
     @Published private(set) var windowWidth: CGFloat = 0
     @Published private(set) var windowSafeLeft: CGFloat = 0
     @Published private(set) var windowSafeRight: CGFloat = 0
-    /// IPA accessory capsule length; nil until the
-    /// first window read (caller keeps page padding).
-    var accessoryBarLength: CGFloat? {
-        windowWidth > 41 ? windowWidth - 41 : nil
-    }
-    var accessoryBarCenterOffset: CGFloat {
-        (windowSafeLeft - windowSafeRight) / 2
+    /// Side inset of the plugin's drawn mini bar
+    /// within the host tab bar's content column.
+    /// Rail form read officially (isRailPortrait,
+    /// verticalBarEdge) or off the host rail's own
+    /// safe-area inset where the trait does not
+    /// reach the plugin; portrait only, landscape
+    /// keeps the bottom-bar inset.
+    var drawnAccessorySideInset: CGFloat {
+        let railForm = !isLandscape
+            && (isRailPortrait
+                || windowSafeLeft > 20
+                || windowSafeRight > 20)
+        return railForm ? 51.5 : 20.5
     }
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
@@ -4379,8 +4397,10 @@ struct AlohaCoverFlowMiniPlayer: View {
     // title + artist, prev/play/next) in the system
     // capsule's 48pt height (Apple
     // tabViewBottomAccessory: expanded above the tab
-    // bar; the slot capsule measures 48pt tall with
-    // 21pt side insets, the tab bar's own width).
+    // bar, or at the bottom of the tab's content
+    // view in the vertical-rail form; length from
+    // the host tab bar's column, treated as the
+    // plugin's own -- drawnAccessorySideInset).
     // Vertical padding 4 is what fits cover 40 in
     // that 48; legacyOverlay keeps Coda's 52pt
     // docked form (GlassTabBar.swift:227-237,

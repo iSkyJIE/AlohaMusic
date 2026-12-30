@@ -5898,15 +5898,19 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     /// IPA (pre-26 fallback only; iOS 26+ uses the
     /// system slot): Coda legacyOverlay margin 12,
     /// Duo outer portrait content column 20. Plugin:
-    /// 21, the IPA system accessory capsule's own
-    /// side inset, so the drawn bar's length follows
-    /// the IPA bar's length (Jack 2026-12-30).
+    /// the IPA system accessory capsule's side inset
+    /// within the host tab bar's content column,
+    /// the host tab bar treated as the plugin's own
+    /// (Jack 2026-12-30 02:27 HST;
+    /// AlohaLandscapeState.drawnAccessorySideInset).
     #if ALOHA_APP
     private var codaCapsuleMargin: CGFloat {
         orientation.isRailPortrait ? 20 : 12
     }
     #else
-    private var codaCapsuleMargin: CGFloat { 21 }
+    private var codaCapsuleMargin: CGFloat {
+        orientation.drawnAccessorySideInset
+    }
     #endif
 
     func body(content: Content) -> some View {
@@ -6008,31 +6012,31 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // slot (Jack 2026-12-30
                         // 00:12 HST) -- is closed by
                         // drawing the slot geometry:
-                        // 48pt tall, 21pt side insets
+                        // 48pt tall, slot side insets
                         // (drawnAccessory +
                         // codaCapsuleMargin), expanded
                         // metrics unchanged. The IPA
                         // pre-26 fallback keeps Coda's
-                        // docked 52pt/12 form.
+                        // docked 52pt/12 form. Plugin
+                        // length: centred in the host
+                        // tab bar's content column at
+                        // the IPA slot's side inset in
+                        // that column -- the host tab
+                        // bar treated as the plugin's
+                        // own (Jack 2026-12-30 02:27
+                        // HST). batchMW's window length
+                        // + centre offset pushed the
+                        // leading end off screen.
                         #if ALOHA_APP
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
                             .padding(.horizontal, codaCapsuleMargin)
                         #else
-                        // Length from the WINDOW, not
-                        // this page column: IPA slot
-                        // capsule is windowWidth - 41
-                        // centred on the window
-                        // (AlohaLandscapeState); page
-                        // padding made it short by the
-                        // host rail width (Jack
-                        // 2026-12-30 01:27 HST).
                         AlohaCoverFlowMiniPlayer(
                             player: player,
                             presentation: .drawnAccessory)
-                            .frame(width: orientation.accessoryBarLength,
-                                   height: 48)
-                            .offset(x: orientation.accessoryBarCenterOffset)
+                            .frame(height: 48)
+                            .padding(.horizontal, codaCapsuleMargin)
                         #endif
                             // Duo outer portrait (rail form):
                             // the page-inset capsule aligns
@@ -6174,8 +6178,9 @@ struct PlayerStrip: View {
                     // form, not the IPA bar.
                     // Plugin: drawn at the IPA system
                     // accessory slot's size/length
-                    // (48pt, 21pt side insets; Jack
-                    // 2026-12-30). IPA inset form
+                    // in the host tab bar's column
+                    // (48pt; Jack 2026-12-30). IPA
+                    // inset form
                     // (rail portrait / pre-26.1) keeps
                     // Yingxia's floating 56pt/16.
                     Group {
@@ -6650,8 +6655,9 @@ struct PlayerBar: View {
     /// floating form — follows the scheme as before.
     var ink: Color? = nil
     /// Plugin drawn form at the IPA system accessory
-    /// slot's geometry: 48pt capsule, 21pt side
-    /// insets, expanded metrics (cover 34, title +
+    /// slot's geometry: 48pt capsule at the slot's
+    /// side inset in the host tab bar's column,
+    /// expanded metrics (cover 34, title +
     /// artist, play/next/stop) unchanged. False --
     /// IPA floating form and the landscape Cover
     /// Flow capsule both forms share -- keeps
@@ -6939,11 +6945,13 @@ private struct PlayerBarCapsule: ViewModifier {
 private struct PlayerBarOuterPadding: ViewModifier {
     let floating: Bool
     var horizontal: CGFloat = 16
-    /// Plugin drawn form: IPA accessory length from
-    /// the window (windowWidth - 41, centred on the
-    /// window), never 21 in from the page column --
-    /// the host rail eats that column and the bar
-    /// came out short (Jack 2026-12-30 01:27 HST).
+    /// Plugin drawn form: centred in the host tab
+    /// bar's content column at the IPA accessory
+    /// slot's side inset in that column, the host
+    /// tab bar treated as the plugin's own (Jack
+    /// 2026-12-30 02:27 HST). Never window-sized:
+    /// batchMW's window length + offset pushed the
+    /// leading end off the screen edge.
     var accessorySized = false
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     func body(content: Content) -> some View {
@@ -6951,8 +6959,8 @@ private struct PlayerBarOuterPadding: ViewModifier {
             content
         } else if accessorySized {
             content
-                .frame(width: orientation.accessoryBarLength)
-                .offset(x: orientation.accessoryBarCenterOffset)
+                .padding(.horizontal,
+                         orientation.drawnAccessorySideInset)
                 .padding(.bottom, 8)
         } else {
             content

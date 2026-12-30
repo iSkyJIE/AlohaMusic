@@ -578,9 +578,9 @@ private struct NowPlayingMiniHost: View {
                         AlohaCoverFlowMiniPlayer(
                             player: viewModel.player,
                             presentation: .drawnAccessory)
-                            .frame(width: orientation.accessoryBarLength,
-                                   height: 48)
-                            .offset(x: orientation.accessoryBarCenterOffset)
+                            .frame(height: 48)
+                            .padding(.horizontal,
+                                     orientation.drawnAccessorySideInset)
                     }
                 } else {
                     PlayerStrip(player: viewModel.player)
