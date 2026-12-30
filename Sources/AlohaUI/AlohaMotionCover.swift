@@ -360,6 +360,32 @@ enum AlohaMotionCoverMatcher {
     static func normalized(_ s: String) -> String {
         s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
     }
+    /// YouTube titles carry presentation suffixes
+    /// Apple never has -- "(Official Music Video)",
+    /// "[Official Audio]", "(Lyrics)", "【MV】"
+    /// (Jack 2026-12-30 02:38 HST: YouTube 插件
+    /// 歌手/专辑/歌单页动态封面不显示). Strip a
+    /// trailing bracket group naming the
+    /// presentation, never the recording itself
+    /// (live / remix / acoustic stay: a different
+    /// recording must not match the studio album).
+    static func cleanedTitle(_ t: String) -> String {
+        var out = t.trimmingCharacters(in: .whitespaces)
+        let pattern = #"\s*[\(\[【][^\(\)\[\]【】]*(official|lyrics?|audio|video|mv|m/v|hd|4k|visualizer|歌词|官方)[^\(\)\[\]【】]*[\)\]】]\s*$"#
+        while let r = out.range(of: pattern,
+                                options: [.regularExpression, .caseInsensitive]) {
+            out = String(out[..<r.lowerBound])
+                .trimmingCharacters(in: .whitespaces)
+        }
+        return out.isEmpty ? t : out
+    }
+    /// YouTube auto-generated channels credit
+    /// "Artist - Topic"; Apple credits the artist.
+    static func cleanedArtist(_ a: String) -> String {
+        a.replacingOccurrences(
+            of: #"\s+-\s+Topic$"#, with: "",
+            options: [.regularExpression, .caseInsensitive])
+    }
     private static func plainAlbum(_ t: String) -> String {
         t.replacingOccurrences(of: #"\s+-\s+(single|ep)$"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
@@ -382,16 +408,18 @@ enum AlohaMotionCoverMatcher {
             return false
         }
         return album.tracks.contains { t in
-            normalized(t.title) == normalized(track.title)
+            normalized(cleanedTitle(t.title))
+                == normalized(cleanedTitle(track.title))
                 && (track.durationSeconds == nil || t.duration == 0
-                    || abs(t.duration - (track.durationSeconds ?? 0)) <= 3)
+                    || abs(t.duration - (track.durationSeconds ?? 0)) <= 5)
         }
     }
     static func find(_ track: PlaylistTrack,
                      preferTall: Bool = false,
                      searchPage: @Sendable (String) async throws -> String,
                      albumPage: @Sendable (String) async throws -> String) async throws -> Outcome {
-        guard let artist = track.artist, !artist.isEmpty else { return .unmatched }
+        guard let rawArtist = track.artist, !rawArtist.isEmpty else { return .unmatched }
+        let artist = cleanedArtist(rawArtist)
         let albumName = track.album ?? ""
         var opened = Set<String>(); var matched = false
         func open(_ ids: [String]) async throws -> Outcome? {
@@ -423,8 +451,8 @@ enum AlohaMotionCoverMatcher {
             if let f = try await open(albums.map(\.id)) { return f }
         }
         if matched { return .noVideo }
-        if let hits = AppleMusicPage.search(try await searchPage("\(track.title) \(artist)")) {
-            let songs = hits.songs.filter { normalized($0.title) == normalized(track.title) && credits($0.artists, artist) }
+        if let hits = AppleMusicPage.search(try await searchPage("\(cleanedTitle(track.title)) \(artist)")) {
+            let songs = hits.songs.filter { normalized(cleanedTitle($0.title)) == normalized(cleanedTitle(track.title)) && credits($0.artists, artist) }
             if let f = try await open(songs.map(\.albumID)) { return f }
         }
         return matched ? .noVideo : .unmatched
@@ -524,13 +552,33 @@ final class AlohaMotionCoverStore {
     /// first-song query for a day.
     private static func collectionKey(
         _ query: AlohaDetailMotionQuery) -> String {
-        let base = query.kind == .playlist && query.track != nil
-            ? "collection2|" : "collection|"
+        // collection3 (batchMY, Jack 2026-12-30
+        // 02:38 HST): the matcher now cleans
+        // YouTube presentation suffixes / Topic
+        // credits and every kind carries fallback
+        // songs, so misses negative-cached under
+        // the old keys (a day, or seven when a
+        // namesake matched without video) must
+        // not keep blocking the fixed match.
+        // Track-carrying queries key apart from
+        // title-only ones for every kind, not
+        // just playlists: an artist page fires
+        // title-only before its songs load, and
+        // that miss must not poison the
+        // song-carrying query arriving after.
+        let base = query.track != nil
+            ? "collection3t|" : "collection3|"
         return base + "\(query.kind.rawValue)|"
             + AlohaMotionCoverMatcher.normalized(query.title)
     }
     func cachedCollection(_ query: AlohaDetailMotionQuery) -> URL? {
-        if query.kind == .album, let track = query.track { return cached(for: track) }
+        if query.kind == .album, let track = query.track {
+            if let hit = cached(for: track) { return hit }
+            for fallback in query.fallbackTracks {
+                if let hit = cached(for: fallback) { return hit }
+            }
+            return nil
+        }
         let key = Self.collectionKey(query)
         guard let f = entries[key]?.file else { return nil }
         let u = directory.appendingPathComponent(f)
@@ -538,7 +586,16 @@ final class AlohaMotionCoverStore {
     }
     func video(forCollection query: AlohaDetailMotionQuery) async -> URL? {
         if query.kind == .album, let track = query.track {
-            return await video(for: track)
+            // First song first, then the page's
+            // next songs (batchMY): one unmatched
+            // YouTube title must not leave the
+            // whole album page still when another
+            // track on it matches Apple.
+            if let hit = await video(for: track) { return hit }
+            for fallback in query.fallbackTracks {
+                if let hit = await video(for: fallback) { return hit }
+            }
+            return nil
         }
         let key = Self.collectionKey(query)
         if let f = entries[key]?.file {
@@ -554,6 +611,59 @@ final class AlohaMotionCoverStore {
         inflight[key] = task
         defer { inflight[key] = nil }
         return await task.value
+    }
+
+    /// Song-carrying fallback shared by artist
+    /// and playlist pages (batchMY, Jack
+    /// 2026-12-30 02:38 HST: 动态封面统一 --
+    /// the settings switch promises album /
+    /// artist / playlist pages all show it):
+    /// a YouTube artist channel name or
+    /// playlist title rarely equals an Apple
+    /// namesake exactly (a Chinese name on a
+    /// US storefront, a channel title), so
+    /// when the page's own Apple page has no
+    /// motion artwork, match the page's songs
+    /// through the same Coda matcher albums
+    /// use, first song first, and show that
+    /// album's motion cover -- the unified
+    /// framework, never a still forever.
+    /// Returns the downloaded file, and
+    /// whether any song matched an Apple
+    /// album without video (negative-cache
+    /// length only).
+    private func songFallbackVideo(
+        _ tracks: [PlaylistTrack]) async -> (file: URL?, matched: Bool) {
+        var matched = false
+        var seen = Set<String>()
+        for track in tracks {
+            guard let artist = track.artist, !artist.isEmpty,
+                  seen.insert(AlohaMotionCoverMatcher.normalized(track.title)
+                      + "|" + AlohaMotionCoverMatcher.normalized(artist)).inserted
+            else { continue }
+            let outcome = try? await AlohaMotionCoverMatcher.find(
+                track,
+                searchPage: { [weak self] term in
+                    try await self?.page("search", query: [
+                        URLQueryItem(name: "term", value: term)]) ?? "" },
+                albumPage: { [weak self] id in
+                    try await self?.page("album/\(id)") ?? "" })
+            switch outcome ?? .unmatched {
+            case .video(let albumID, let playlist):
+                let name = "\(albumID).mp4"
+                let dest = directory.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: dest.path) {
+                    do { try await download(playlist, to: dest) }
+                    catch { continue }
+                }
+                return (dest, true)
+            case .noVideo:
+                matched = true
+            default:
+                continue
+            }
+        }
+        return (nil, matched)
     }
 
     private func loadCollection(_ query: AlohaDetailMotionQuery,
@@ -583,7 +693,22 @@ final class AlohaMotionCoverStore {
                     entries[key] = Entry(file: name, matched: true, checkedAt: Date()); save()
                     return dest
                 }
-                entries[key] = Entry(file: nil, matched: matched, checkedAt: Date()); save()
+                // No exact Apple artist motion
+                // artwork: fall back to the
+                // page's songs (batchMY), the
+                // same unified cover playlist
+                // pages already get.
+                let fallback = await songFallbackVideo(
+                    [query.track].compactMap { $0 } + query.fallbackTracks)
+                if let file = fallback.file {
+                    entries[key] = Entry(file: file.lastPathComponent,
+                                         matched: true, checkedAt: Date())
+                    save()
+                    return file
+                }
+                entries[key] = Entry(file: nil,
+                                     matched: matched || fallback.matched,
+                                     checkedAt: Date()); save()
                 return nil
             }
             guard let hits = AppleMusicPage.search(
@@ -636,27 +761,16 @@ final class AlohaMotionCoverStore {
             // the same Coda matcher albums use --
             // the detail page gets the dynamic cover
             // style instead of a still forever.
-            if query.kind == .playlist, let track = query.track,
-               let artist = track.artist, !artist.isEmpty {
-                let outcome = try await AlohaMotionCoverMatcher.find(
-                    track,
-                    searchPage: { [weak self] term in
-                        try await self?.page("search", query: [
-                            URLQueryItem(name: "term", value: term)]) ?? "" },
-                    albumPage: { [weak self] id in
-                        try await self?.page("album/\(id)") ?? "" })
-                if case .video(let albumID, let playlist) = outcome {
-                    let name = "\(albumID).mp4"
-                    let dest = directory.appendingPathComponent(name)
-                    if !FileManager.default.fileExists(atPath: dest.path) {
-                        try await download(playlist, to: dest)
-                    }
-                    entries[key] = Entry(file: name, matched: true,
-                                         checkedAt: Date())
+            if query.kind == .playlist, query.track != nil {
+                let fallback = await songFallbackVideo(
+                    [query.track].compactMap { $0 } + query.fallbackTracks)
+                if let file = fallback.file {
+                    entries[key] = Entry(file: file.lastPathComponent,
+                                         matched: true, checkedAt: Date())
                     save()
-                    return dest
+                    return file
                 }
-                if case .noVideo = outcome { matched = true }
+                if fallback.matched { matched = true }
             }
             entries[key] = Entry(file: nil, matched: matched, checkedAt: Date())
             save()
@@ -824,6 +938,11 @@ struct AlohaDetailMotionQuery: Equatable {
     let kind: Kind
     let title: String
     var track: PlaylistTrack? = nil
+    /// The page's next songs, tried in order
+    /// when the first does not match Apple
+    /// (batchMY): one unmatched YouTube
+    /// title must not leave the page still.
+    var fallbackTracks: [PlaylistTrack] = []
     var identity: String {
         "\(kind.rawValue)|\(title)|\(track?.title ?? "")|\(track?.artist ?? "")"
     }
