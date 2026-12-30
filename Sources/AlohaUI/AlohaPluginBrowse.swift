@@ -467,7 +467,7 @@ final class AlohaPluginSongRegistry: @unchecked Sendable {
         // only needs recently shown songs, and a miss
         // falls back to the channel resolver.
         while order.count > 3000 {
-            songs.removeValue(forKey: order.removeFirst())
+            self.songs.removeValue(forKey: order.removeFirst())
         }
     }
 
