@@ -89,12 +89,16 @@ final class AlohaForegroundState: ObservableObject {
         observers.append(center.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.isActive = true }
+            Task { @MainActor in
+                if self?.isActive != true { self?.isActive = true }
+            }
         })
         observers.append(center.addObserver(
             forName: UIApplication.willResignActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.isActive = false }
+            Task { @MainActor in
+                if self?.isActive != false { self?.isActive = false }
+            }
         })
     }
 }
@@ -1596,7 +1600,36 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                          // reappears under the
                                          // fading motion layer
                                          // while scrolling.
-                                         ready = true
+                                         // batchMZ (Jack
+                                         // 2026-12-30 03:49
+                                         // HST: 运行一会闪退):
+                                         // onReady is level-
+                                         // triggered -- every
+                                         // representable update
+                                         // re-fires it while
+                                         // ready. Assigning
+                                         // the same true to
+                                         // @State invalidated
+                                         // this page, whose
+                                         // update re-fired
+                                         // onReady, forever:
+                                         // a main-queue churn
+                                         // loop on every
+                                         // detail page with a
+                                         // dynamic cover,
+                                         // resident since
+                                         // batchMP. Guard the
+                                         // assignment (the
+                                         // player model got
+                                         // this guard in the
+                                         // 2026-12-27 heat
+                                         // audit; the detail
+                                         // side missed it).
+                                         // A caller reset to
+                                         // false still gets
+                                         // the next level
+                                         // fire.
+                                         if !ready { ready = true }
                                          onReady?()
                                      }
                     .id(videoURL)
@@ -1921,10 +1954,18 @@ final class AlohaLoopingVideoView: UIView {
     /// Report the current item's display aspect once
     /// known (presentationSize already accounts for
     /// the preferred transform).
+    private var lastReportedAspect: CGFloat = 0
     func reportAspect() {
         let size = player.currentItem?.presentationSize ?? .zero
         guard size.width > 0, size.height > 0 else { return }
-        onAspect?(size.width / size.height)
+        let aspect = size.width / size.height
+        // batchMZ: updateUIView calls this on every
+        // SwiftUI update; reporting the same aspect
+        // each time queued a main-queue callback per
+        // update for no change. Report on change only.
+        guard abs(aspect - lastReportedAspect) > 0.001 else { return }
+        lastReportedAspect = aspect
+        onAspect?(aspect)
     }
     /// Aspect-fit whole video (detail square) instead
     /// of aspect-fill crop (player fullscreen).

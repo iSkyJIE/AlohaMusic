@@ -451,10 +451,24 @@ final class AlohaPluginSongRegistry: @unchecked Sendable {
     static let shared = AlohaPluginSongRegistry()
     private let lock = NSLock()
     private var songs: [String: AlohaPluginSong] = [:]
+    private var order: [String] = []
 
     func remember(_ songs: [AlohaPluginSong]) {
         lock.lock(); defer { lock.unlock() }
-        for song in songs { self.songs[song.provider + "\u{1}" + song.id] = song }
+        for song in songs {
+            let key = song.provider + "\u{1}" + song.id
+            if self.songs[key] == nil { order.append(key) }
+            self.songs[key] = song
+        }
+        // batchMZ (Jack 2026-12-30 03:49 HST: 运行一会
+        // 闪退): this registry only ever grew -- every
+        // song every shelf/search/detail showed stayed
+        // for the process life. Cap it FIFO; the queue
+        // only needs recently shown songs, and a miss
+        // falls back to the channel resolver.
+        while order.count > 3000 {
+            songs.removeValue(forKey: order.removeFirst())
+        }
     }
 
     func song(provider: String, id: String) -> AlohaPluginSong? {
@@ -9653,7 +9667,12 @@ actor AlohaYingxiaPainter {
         if let result {
             cache[key] = result
             order.append(key)
-            if order.count > 12 { cache.removeValue(forKey: order.removeFirst()) }
+            // batchMZ: each paint holds a 1600px
+            // decoded bitmap (~10 MB); twelve retained
+            // ~120 MB before any page held its own.
+            // Six still covers back-and-forth detail
+            // navigation.
+            if order.count > 6 { cache.removeValue(forKey: order.removeFirst()) }
         }
         return result
     }
@@ -10431,7 +10450,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
-                        onReady: { motionReady = true },
+                        onReady: {
+                            // batchMZ: level-triggered
+                            // onReady; same-value @State
+                            // assignment looped page
+                            // updates forever (see
+                            // AlohaMotionCover).
+                            if !motionReady { motionReady = true }
+                        },
                         onAspect: { aspect in
                             if motionAspect == nil
                                 || abs((motionAspect ?? 0) - aspect) > 0.01 {

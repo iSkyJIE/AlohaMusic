@@ -98,6 +98,11 @@ private final class PlayerObservationTokens {
     /// anything suspended resumes from its breakpoint.
     var backgroundObserver: NSObjectProtocol?
     var foregroundObserver: NSObjectProtocol?
+    /// Memory-warning observer (batchMZ): drop the
+    /// recreatable artwork caches before the system
+    /// jetsams the process (Apple,
+    /// UIApplication.didReceiveMemoryWarningNotification).
+    var memoryWarningObserver: NSObjectProtocol?
     /// (command, token) pairs from MPRemoteCommand.addTarget(handler:);
     /// the token is per-command, so it must be removed from the same
     /// command that issued it. Removing every target of a shared
@@ -114,6 +119,7 @@ private final class PlayerObservationTokens {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
         for (command, token) in remoteCommandTokens {
             command.removeTarget(token)
         }
@@ -1277,6 +1283,26 @@ public final class PlayerViewModel {
                 self.setTickInBackground(false)
                 self.downloadQueue?.wake()
                 self.endDownloadBackgroundTask()
+            }
+        }
+        // batchMZ (Jack 2026-12-30 03:49 HST: 运行一会
+        // 闪退): no memory-warning handling existed
+        // anywhere; the lock-screen artwork/preview
+        // caches below only grew, one 768x1024 preview
+        // bitmap per album played. On the system's
+        // warning, drop every recreatable artwork
+        // cache; the next updateNowPlaying rebuilds
+        // the current track's.
+        observationTokens.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.artworkCache.removeAll()
+                self.lockMotionCache.removeAll()
+                self.lockMotionKeys.removeAll()
+                self.lockMotionPreview.removeAll()
             }
         }
         // The legacy remote-control registration the upstream
@@ -7613,6 +7639,12 @@ public final class PlayerViewModel {
         // lock screen on static artwork (Jack #636).
         // Square cache is interim only; still fetch tall.
         let tall = AlohaMotionCoverStore.shared.cachedLock(for: track)
+        // batchMZ: the attempted set also only grew;
+        // clearing it re-allows one bounded retry per
+        // album (the store negative-caches misses).
+        if lockMotionAttempted.count > 512 {
+            lockMotionAttempted.removeAll()
+        }
         if tall == nil, lockMotionAttempted.insert(baseID).inserted {
             Task { [weak self] in
                 let got = await AlohaMotionCoverStore.shared.lockVideo(for: track)
@@ -7642,6 +7674,15 @@ public final class PlayerViewModel {
                     let gen = AVAssetImageGenerator(asset: AVURLAsset(url: video))
                     gen.maximumSize = CGSize(width: 768, height: 1024)
                     if let frame = try? await gen.image(at: .zero).image {
+                        // batchMZ: cap like artworkCache
+                        // (8); unbounded previews were
+                        // ~3 MB decoded per album, kept
+                        // for the process life.
+                        if let self, self.lockMotionPreview.count >= 8 {
+                            self.lockMotionPreview.removeAll()
+                            self.lockMotionCache.removeAll()
+                            self.lockMotionKeys.removeAll()
+                        }
                         self?.lockMotionPreview[id] = UIImage(cgImage: frame)
                         self?.updateNowPlaying()
                     }
