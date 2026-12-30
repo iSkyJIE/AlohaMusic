@@ -1149,6 +1149,7 @@ struct AlohaRootView: View {
             AlohaHomeView(viewModel: viewModel, browseStackID: browseStackID)
             #endif
         }
+            .festivalCelebration()
             .id(language.tick)
             #if !ALOHA_APP
             // Plugin root, exactly Coda's window root

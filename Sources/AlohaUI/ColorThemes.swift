@@ -44,8 +44,9 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     // Holidays: mixed themes with decorations of their own (FestivalOrnaments), worn by themselves while the holiday
     // lasts in Yingxia (Festivals), and there to pick any time (App/ColorThemes.swift:24-26).
     // Aloha ports the palettes and the background ornaments (Jack 2026-12-24: the Christmas
-    // theme in Yingxia has snowflakes over the background, ours had none); the auto-wear
-    // system and the launch celebration fall are not ported.
+    // theme in Yingxia has snowflakes over the background, ours had none), and since
+    // 2026-12-30 the auto-wear system and the launch celebration fall too
+    // (`AlohaFestivals`, end of this file).
     case christmas = "Christmas", newYear = "NewYear", springFestival = "SpringFestival"
     case custom = "Custom"
 
@@ -104,7 +105,7 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
 
 /// A holiday theme's ornament style (Yingxia `FestivalFeed.Style`,
 /// Sources/TVCore/FestivalFeed.swift:66-67; raw values verbatim, they seed the scatter).
-enum FestivalStyle: String, Sendable {
+enum FestivalStyle: String, CaseIterable, Sendable {
     case christmas, newYear, springFestival
 
     /// The theme wearing this style (Yingxia `ColorTheme.init(_:)`, App/ColorThemes.swift:81-88).
@@ -434,9 +435,13 @@ struct ThemeRGB: Equatable, Sendable {
 // MARK: - The theme in use, read from PluginSettings
 
 extension PluginSettings {
-    /// The theme in use; an unknown stored raw value falls back
-    /// to Classic, the original look.
-    var theme: ColorTheme { ColorTheme(rawValue: colorTheme) ?? .classic }
+    /// The theme the viewer picked; an unknown stored raw
+    /// value falls back to Classic, the original look.
+    var chosenTheme: ColorTheme { ColorTheme(rawValue: colorTheme) ?? .classic }
+    /// The theme in use: a holiday's while the app wears one,
+    /// else the viewer's own (Yingxia `ColorThemes.current`,
+    /// App/ColorThemes.swift:407).
+    var theme: ColorTheme { AlohaFestivals.shared.wornTheme ?? chosenTheme }
     /// Custom's colours by element, as picked; the rest are
     /// Violet's (via `CustomThemeElement.fallback`).
     var customThemeElements: [CustomThemeElement: ThemeRGB] {
@@ -671,6 +676,7 @@ extension PluginSettingsStore {
     /// in use.
     func setCustomThemeColor(_ element: CustomThemeElement, to color: ThemeRGB) {
         guard settings.customThemeColors[element.rawValue] != color.saved || settings.colorTheme != ColorTheme.custom.rawValue else { return }
+        AlohaFestivals.shared.declineCurrent()
         settings.customThemeColors[element.rawValue] = color.saved
         settings.colorTheme = ColorTheme.custom.rawValue
     }
@@ -678,12 +684,14 @@ extension PluginSettingsStore {
     /// Starts Custom again from `theme`'s colours as they look in
     /// light or dark mode, and makes it the theme in use.
     func startCustomTheme(from theme: ColorTheme, dark: Bool) {
+        AlohaFestivals.shared.declineCurrent()
         let elements = theme.palette.customElements(dark: dark)
         settings.customThemeColors = Dictionary(uniqueKeysWithValues: elements.map { ($0.key.rawValue, $0.value.saved) })
         settings.colorTheme = ColorTheme.custom.rawValue
     }
 
     func chooseColorTheme(_ theme: ColorTheme) {
+        AlohaFestivals.shared.declineCurrent()
         guard theme.rawValue != settings.colorTheme else { return }
         settings.colorTheme = theme.rawValue
     }
@@ -698,6 +706,7 @@ struct ColorThemeSettingsView: View {
     var body: some View {
         Form {
             Group {
+                HolidayThemesGroup()
                 Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: ColorThemeTile.width), spacing: 12, alignment: .top)], spacing: 18) {
                         ForEach(ColorTheme.choices) { theme in
@@ -775,8 +784,8 @@ struct ThemeCanvas: View {
     /// the canvas with `FestivalOrnaments` overlaid when the theme has a festival). Nil — the
     /// picker swatches, which Yingxia draws plain (`ColorThemeSwatch`, App/ColorThemes.swift:644) —
     /// draws the canvas alone. In Yingxia a feed can turn a worn holiday's ornaments off
-    /// (`Festivals.drawsOrnaments`, App/Festivals.swift:117-120); Aloha has no festival feed and
-    /// the theme is the one the user picked, which Yingxia always draws (`guard ... else { return true }`).
+    /// (`Festivals.drawsOrnaments`, App/Festivals.swift:117-120): a holiday theme the viewer
+    /// picked always draws; a worn holiday's as its feed says.
     var festival: FestivalStyle? = nil
     var body: some View {
         Group {
@@ -787,7 +796,7 @@ struct ThemeCanvas: View {
             }
         }
         .overlay {
-            if let festival {
+            if let festival, AlohaFestivals.shared.drawsOrnaments(festival.theme) {
                 FestivalOrnaments(style: festival, dark: dark)
             }
         }
@@ -1418,4 +1427,364 @@ private struct ColorThemeTile: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
+
+// MARK: - Holidays (Yingxia `Festivals`, App/Festivals.swift; `FestivalFeed`, Sources/TVCore/FestivalFeed.swift)
+//
+// The holidays the Yingxia website publishes
+// (`website/public/festivals.json`, address verbatim
+// FestivalFeed.swift:9). While one lasts the app wears its
+// colour theme and decorations (unless Holiday Themes is
+// off), and snow or confetti falls over the home page once a
+// launch (App/Festivals.swift:4-7; Jack 2026-12-30: port
+// Yingxia's festival). Adaptations: Aloha is music only, so
+// the Holidays tab/page (live channels, films, songs,
+// subscriptions, Holiday Page placement) and the website
+// activity tabs are not ported — only the auto-wear, the
+// ornaments gate, the launch fall and the two switches.
+// State lives in UserDefaults under `aloha.` keys, like the
+// theme choice; the feed is cached with its validator and
+// re-asked at most every quarter hour (FeedCache,
+// App/Festivals.swift:316-421), so a holiday starts and ends
+// on time from the saved copy without the network.
+
+/// The published holidays, the fields the wear reads
+/// (Yingxia `FestivalFeed.Festival` / `AppTheme`,
+/// FestivalFeed.swift:86-160, lenient per entry :326-335).
+struct AlohaFestivalFeed: Codable, Equatable, Sendable {
+    struct AppTheme: Codable, Equatable, Sendable {
+        var platforms: [String]?
+        var ornaments: Bool?
+        var snowfall: Bool?
+        /// Whether iOS wears it by default, or nil when the
+        /// feed leaves that to the app (FestivalFeed.swift:154).
+        var wornOnIOS: Bool? { platforms.map { $0.contains("ios") } }
+    }
+    struct Festival: Codable, Equatable, Sendable, Identifiable {
+        var id: String
+        var style: FestivalStyle
+        var appTheme: AppTheme?
+        var start: String?
+        var end: String?
+        /// Shown from `start` until `end`; a holiday without
+        /// an end never shows (FestivalFeed.swift:309-312,
+        /// FeedAudience.applies :354-367; Aloha is iOS and
+        /// direct, so platform/channel/version aims for other
+        /// builds are not read).
+        func isOn(at now: Date) -> Bool {
+            guard let end, let endDate = Self.date(end), now < endDate else { return false }
+            if let start { guard let startDate = Self.date(start), now >= startDate else { return false } }
+            return true
+        }
+        /// ISO 8601 times or dates (FestivalFeed.swift:349).
+        static func date(_ text: String) -> Date? {
+            let formatter = ISO8601DateFormatter()
+            if let date = formatter.date(from: text) { return date }
+            formatter.formatOptions = [.withFullDate]
+            return formatter.date(from: text)
+        }
+    }
+    var festivals: [Festival]
+    init(festivals: [Festival] = []) { self.festivals = festivals }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        festivals = try values.decode([Lenient<Festival>].self, forKey: .festivals).compactMap(\.value)
+    }
+    private struct Lenient<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+    }
+    /// The holiday on now: the first in the feed's order.
+    func current(at now: Date = Date()) -> Festival? { festivals.first { $0.isOn(at: now) } }
+}
+
+extension FestivalStyle: Codable {}
+
+/// The holiday on now and whether the app wears it
+/// (Yingxia `Festivals`, App/Festivals.swift:8-48, 108-121,
+/// 262-301; `ColorThemes.wear/choose/allowHoliday`,
+/// App/ColorThemes.swift:481-512).
+/// Not `@MainActor` as Yingxia's is: `PluginSettings.theme`
+/// reads the worn theme from nonisolated contexts all over
+/// Aloha. Writes happen on the main actor (the switches,
+/// `check`); reads are the worn theme and switches.
+@Observable final class AlohaFestivals: @unchecked Sendable {
+    static let shared = AlohaFestivals()
+    private static let address = URL(string: "https://yingxia.getmegaportal.com/festivals.json")!
+
+    /// The holiday on now; nil with Holidays switched off.
+    private(set) var current: AlohaFestivalFeed.Festival?
+    /// Settings › Color Theme › Holidays: off, there is no
+    /// holiday anywhere in the app.
+    var enabled: Bool {
+        didSet {
+            guard enabled != oldValue else { return }
+            defaults.set(enabled, forKey: Keys.enabled)
+            refresh()
+        }
+    }
+    /// Settings › Color Theme › Holiday Themes: whether the
+    /// app wears a holiday's look while it lasts. The
+    /// viewer's own choice once they make one; until then
+    /// the holiday's `appTheme.platforms`, or on (iOS).
+    var dressesUp: Bool {
+        get { savedDressesUp ?? current?.appTheme?.wornOnIOS ?? true }
+        set {
+            savedDressesUp = newValue
+            defaults.set(newValue, forKey: Keys.dressesUp)
+            // Switched back on, it means this holiday too,
+            // even after a theme was picked over it.
+            if newValue { defaults.removeObject(forKey: Keys.declined) }
+            refresh()
+        }
+    }
+    private var savedDressesUp: Bool?
+    /// The holiday whose theme the viewer took off by
+    /// picking one of their own; stays off until the next.
+    private var declined: String?
+    /// The holidays that have already celebrated since launch.
+    private var celebrated: Set<String> = []
+    private var feed: AlohaFestivalFeed
+    private var checking = false
+    private var lastChecked: Date?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        feed = defaults.data(forKey: Keys.feed)
+            .flatMap { try? JSONDecoder().decode(AlohaFestivalFeed.self, from: $0) } ?? AlohaFestivalFeed()
+        savedDressesUp = defaults.object(forKey: Keys.dressesUp) as? Bool
+        declined = defaults.string(forKey: Keys.declined)
+        enabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
+        lastChecked = defaults.object(forKey: Keys.lastChecked) as? Date
+        refresh()
+    }
+
+    /// The holiday theme worn over the viewer's own now.
+    var wornTheme: ColorTheme? {
+        guard dressesUp, let current, declined != current.id else { return nil }
+        return current.style.theme
+    }
+    /// Whether `theme`'s ornaments go over page backgrounds:
+    /// always for a holiday theme the viewer picked, as the
+    /// feed says while the app wears the holiday's
+    /// (App/Festivals.swift:117-120).
+    func drawsOrnaments(_ theme: ColorTheme) -> Bool {
+        guard wornTheme == theme, let current else { return true }
+        return current.appTheme?.ornaments != false
+    }
+    /// Picking a theme while a holiday's is on means wanting
+    /// that one: the holiday's comes off until the next
+    /// (App/ColorThemes.swift:501-507).
+    func declineCurrent() {
+        guard wornTheme != nil, let current else { return }
+        declined = current.id
+        defaults.set(current.id, forKey: Keys.declined)
+    }
+    /// Whether the home page should celebrate the holiday
+    /// now: once a launch (App/Festivals.swift:275-281).
+    func celebrates(_ festival: AlohaFestivalFeed.Festival) -> Bool {
+        guard dressesUp, festival.appTheme?.snowfall != false, !celebrated.contains(festival.id) else { return false }
+        celebrated.insert(festival.id)
+        return true
+    }
+    /// Asks whether the feed changed at most every quarter
+    /// hour. Between checks the saved copy decides
+    /// (App/Festivals.swift:262-268, FeedCache :316-421).
+    @MainActor func check() async {
+        if let lastChecked, Date().timeIntervalSince(lastChecked) < 15 * 60 { refresh(); return }
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
+        do {
+            var request = URLRequest(url: Self.address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            if defaults.data(forKey: Keys.feed) != nil {
+                if let etag = defaults.string(forKey: Keys.etag) { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+                if let modified = defaults.string(forKey: Keys.lastModified) { request.setValue(modified, forHTTPHeaderField: "If-Modified-Since") }
+            }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = response as? HTTPURLResponse
+            if http?.statusCode != 304 {
+                if let http, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+                let fetched = try JSONDecoder().decode(AlohaFestivalFeed.self, from: data)
+                if fetched != feed { feed = fetched }
+                defaults.set(data, forKey: Keys.feed)
+                defaults.set(http?.value(forHTTPHeaderField: "ETag"), forKey: Keys.etag)
+                defaults.set(http?.value(forHTTPHeaderField: "Last-Modified"), forKey: Keys.lastModified)
+            }
+            lastChecked = Date()
+            defaults.set(lastChecked, forKey: Keys.lastChecked)
+        } catch {
+            // The saved copy decides until the next check.
+        }
+        refresh()
+    }
+    private func refresh() {
+        let next = enabled ? feed.current() : nil
+        if next != current { current = next }
+    }
+    private enum Keys {
+        static let enabled = "aloha.festivals.enabled"
+        static let dressesUp = "aloha.festivals.dressUp"
+        static let declined = "aloha.colorTheme.declinedFestival"
+        static let feed = "aloha.festivals.feed"
+        static let etag = "aloha.festivals.etag"
+        static let lastModified = "aloha.festivals.lastModified"
+        static let lastChecked = "aloha.festivals.lastChecked"
+    }
+}
+
+/// Settings › Color Theme › Holidays / Holiday Themes
+/// (Yingxia `HolidayThemesGroup`, App/FestivalViews.swift:
+/// 529-570, iOS branch; the Holiday Page picker is not
+/// ported — Aloha has no holiday page).
+struct HolidayThemesGroup: View {
+    @State private var festivals = AlohaFestivals.shared
+    var body: some View {
+        Section {
+            Toggle(isOn: $festivals.enabled) {
+                SettingsFormLabel(symbol: "gift.fill", tint: Color(red: 0.95, green: 0.38, blue: 0.42),
+                                  title: L.string("Holidays"))
+            }
+            .accessibilityIdentifier("colorTheme.holidaysOn")
+            if festivals.enabled {
+                Toggle(isOn: $festivals.dressesUp) {
+                    SettingsFormLabel(symbol: "paintpalette.fill", tint: .purple,
+                                      title: L.string("Holiday Themes"))
+                }
+                .accessibilityIdentifier("colorTheme.holidays")
+            }
+        } footer: {
+            Text(L.string("For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one.")
+                 + " " + L.string("Turn Holidays off to hide all of it."))
+        }
+    }
+}
+
+extension View {
+    /// Snow, confetti or sparks falling over the view for a
+    /// few seconds when the holiday is first seen this launch
+    /// (Yingxia `festivalCelebration`, App/FestivalDecor.swift:
+    /// 80-84, over Watch Now App/HomeView.swift:115 — Aloha's
+    /// home page).
+    func festivalCelebration() -> some View { modifier(FestivalCelebration()) }
+}
+
+private struct FestivalCelebration: ViewModifier {
+    @State private var festivals = AlohaFestivals.shared
+    @State private var startedAt: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if let startedAt, let style = festivals.current?.style, festivals.wornTheme != nil {
+                    TimelineView(.animation) { timeline in
+                        FestivalFall(style: style, time: timeline.date.timeIntervalSince(startedAt), outlined: scheme == .light)
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                    .task {
+                        try? await Task.sleep(for: .seconds(FestivalFall.duration))
+                        self.startedAt = nil
+                    }
+                }
+            }
+            .task {
+                await festivals.check()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await festivals.check() }
+            }
+            .task(id: festivals.current?.id) {
+                guard !reduceMotion, let festival = festivals.current, festivals.celebrates(festival) else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { startedAt = .now }
+            }
+    }
+}
+
+/// One frame of the fall (Yingxia `FestivalFall`,
+/// App/FestivalDecor.swift:118-209, verbatim; iOS piece
+/// count 70, only the style type is Aloha's).
+private struct FestivalFall: View {
+    static let duration: TimeInterval = 8
+    let style: FestivalStyle
+    let time: TimeInterval
+    let outlined: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let fade = min(1, max(0, (Self.duration - time) / 1.2))
+            guard fade > 0 else { return }
+            let colors = Self.colors(style)
+            let symbols = colors.map { color -> GraphicsContext.ResolvedImage in
+                var image = context.resolve(Image(systemName: style == .christmas ? "snowflake" : "sparkle"))
+                image.shading = .color(color)
+                return image
+            }
+            if outlined && style == .christmas { context.addFilter(.shadow(color: .black.opacity(0.28), radius: 1.2)) }
+            for piece in Self.pieces[style] ?? [] {
+                let t = time - piece.delay
+                guard t > 0 else { continue }
+                let y = -30 + t * piece.speed * (size.height + 60) / 5
+                guard y < size.height + 30 else { continue }
+                let x = piece.x * size.width + sin(t * piece.sway + piece.phase) * piece.drift
+                let color = piece.tone % colors.count
+                context.opacity = piece.alpha * fade
+                switch piece.kind {
+                case .dot:
+                    context.fill(Path(ellipseIn: CGRect(x: x - piece.size / 2, y: y - piece.size / 2, width: piece.size, height: piece.size)),
+                                 with: .color(colors[color]))
+                case .symbol:
+                    var turned = context
+                    turned.translateBy(x: x, y: y)
+                    turned.rotate(by: .radians(t * piece.spin))
+                    let side = piece.size * 2.4
+                    turned.draw(symbols[color], in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
+                case .ribbon:
+                    var turned = context
+                    turned.translateBy(x: x, y: y)
+                    turned.rotate(by: .radians(t * piece.spin))
+                    turned.scaleBy(x: max(0.15, abs(cos(t * piece.spin * 1.7 + piece.phase))), y: 1)
+                    turned.fill(Path(CGRect(x: -piece.size * 0.5, y: -piece.size, width: piece.size, height: piece.size * 2)),
+                                with: .color(colors[color]))
+                }
+            }
+        }
+    }
+
+    private static func colors(_ style: FestivalStyle) -> [Color] {
+        let decor = style.theme.palette.regions?.decorDark ?? ThemeRegions.standardDecor
+        switch style {
+        case .christmas: return [.white, Color(red: 0.88, green: 0.95, blue: 1)]
+        case .newYear: return decor
+        case .springFestival: return [decor[0], decor[1], decor[1], decor[2]]
+        }
+    }
+
+    private struct Piece {
+        enum Kind { case dot, symbol, ribbon }
+        var kind: Kind
+        var x: Double, delay: Double, speed: Double, size: Double
+        var sway: Double, phase: Double, drift: Double, spin: Double
+        var alpha: Double, tone: Int
+    }
+
+    private static let pieces: [FestivalStyle: [Piece]] = Dictionary(uniqueKeysWithValues: FestivalStyle.allCases.map { style in
+        var random = SeededRandom(seed: style.rawValue.stableHash &+ 7)
+        let pieces = (0..<70).map { _ -> Piece in
+            let roll = random.unit()
+            let kind: Piece.Kind = style == .christmas ? (roll < 0.22 ? .symbol : .dot) : (roll < 0.2 ? .symbol : .ribbon)
+            return Piece(kind: kind, x: random.unit(), delay: random.unit() * 3.2,
+                         speed: 5 / (3 + random.unit() * 2.5),
+                         size: kind == .dot ? 3 + random.unit() * 5 : 4 + random.unit() * 4,
+                         sway: 0.8 + random.unit() * 1.6, phase: random.unit() * .pi * 2, drift: 8 + random.unit() * 22,
+                         spin: (random.unit() - 0.5) * 4, alpha: 0.55 + random.unit() * 0.45, tone: Int(random.unit() * 8))
+        }
+        return (style, pieces)
+    })
 }
