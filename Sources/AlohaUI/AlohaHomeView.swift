@@ -5951,6 +5951,12 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                     // 2026-12-27 沉浸就是按 Coda).
                     VStack(spacing: 0) {
                         Color.clear.frame(height: contentGap)
+                        // Group so the padding below chains
+                        // onto the #if/#else branches as one
+                        // view; bare, .padding after #endif
+                        // is an orphan statement (cannot
+                        // infer contextual base 'padding').
+                        Group {
                         #if ALOHA_APP
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
@@ -5988,9 +5994,10 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                             // vertical rail on the right
                             // (Jack 2026-12-27). Other forms
                             // keep 12.
-                            .padding(.horizontal,
-                                     orientation.isRailPortrait ? 20 : 12)
-                            .padding(.bottom, 8)
+                        }
+                        .padding(.horizontal,
+                                 orientation.isRailPortrait ? 20 : 12)
+                        .padding(.bottom, 8)
                     }
                 } else if classicAccessoryUsed {
                     // 经典 compact on iOS 26.1+: the system
