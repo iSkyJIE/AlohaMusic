@@ -7799,8 +7799,13 @@ struct AlohaExploreView: View {
 }
 
 /// Artist card (SearchView.swift:805-824): cover side
-/// SearchLayout.artistSize=128 at every width, radius
-/// artist=12, spacing small=8, body-medium name.
+/// SearchLayout.artistSize=128 at every width, spacing
+/// small=8, body-medium name. Avatar circular (batchMP,
+/// Jack 2026-12-29 14:51 HST: 沉浸风格搜索歌曲出来的
+/// 歌手列表不是圆形头像), same circle as the 推荐歌手
+/// shelf (Jack 2026-12-25), not radius artist=12. This
+/// one card serves the search page's artist shelf and
+/// the artists kind list, so both go circular together.
 private struct AlohaExploreArtistCard: View {
     let artist: AlohaPluginArtist
     let side: CGFloat
@@ -7831,7 +7836,7 @@ private struct AlohaExploreArtistCard: View {
             }
             .frame(width: side, height: side)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(Circle())
             VStack(spacing: 2) {
                 Text(AlohaContentText.display(artist.name)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
@@ -10377,13 +10382,27 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         .animation(.easeInOut(duration: 0.35),
                                    value: motionReady)
                 }
-                // Mounted until the drifted cover
-                // leaves the top (batchKJ): with
-                // opacity held at 1, unmounting at
-                // 0.55 (batchKI's fade end) would
-                // pop the blurred cover away and
-                // expose the solid ground.
-                if let motionQuery, scrollY < heroHeight * 1.3 {
+                // Mounted for the page's whole life
+                // (batchMP, Jack 2026-12-29 14:51 HST:
+                // 搜索页点击歌手封面进去歌手页下滑屏幕
+                // 再滑回顶部动态封面会消失). The old
+                // gate unmounted the layer past 1.3
+                // hero heights (batchKJ): dismantling
+                // stops the player and drops its items
+                // (AlohaMotionCoverView.dismantleUIView),
+                // remounting on the way back resets the
+                // artwork's ready state to opacity 0,
+                // while motionReady above stays true
+                // and keeps the still hidden -- so the
+                // returning cover was neither still nor
+                // video, just ground. Keep the layer
+                // mounted and only pause playback past
+                // the same 1.3 threshold (the solid
+                // reconnect already covers it there):
+                // frame and ready state survive the
+                // scroll away, playback resumes on
+                // return, no decode runs off-screen.
+                if let motionQuery {
                   // Blur edge seam (batchKK, Jack
                   // 2026-12-27 10:06 HST #654: 右边
                   // 会露缝，封面和实色的衔接分两层):
@@ -10412,6 +10431,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
+                        playbackEnabled: scrollY < heroHeight * 1.3,
                         onReady: { motionReady = true },
                         onAspect: { aspect in
                             if motionAspect == nil

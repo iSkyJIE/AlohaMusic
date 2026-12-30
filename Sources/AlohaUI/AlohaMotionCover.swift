@@ -877,6 +877,18 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// hero box takes the source ratio (square box,
     /// tall 3:4, original ratio) and nothing crops.
     var onAspect: ((CGFloat) -> Void)? = nil
+    /// Caller scroll gate (batchMP, Jack 2026-12-29
+    /// 14:51 HST: 下滑再滑回顶部动态封面会消失): the
+    /// Yingxia backdrop keeps this layer mounted for
+    /// the page's whole life and pauses it past the
+    /// cover instead of unmounting it -- dismantling
+    /// stopped the player and remounting reset ready
+    /// to opacity 0 while the caller's still stayed
+    /// hidden, so the cover never came back. Pausing
+    /// keeps the frame and ready state; returning to
+    /// the top resumes playback. Default true keeps
+    /// the hero-form caller unchanged.
+    var playbackEnabled = true
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     /// The dynamic cover's own aspect (width/height),
@@ -944,6 +956,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
          yingxiaBackgroundHeight: CGFloat? = nil,
          onReady: (() -> Void)? = nil,
          onAspect: ((CGFloat) -> Void)? = nil,
+         playbackEnabled: Bool = true,
          @ViewBuilder content: @escaping () -> Content) {
         self.query = query
         self.coverURL = coverURL
@@ -951,6 +964,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
         self.onReady = onReady
         self.onAspect = onAspect
+        self.playbackEnabled = playbackEnabled
         self.content = content
         // Seed a cached dynamic cover before the
         // first frame, aspect included, so entry
@@ -1381,7 +1395,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // layer around the whole dynamic cover.
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
-                                     playing: onScreen && scenePhase == .active && !reduceMotion,
+                                     playing: onScreen && scenePhase == .active && !reduceMotion && playbackEnabled,
                                      // Hero form whole;
                                      // Yingxia box fills the
                                      // safe width (batchID:
