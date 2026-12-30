@@ -13,8 +13,16 @@ extension PlayerStyle {
     /// offered/shown shape at :43-51; the immersive
     /// skin is offered only in immersive).
     static var offeredNow: [PlayerStyle] {
+        // Absent key = the AppStorage default `.coda`
+        // (same read as `restoreSavedSessionIfImmersive`):
+        // a fresh Gnoix plugin install has never written
+        // the style pick, and `== .coda` there dropped
+        // the immersive skin from every picker and fell
+        // the presented style back to standard — the
+        // plugin form missing the immersive player
+        // (Jack 2026-12-29).
         UserDefaults.standard.string(forKey: AlohaMiniBarStyle.key)
-            == AlohaMiniBarStyle.coda.rawValue
+            != AlohaMiniBarStyle.aloha.rawValue
             ? allCases
             : [.standard, .glass, .studio, .turntable]
     }
