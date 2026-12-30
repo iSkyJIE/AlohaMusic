@@ -4339,9 +4339,30 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// Coda IOSMiniPlayerBar.Presentation (GlassTabBar.swift:227-237):
     /// legacyOverlay draws own glass; bottom/inline accessory are
     /// system-owned surfaces (no glass), inline is compact.
-    enum Presentation { case legacyOverlay, bottomAccessory, inlineAccessory, compactOverlay
+    // drawnAccessory: the plugin has no system tab
+    // accessory, so it draws the IPA slot's own
+    // geometry itself -- expanded metrics (cover 40,
+    // title + artist, prev/play/next) in the system
+    // capsule's 48pt height (Apple
+    // tabViewBottomAccessory: expanded above the tab
+    // bar; the slot capsule measures 48pt tall with
+    // 21pt side insets, the tab bar's own width).
+    // Vertical padding 4 is what fits cover 40 in
+    // that 48; legacyOverlay keeps Coda's 52pt
+    // docked form (GlassTabBar.swift:227-237,
+    // Theme.swift FloatingChrome miniPlayerHeight).
+    // Jack 2026-12-30 00:12 HST: plugin mini bar
+    // size/length must follow the IPA bar.
+    enum Presentation { case legacyOverlay, bottomAccessory, inlineAccessory, compactOverlay, drawnAccessory
         var isInline: Bool { self == .inlineAccessory || self == .compactOverlay }
-        var drawsBackground: Bool { self == .legacyOverlay || self == .compactOverlay }
+        var drawsBackground: Bool { self == .legacyOverlay || self == .compactOverlay || self == .drawnAccessory }
+        var verticalPadding: CGFloat {
+            switch self {
+            case .inlineAccessory, .compactOverlay: return 3
+            case .drawnAccessory: return 4
+            case .legacyOverlay, .bottomAccessory: return 6
+            }
+        }
     }
     let player: PlayerViewModel
     var presentation: Presentation = .legacyOverlay
@@ -4430,7 +4451,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             }
         }
         .padding(.horizontal, presentation.isInline ? 8 : 12)
-        .padding(.vertical, presentation.isInline ? 3 : 6)
+        .padding(.vertical, presentation.verticalPadding)
         .frame(maxWidth: .infinity)
         .modifier(AlohaMiniGlass(draws: presentation.drawsBackground))
         // Shrink-to-mini target (Yingxia NowPlayingZoomSource):

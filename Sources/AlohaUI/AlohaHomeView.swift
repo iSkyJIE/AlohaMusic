@@ -5894,6 +5894,20 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     /// capsule (`AlohaLandscapeState`).
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     private var landscape: Bool { orientation.isLandscape }
+    /// Side margin of the drawn portrait capsule.
+    /// IPA (pre-26 fallback only; iOS 26+ uses the
+    /// system slot): Coda legacyOverlay margin 12,
+    /// Duo outer portrait content column 20. Plugin:
+    /// 21, the IPA system accessory capsule's own
+    /// side inset, so the drawn bar's length follows
+    /// the IPA bar's length (Jack 2026-12-30).
+    #if ALOHA_APP
+    private var codaCapsuleMargin: CGFloat {
+        orientation.isRailPortrait ? 20 : 12
+    }
+    #else
+    private var codaCapsuleMargin: CGFloat { 21 }
+    #endif
 
     func body(content: Content) -> some View {
         content
@@ -5989,14 +6003,26 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // collapsed tab bar, not the
                         // IPA bar at rest, and Jack
                         // rejected it. The one gap
-                        // that remains: the IPA
-                        // capsule's length and glass
-                        // are the system slot's; the
-                        // plugin capsule spans the
-                        // page column at the same
-                        // 12/20 margins.
+                        // that remained -- length and
+                        // height not following the IPA
+                        // slot (Jack 2026-12-30
+                        // 00:12 HST) -- is closed by
+                        // drawing the slot geometry:
+                        // 48pt tall, 21pt side insets
+                        // (drawnAccessory +
+                        // codaCapsuleMargin), expanded
+                        // metrics unchanged. The IPA
+                        // pre-26 fallback keeps Coda's
+                        // docked 52pt/12 form.
+                        #if ALOHA_APP
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
+                        #else
+                        AlohaCoverFlowMiniPlayer(
+                            player: player,
+                            presentation: .drawnAccessory)
+                            .frame(height: 48)
+                        #endif
                             // Duo outer portrait (rail form):
                             // the page-inset capsule aligns
                             // with the content column (Coda
@@ -6010,8 +6036,7 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                             // (Jack 2026-12-27). Other forms
                             // keep 12.
                         }
-                        .padding(.horizontal,
-                                 orientation.isRailPortrait ? 20 : 12)
+                        .padding(.horizontal, codaCapsuleMargin)
                         .padding(.bottom, 8)
                     }
                 } else if classicAccessoryUsed {
@@ -6137,8 +6162,21 @@ struct PlayerStrip: View {
                     // cover 28, no artist, no
                     // stop) was the minimized-bar
                     // form, not the IPA bar.
-                    PlayerBar(player: player)
-                        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+                    // Plugin: drawn at the IPA system
+                    // accessory slot's size/length
+                    // (48pt, 21pt side insets; Jack
+                    // 2026-12-30). IPA inset form
+                    // (rail portrait / pre-26.1) keeps
+                    // Yingxia's floating 56pt/16.
+                    Group {
+                        #if ALOHA_APP
+                        PlayerBar(player: player)
+                        #else
+                        PlayerBar(player: player,
+                                  accessorySized: true)
+                        #endif
+                    }
+                    .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
                 }
             }
         }
@@ -6601,6 +6639,14 @@ struct PlayerBar: View {
     /// accessory (Jack 2026-12-26 16:21); nil — the
     /// floating form — follows the scheme as before.
     var ink: Color? = nil
+    /// Plugin drawn form at the IPA system accessory
+    /// slot's geometry: 48pt capsule, 21pt side
+    /// insets, expanded metrics (cover 34, title +
+    /// artist, play/next/stop) unchanged. False --
+    /// IPA floating form and the landscape Cover
+    /// Flow capsule both forms share -- keeps
+    /// Yingxia's 56pt/16 (Jack 2026-12-30).
+    var accessorySized = false
     /// Detail cover verdict (Jack 2026-12-26 16:45):
     /// the floating strip takes the Yingxia on-demand
     /// scheme while a detail shows, as the accessory
@@ -6787,7 +6833,7 @@ struct PlayerBar: View {
         .padding(.trailing, inline ? 4 : 8)
         .frame(maxHeight: .infinity)
         .modifier(PlayerBarCapsule(floating: floating,
-                                   height: 56))
+                                   height: accessorySized ? 48 : 56))
         // A tap anywhere on the strip opens Now Playing
         // (Yingxia `MusicMiniPlayer`, `App/MusicMiniPlayer.swift:92-94`:
         // `.contentShape(.rect)` + `onTapGesture` on the whole
@@ -6846,7 +6892,9 @@ struct PlayerBar: View {
         // Outermost, as the inset caller applies it in
         // Yingxia: the gutter/bottom space is outside the
         // strip's tap/swipe/menu area.
-        .modifier(PlayerBarOuterPadding(floating: floating))
+        .modifier(PlayerBarOuterPadding(
+            floating: floating,
+            horizontal: accessorySized ? 21 : 16))
         .environment(\.colorScheme,
                      detailVerdict.isDark.map {
                          $0 ? ColorScheme.dark : .light
@@ -6879,12 +6927,13 @@ private struct PlayerBarCapsule: ViewModifier {
 /// accessory slot places the strip.
 private struct PlayerBarOuterPadding: ViewModifier {
     let floating: Bool
+    var horizontal: CGFloat = 16
     func body(content: Content) -> some View {
         if !floating {
             content
         } else {
             content
-                .padding(.horizontal, 16)
+                .padding(.horizontal, horizontal)
                 .padding(.bottom, 8)
         }
     }
