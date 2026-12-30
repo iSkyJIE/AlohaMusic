@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // MARK: - Collection page (album / playlist / chart, 1.0.9 spec §5)
@@ -26,6 +27,13 @@ struct MusicCollectionView: View {
     let collection: MusicCollection
     @ObservedObject var viewModel: AlohaViewModel
     @State private var tracks: [PlaylistTrack] = []
+    /// 查看歌手 pushed from this page's … menu as a
+    /// local destination, so it stacks on this
+    /// album/playlist in whichever tab shows it and
+    /// back returns here; the global artistDestination
+    /// is root-anchored and owner-latched to a guessed
+    /// showing stack (Jack 2026-12-26).
+    @State private var pushedArtistName: String?
     /// 沉浸 Coda header search (PlaylistDetailHero.swift:
     /// 44-62); classic keeps Yingxia's header, no field.
     @State private var filter = ""
@@ -50,6 +58,30 @@ struct MusicCollectionView: View {
     /// search page's `showsFailureDetails`, same look.
     @State private var showsLoadDetails = false
     @State private var apple: AppleMusicMetadata?
+    /// Measured scroll viewport width; content column
+    /// pinned to it (see collectionContent).
+    @State private var pageWidth: CGFloat = 393
+
+    @State private var pageWidthRefreshToken = 0
+
+    /// Rotation/fold settle re-read (Jack 2026-12-25
+    /// 22:24 HST: 旋转后变样、切页才正常): geometry
+    /// fires while window bounds/insets may still be
+    /// the old orientation's and nothing re-reads them
+    /// once settled, so the stored width stuck. Same
+    /// shape as AlohaLandscapeState.refreshSoon.
+    private func refreshPageWidthSoon() {
+        pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+        pageWidthRefreshToken += 1
+        let token = pageWidthRefreshToken
+        for delay in [0.05, 0.45, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard pageWidthRefreshToken == token else { return }
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
+    }
+    @Environment(\.scenePhase) private var scenePhase
     /// Several songs at once (G1, 1.0.100) — Yingxia
     /// `MusicCollectionView.picker`
     /// (`App/MusicView.swift:1037`, HEAD #4486): a chart's
@@ -140,12 +172,24 @@ struct MusicCollectionView: View {
     /// .swift:351-390). Host gaps, no fake items: the host
     /// collection carries no description and no platform-
     /// switch data, so 简介/切换平台 never show; 查看歌手
-    /// shows only for an album naming its artist (subtitle)
-    /// and jumps by name, as the row menu does. Shuffle /
+    /// jumps by name (album subtitle / playlist first
+    /// track), as the row menu does. Shuffle /
     /// select are Yingxia's and stay classic-only.
     private var isThisListQueue: Bool {
         viewModel.player.isCurrentQueue(
             trackIDs: displayedTracks.map(\.videoId))
+    }
+
+    /// 查看歌手 identity: an album's credited artist
+    /// (subtitle); a playlist's creator is not an
+    /// artist, so its first track's main artist.
+    /// Neither: no row, never a dead one.
+    private var menuArtistName: String? {
+        let raw = collection.kind == .album
+            ? collection.subtitle
+            : tracks.first?.artist?.components(separatedBy: " / ").first
+        let name = raw?.trimmingCharacters(in: .whitespaces) ?? ""
+        return name.isEmpty ? nil : name
     }
 
     private var codaHeader: some View {
@@ -181,15 +225,28 @@ struct MusicCollectionView: View {
             // tint (PlaylistDetailHero.swift:514,
             // Components.swift:485-499); the header tints
             // the saved checkmark with `accent`.
-            accent: .primary
+            shuffleFavoriteActions: true,
+            motionQuery: collection.kind == .album
+                ? AlohaDetailMotionQuery(
+                    kind: .album, title: collection.title,
+                    track: PlaylistTrack(
+                        videoId: "motion-cover",
+                        title: tracks.first?.title ?? collection.title,
+                        artist: tracks.first?.artist ?? collection.subtitle,
+                        durationSeconds: tracks.first?.durationSeconds,
+                        coverURLString: nil, source: nil,
+                        album: collection.title))
+                : AlohaDetailMotionQuery(kind: .playlist,
+                                         title: collection.title),
+            canShuffle: !displayedTracks.isEmpty,
+            onShuffle: { playShuffled(displayedTracks) },
+            menuTint: viewModel.settingsStore.settings.themeAccent,
+            accent: .primary,
+            pageWidth: min(pageWidth, 1240),
+            yingxiaCover: true
         ) {
-            Button { playShuffled(displayedTracks) } label: {
-                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-            }
-            .disabled(displayedTracks.isEmpty)
-            if collection.kind == .album,
-               let artist = collection.subtitle, !artist.isEmpty {
-                Button { viewModel.artistDestination = artist } label: {
+            if let artist = menuArtistName {
+                Button { pushedArtistName = artist } label: {
                     Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
                 }
             }
@@ -207,6 +264,14 @@ struct MusicCollectionView: View {
 
     var body: some View {
         exportPresentation
+            .navigationDestination(isPresented: Binding(
+                get: { pushedArtistName != nil },
+                set: { if !$0 { pushedArtistName = nil } }
+            )) {
+                if let pushedArtistName {
+                    MusicArtistView(name: pushedArtistName, viewModel: viewModel)
+                }
+            }
     }
 
     /// The export presentation chain (1.0.91): the share sheet,
@@ -247,7 +312,7 @@ struct MusicCollectionView: View {
                 ZStack {
                     Color.black.opacity(0.18).ignoresSafeArea()
                     HStack(spacing: 12) {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                         Text(L.string("downloads.exportPreparing")).font(.callout)
                     }
                     .padding(.horizontal, 20).padding(.vertical, 14)
@@ -482,9 +547,9 @@ struct MusicCollectionView: View {
                 .accessibilityHidden(true)
             } else if isLoading, tracks.isEmpty {
                 // Yingxia `MusicCollectionView`
-                // (`MusicView.swift:881`): a bare spinner,
+                // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
                 // full width, 60 above and below — no label.
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {
@@ -539,6 +604,9 @@ struct MusicCollectionView: View {
                                               remove: { removeDownload(track) },
                                               share: { share(track) }
                                           )),
+                                      songMenuSpec: immersive ? AlohaHostSongMenu(
+                                          track: track, viewModel: viewModel,
+                                          play: { playTracks(from: index, in: displayedTracks) }).spec : nil,
                                       codaDetail: immersive,
                                       codaDivider: index + 1 < displayedTracks.count) {
                             playTracks(from: index, in: displayedTracks)
@@ -591,8 +659,46 @@ struct MusicCollectionView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        .frame(maxWidth: 1240)
-        .frame(maxWidth: .infinity)
+        // Pinned to the measured scroll viewport
+        // (the ScrollView's safe-area width),
+        // capped at Yingxia's 1240. containerRelativeFrame
+        // measured the WINDOW, and maxWidth alone inside
+        // the ScrollView did the same on Duo: the column
+        // centred in the narrower viewport, shifted left
+        // with an empty strip on the right (Jack
+        // 2026-12-25 artist page). The hero cover bleeds
+        // to the window edges by offset only, never by
+        // layout width.
+        .frame(width: min(AlohaDetailPageWidth.clamped(pageWidth), 1240))
+        .frame(maxWidth: .infinity,
+               alignment: pageWidth > 1240 ? .center : .leading)
+        }
+        // 沉浸 album/playlist search drawer: open
+        // scrolled past the search row, cover top
+        // shifted up hiding it, pull down to reveal
+        // (Jack 2026-12-25 20:30 HST video).
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+        .scrollClipDisabled()
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
+        .onGeometryChange(for: CGFloat.self) {
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0; refreshPageWidthSoon() }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            refreshPageWidthSoon()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                refreshPageWidthSoon()
+            }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
@@ -604,9 +710,26 @@ struct MusicCollectionView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: apple?.artworkURL ?? collection.artworkURL, enabled: immersive))
-        .navigationTitle(collection.title)
+        // Jack 2026-12-26 17:31 HST: every immersive
+        // page uses the Yingxia Discover cover form.
+        .alohaYingxiaDetailCover(
+            coverURL: apple?.artworkURL ?? collection.artworkURL,
+            motionQuery: immersive ? (collection.kind == .album
+                ? AlohaDetailMotionQuery(
+                    kind: .album, title: collection.title,
+                    track: PlaylistTrack(
+                        videoId: "motion-cover",
+                        title: tracks.first?.title ?? collection.title,
+                        artist: tracks.first?.artist ?? collection.subtitle,
+                        durationSeconds: tracks.first?.durationSeconds,
+                        coverURLString: nil, source: nil,
+                        album: collection.title))
+                : AlohaDetailMotionQuery(kind: .playlist,
+                                         title: collection.title)) : nil,
+            pageWidth: min(pageWidth, 1240),
+            enabled: immersive)
+        .navigationTitle(immersive ? "" : collection.title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
@@ -1173,6 +1296,24 @@ struct AlohaCollectionSortMenu: View {
         } label: {
             Label(L.string("coda.sort"), menuIcon: "arrow.up.arrow.down")
         }
+    }
+}
+
+extension AlohaCollectionSort {
+    /// The sort submenu as a UIMenu for the
+    /// auxiliary-bar \u2026 button: same cases and
+    /// wording as AlohaCollectionSortMenu, current
+    /// order checkmarked (Jack 2026-12-25 one tap).
+    static func uiMenu(selection: Binding<AlohaCollectionSort>) -> UIMenu {
+        UIMenu(title: L.string("coda.sort"),
+               image: MenuIcon.uiImage("arrow.up.arrow.down"),
+               children: allCases.map { order in
+                   UIAction(title: L.string(order.labelKey),
+                            state: selection.wrappedValue == order
+                                ? .on : .off) { _ in
+                       selection.wrappedValue = order
+                   }
+               })
     }
 }
 

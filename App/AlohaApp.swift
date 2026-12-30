@@ -27,14 +27,56 @@ import UIKit
 @main
 struct AlohaApp: App {
     @StateObject private var model = AppModel()
+
+    init() {
+        AlohaMotionCoverSwitch.migrateIfNeeded()
+        Self.makeFilesDownloadsFolder()
+    }
+
+    /// File sharing (Coda `Info.plist` UIFileSharingEnabled +
+    /// LSSupportsOpeningDocumentsInPlace, both already true in
+    /// App/Info.plist; CodaPaths.swift:44-59 publicDownloads):
+    /// the Files app only shows On My iPhone/iPad > Aloha once
+    /// Documents holds something, so the downloads folder is
+    /// created at launch, reusing a folder made under another
+    /// interface language. App target only — the plugin form
+    /// never touches the host's Documents.
+    private static func makeFilesDownloadsFolder() {
+        guard let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask).first
+        else { return }
+        for name in ["下载", "Downloads", "下載", "ダウンロード", "다운로드"] {
+            if FileManager.default.fileExists(
+                atPath: documents.appendingPathComponent(name).path) {
+                return
+            }
+        }
+        try? FileManager.default.createDirectory(
+            at: documents.appendingPathComponent(
+                L.string("files.downloadsFolder"), isDirectory: true),
+            withIntermediateDirectories: true)
+    }
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             ZStack {
-                AlohaMainNavigation(viewModel: model.viewModel, model: model)
+                AlohaMainNavigation(viewModel: model.viewModel, settingsStore: model.settingsStore, model: model)
                 NowPlayingPresenter(player: model.viewModel.player, viewModel: model.viewModel)
             }
+            // No scroll indicators anywhere (Jack
+            // 2026-12-25: the grey bar at the right edge
+            // while sliding an album page). Set once at
+            // the window root: the modifier applies to
+            // scrollable content throughout the view
+            // hierarchy (ScrollView/List/TextEditor),
+            // pushed pages and sheets included.
+            .scrollIndicators(.hidden)
+            // Pages keep their scroll place across a
+            // background return (batchCQ, Coda
+            // ScenePreservingScrollView mechanism;
+            // AlohaCoverFlow.swift).
+            .background { AlohaSceneScrollGuardProbe() }
             // Window ground = theme canvas, so rotation
             // never exposes system white (AlohaWindowGround).
             .modifier(AlohaWindowGround(settingsStore: model.settingsStore))
@@ -73,9 +115,15 @@ private typealias MainTab = AlohaMainTab
 
 private struct AlohaMainNavigation: View {
     @ObservedObject var viewModel: AlohaViewModel
+    // Yingxia ThemeTint (ColorThemes.swift:421-428) is its
+    // own observing modifier; without observing the store
+    // here, theme picks did not re-decide scheme/accent
+    // until a page switch or foreground return.
+    @ObservedObject var settingsStore: PluginSettingsStore
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
     /// Yingxia `openingSection` (App/Store.swift:224-226): the
     /// launch page, unless it is not offered now — then home
     /// （音乐）. Only `launchChoices` (App/RootView.swift:14-15)
@@ -89,6 +137,10 @@ private struct AlohaMainNavigation: View {
     /// the size classes say which sections the bar holds.
     @State private var openedLaunchPage = false
     @AppStorage("aloha.tabOrder") private var tabOrder = ""
+    /// The icon picked for each section in Edit Tab Bar >
+    /// Icons (Yingxia RootView.swift:120, #5525); empty
+    /// when none.
+    @AppStorage(TabIconChoices.key) private var storedTabIcons = ""
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
     @AppStorage("aloha.appearance") private var appearance = "system"
@@ -320,9 +372,20 @@ private struct AlohaMainNavigation: View {
         TabView(selection: selectionBinding) {
             ForEach(barTabs) { tab in
                 tabContent(tab)
+                    // Yingxia RootView.swift:396: the page
+                    // keeps the theme's dynamic accent;
+                    // the bar's own tint is fixed by the
+                    // resolved scheme (TabBarTint below).
+                    .tint(viewModel.settingsStore.settings.themeAccent)
                     .tabItem {
+                        // The icon is the one picked in Edit
+                        // Tab Bar > Icons, if any (Yingxia
+                        // RootView.swift:645-653): the bar
+                        // draws symbols, so a Kubai pick shows
+                        // its symbol here. The sidebar form
+                        // draws the same Label.
                         Label(showsTabLabels ? tab.title : "",
-                              systemImage: tab.symbol)
+                              systemImage: tab.symbol(in: TabIconChoices(stored: storedTabIcons)))
                     }
                     .tag(tab)
             }
@@ -339,6 +402,7 @@ private struct AlohaMainNavigation: View {
         // classic's sidebar form has no bar to
         // minimize, so the watcher follows the
         // accessory's phone-form gate below.
+        .modifier(AlohaTabBarTint(settingsStore: viewModel.settingsStore))
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar && !showsChromeBar))
         .background {
             if #available(iOS 26, *), collapsesTabBar, !showsChromeBar,
@@ -392,7 +456,16 @@ private struct AlohaMainNavigation: View {
         // (LandscapeChromeBar.bottomInset).
         .background(AlohaNativeTabBarVisibility(
             hidesBar: showsChromeBar,
-            syncsAccessoryInk: miniBarStyle == .coda))
+            // Both sets: 沉浸's bottom bar and 经典's
+            // Duo rail each carry the accessory whose
+            // ink/glass must follow the navigation
+            // bar's automatic light/dark (Jack
+            // 2026-12-26 16:21). Gating this to 沉浸
+            // meant the rail form never ran the sync
+            // at all.
+            syncsAccessoryInk: true,
+            themeChromeIsDark: themeChromeIsDark,
+            themeRailIsDark: themeRailIsDark))
         .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
         .environment(\.alohaClassicAccessoryAtRoot, miniBarStyle != .coda)
         // Cover Flow at the window root, above the tab
@@ -416,7 +489,7 @@ private struct AlohaMainNavigation: View {
         // (showsSettingsButton: !isShowingSettings,
         // MainWindow.swift:189-191) — the settings tab,
         // settings folded into More, or the gear sheet.
-        .overlay {
+        .overlay(alignment: .topTrailing) {
             AlohaWideTopChrome(expected: landscapeShortcut)
         }
         .sheet(isPresented: $showGearSettings,
@@ -446,7 +519,10 @@ private struct AlohaMainNavigation: View {
                 // the row half off on Duo inner landscape
                 // (Jack 2026-12-14).
                 ZStack {
-                    Color.clear
+                    // Never hit-testable: a full-screen
+                    // Color.clear over the page eats every
+                    // tap under the bar (Jack 2026-12-25).
+                    Color.clear.allowsHitTesting(false)
                     AlohaLandscapeChromeBar(
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
@@ -467,6 +543,17 @@ private struct AlohaMainNavigation: View {
             orientation.refresh()
         }
         .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
+        // The showing stack, for the destination owner gate
+        // (AlohaViewModel.activeBrowseStackID): a folded
+        // section rides More's stack, so More is the owner.
+        .onChange(of: selection, initial: true) { _, _ in
+            viewModel.activeBrowseStackID =
+                (barTabs.contains(selection) ? selection : .more).rawValue
+        }
+        .onChange(of: slots) { _, _ in
+            viewModel.activeBrowseStackID =
+                (barTabs.contains(selection) ? selection : .more).rawValue
+        }
         .onAppear {
             // Direct handler, not only the Published
             // pending below: a Cover Flow capsule tap
@@ -563,6 +650,45 @@ private struct AlohaMainNavigation: View {
         viewModel.settingsStore.settings.customScheme
             ?? (appearance == "light" ? .light
                 : appearance == "dark" ? .dark : nil)
+    }
+
+    /// Layer 2 of the ink sync (Jack 2026-12-26
+    /// 16:21: 先适配好深浅，再上配色主题): where no
+    /// tab/rail title exists to copy, the colour
+    /// theme stands in — the canvas under the bottom
+    /// bar, the sidebar region under the Duo rail,
+    /// each in the resolved scheme. A mixed theme's
+    /// sidebar is not what the bottom bar floats
+    /// over, and a custom theme's sidebar element is
+    /// picked apart from its canvas, so the two are
+    /// judged apart. Same 0.18 luminance line as
+    /// `customScheme` (ColorThemes.swift), so canvas,
+    /// page ink and bar/mini glass agree; the accent
+    /// stays selection-only, normal ink stays
+    /// primary/secondary.
+    private var themeChromeIsDark: Bool {
+        let palette = viewModel.settingsStore.settings.themePalette
+        let dark = (resolvedScheme ?? colorScheme) == .dark
+        let colors = palette.regions.map {
+            dark ? $0.canvasDark : $0.canvasLight
+        } ?? [dark ? palette.backdropDark : palette.backdropLight]
+        return Self.isDarkCanvas(colors)
+    }
+
+    private var themeRailIsDark: Bool {
+        let palette = viewModel.settingsStore.settings.themePalette
+        let dark = (resolvedScheme ?? colorScheme) == .dark
+        let colors = palette.regions.map {
+            dark ? $0.sidebarDark : $0.sidebarLight
+        } ?? [dark ? palette.surfaceDark : palette.surfaceLight]
+        return Self.isDarkCanvas(colors)
+    }
+
+    private static func isDarkCanvas(_ colors: [Color]) -> Bool {
+        let luminance = colors
+            .map { ThemeRGB($0).luminance }
+            .reduce(0, +) / Double(max(colors.count, 1))
+        return luminance <= 0.18
     }
 
     /// Coda `applyWindowStyle` (IOSMainWindow.swift:
@@ -891,7 +1017,8 @@ private struct AlohaMainNavigation: View {
             // Embedded in More's stack, riding its path —
             // a stack of its own here would not open
             // (Yingxia RootView.swift:447-452,805-806).
-            AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
+            AlohaRootView(viewModel: viewModel, homePath: path, embedded: true,
+                          browseStackID: MainTab.more.rawValue)
         // The hosting stack's path, so a playlist row
         // appends its value route (`AlohaHomeRoute`,
         // Coda DestinationsModifier, Navigation.swift:
@@ -946,43 +1073,44 @@ private struct AlohaMainNavigation: View {
     private func tabContent(_ tab: MainTab) -> some View {
         switch tab {
         case .home:
-            AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home))
+            AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home),
+                          browseStackID: MainTab.home.rawValue)
         case .playlists:
-            tabStack(path: pathBinding(.playlists)) {
+            tabStack(.playlists, path: pathBinding(.playlists)) {
                 MyPlaylistsView(viewModel: viewModel, path: pathBinding(.playlists))
             }
         case .search:
-            tabStack(path: pathBinding(.search)) { AppSearchPage(viewModel: viewModel) }
+            tabStack(.search, path: pathBinding(.search)) { AppSearchPage(viewModel: viewModel) }
         case .history:
-            tabStack(path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
+            tabStack(.history, path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
         case .favorites:
             // In the bar or folded into More, 收藏 is the
             // same collections page (Jack 2026-12-16:
             // 标签栏收藏同步） — liked songs live on its
             // first card, not as the tab's own page.
-            tabStack(path: pathBinding(.favorites)) {
+            tabStack(.favorites, path: pathBinding(.favorites)) {
                 AlohaCollectionsRootView(viewModel: viewModel)
             }
         case .cache:
-            tabStack(path: pathBinding(.cache)) {
+            tabStack(.cache, path: pathBinding(.cache)) {
                 AlohaDownloadsEntryView(viewModel: viewModel)
             }
         case .recommend:
-            tabStack(path: pathBinding(.recommend)) { AlohaRecommendView(viewModel: viewModel) }
+            tabStack(.recommend, path: pathBinding(.recommend)) { AlohaRecommendView(viewModel: viewModel) }
         case .explore:
-            tabStack(path: pathBinding(.explore)) { AlohaExploreView(viewModel: viewModel) }
+            tabStack(.explore, path: pathBinding(.explore)) { AlohaExploreView(viewModel: viewModel) }
         case .report:
-            tabStack(path: pathBinding(.report)) { AlohaListeningReportView(viewModel: viewModel) }
+            tabStack(.report, path: pathBinding(.report)) { AlohaListeningReportView(viewModel: viewModel) }
         case .library:
-            tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
+            tabStack(.library, path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
-            tabStack(path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
+            tabStack(.settings, path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
         case .more:
             // `moreStackID` rebuilds this stack when a
             // stale folded top must not resurface
             // (`openSection`); ordinary switches keep
             // the same stack and its state.
-            tabStack(path: pathBinding(.more)) {
+            tabStack(.more, path: pathBinding(.more)) {
                 AppMorePage(viewModel: viewModel, model: model, entries: moreTabs,
                             path: pathBinding(.more))
             }
@@ -1017,7 +1145,7 @@ private struct AlohaMainNavigation: View {
     /// the add-to-playlist sheet and playlist prompts ride on
     /// every tab, as they do on the home root, so a menu action
     /// on any tab lands on that tab.
-    private func tabStack<Content: View>(path: Binding<NavigationPath>, showsGear: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+    private func tabStack<Content: View>(_ tab: MainTab, path: Binding<NavigationPath>, showsGear: Bool = true, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: path) {
             content()
                 // Settings gear in the iOS auxiliary
@@ -1041,18 +1169,24 @@ private struct AlohaMainNavigation: View {
                 // (Coda DestinationsModifier, Navigation.swift:
                 // 195-203), so rotation rebuilding this stack
                 // restores them instead of the section home.
-                .alohaBrowseDestinations(viewModel: viewModel)
+                .alohaBrowseDestinations(viewModel: viewModel, stackID: tab.rawValue)
                 .navigationDestination(isPresented: Binding(
-                    get: { viewModel.albumDestination != nil },
-                    set: { if !$0 { viewModel.albumDestination = nil } }
+                    get: { viewModel.albumDestination != nil
+                        && viewModel.albumOwnerStackID == tab.rawValue },
+                    set: { if !$0, viewModel.albumOwnerStackID == tab.rawValue {
+                        viewModel.albumDestination = nil
+                    } }
                 )) {
                     if let collection = viewModel.albumDestination {
                         MusicCollectionView(collection: collection, viewModel: viewModel)
                     }
                 }
                 .navigationDestination(isPresented: Binding(
-                    get: { viewModel.artistDestination != nil },
-                    set: { if !$0 { viewModel.artistDestination = nil } }
+                    get: { viewModel.artistDestination != nil
+                        && viewModel.artistOwnerStackID == tab.rawValue },
+                    set: { if !$0, viewModel.artistOwnerStackID == tab.rawValue {
+                        viewModel.artistDestination = nil
+                    } }
                 )) {
                     if let name = viewModel.artistDestination {
                         MusicArtistView(name: name, viewModel: viewModel)
@@ -1141,6 +1275,7 @@ private struct AppMorePage: View {
         self.model = model
     }
     @AppStorage("aloha.moreLayout") private var layout = MoreLayout.tiles
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     @State private var showsTabBarEditor = false
 
     private var settings: PluginSettings { viewModel.settingsStore.settings }
@@ -1183,7 +1318,8 @@ private struct AppMorePage: View {
         // blank page — this switch returned EmptyView for
         // home/playlists). Yingxia More pushes the
         // section's own page (App/MoreView.swift:183-248).
-        case .home: AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
+        case .home: AlohaRootView(viewModel: viewModel, homePath: path, embedded: true,
+                                  browseStackID: MainTab.more.rawValue)
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
@@ -1215,7 +1351,13 @@ private struct AppMorePage: View {
     }
 
     private func tile(_ entry: MainTab, wide: Bool = false) -> some View {
-        MoreTile(title: entry.title, icon: entry.symbol, kubai: entry.kubai, tint: tint(entry),
+        // Picked icon (Yingxia MoreView.swift:444-447):
+        // Kubai tiles draw the picked artwork (or symbol),
+        // System Symbols tiles the picked symbol.
+        MoreTile(title: entry.title,
+                 icon: entry.symbol(in: TabIconChoices(stored: storedIcons)),
+                 kubai: entry.tileGlyph(in: TabIconChoices(stored: storedIcons)),
+                 tint: tint(entry),
                  count: count(entry),
                  version: entry == .settings && wide
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
@@ -1281,7 +1423,8 @@ private struct AppMorePage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: settings) }
         .alohaPlayerInset(player: viewModel.player)
-        .navigationTitle(L.string("nav.more"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -1330,13 +1473,16 @@ private struct MoreRowGlyph: View {
     let entry: MainTab
     let tint: Color
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     var body: some View {
         // Yingxia MoreRow :270-274: kubai GlyphTile 30 /
-        // system SectionGlyph 26 in 30 frame.
+        // system SectionGlyph 26 in 30 frame; the glyph is
+        // the one picked in Edit Tab Bar > Icons
+        // (MoreView.swift:352-355, #5525).
         if style == .kubai {
-            GlyphTile(symbol: entry.kubai, tint: tint, size: 30)
+            GlyphTile(symbol: entry.tileGlyph(in: TabIconChoices(stored: storedIcons)), tint: tint, size: 30)
         } else {
-            SectionGlyph(icon: entry.symbol, tint: tint, size: 26)
+            SectionGlyph(icon: entry.symbol(in: TabIconChoices(stored: storedIcons)), tint: tint, size: 26)
                 .frame(width: 30, height: 30)
         }
     }
@@ -1688,7 +1834,8 @@ private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
 ///   placement inline -> compact metrics, else bottom
 ///   metrics (GlassTabBar.swift:266-340). Landscape:
 ///   disabled, chrome bar carries mini player. No track:
-///   empty (Jack portrait hide rule).
+///   still up, 未在播放 / Aloha (Coda GlassTabBar.swift:
+///   307,314; Jack 2026-12-27 沉浸就是按 Coda).
 /// - 经典: Yingxia `MusicAccessoryModifier`
 ///   (App/MusicMiniPlayer.swift:147-163), applied at the
 ///   root with `enabled: showsStrip && phoneTabs`
@@ -1699,20 +1846,55 @@ private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
 ///   (App/MusicPlayerViews.swift:23-30). Content follows
 ///   the resolved colour scheme and primary foreground
 ///   (:154-158).
+/// Yingxia `TabBarTint` (App/RootView.swift:999-1005),
+/// verbatim in shape: the tab bar's accent, fixed for
+/// the app's appearance; the pages keep the accent
+/// that follows theirs. The glass bar resolved a
+/// light-and-dark accent by what was under it, so over
+/// a light cover the selected tab took the light
+/// appearance's accent on a dark bar — the colour
+/// theme not following (Jack 2026-12-26, Build #624).
+/// Observed, so a theme picked in Settings retints
+/// the bar at once; the scheme read here is the
+/// resolved one (custom theme first, then the
+/// appearance pick, then the system —
+/// App/ColorThemes.swift:425-428), handed down by
+/// the root's preferredColorScheme.
+private struct AlohaTabBarTint: ViewModifier {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let palette = settingsStore.settings.themePalette
+        content.tint(scheme == .dark ? palette.accentDark : palette.accentLight)
+    }
+}
+
 private struct AlohaMiniAccessoryModifier: ViewModifier {
     let player: PlayerViewModel
     let immersive: Bool
     let enabled: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     func body(content: Content) -> some View {
+        // Coda portrait mini bar is the system
+        // tabViewBottomAccessory (IOSMainWindow.swift:
+        // 1815-1870), its length system-set (inline
+        // beside the bar), never a full-width capsule.
+        // batchID excluded rail portrait and pages drew
+        // a full-width inset capsule instead — Jack
+        // 2026-12-27: longer than Coda's. Immersive
+        // (Coda form) uses the slot on rail portrait
+        // too; classic (Yingxia form) keeps the batchID
+        // exclusion, its strip stays in the page inset.
+        let classicEnabled = enabled && !orientation.isRailPortrait
         if immersive {
             if #available(iOS 26.1, *) {
-                content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
+                content.tabViewBottomAccessory(isEnabled: enabled) { accessory }
             } else if #available(iOS 26.0, *) {
-                content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
+                content.tabViewBottomAccessory { if enabled { accessory } }
             } else { content }
         } else if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) {
+            content.tabViewBottomAccessory(isEnabled: classicEnabled && player.currentTrack != nil) {
                 AlohaClassicAccessoryContent(player: player)
                     .environment(\.colorScheme, colorScheme)
                     .foregroundStyle(.primary)
@@ -1734,10 +1916,16 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
 private struct AlohaClassicAccessoryContent: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Same copied title ink as 沉浸 (Jack
+    /// 2026-12-26 16:21): the rail/bottom bar's
+    /// automatic light/dark decides, not the page
+    /// scheme alone.
+    @ObservedObject private var ink = AlohaTabBarInk.shared
     let player: PlayerViewModel
     var body: some View {
         PlayerBar(player: player, inline: placement == .inline, inAccessory: true,
-                  showsInlineTransport: orientation.isWidePortrait)
+                  showsInlineTransport: orientation.isWidePortrait,
+                  ink: ink.color)
             .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
     }
 }

@@ -167,7 +167,9 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// `prepareHostNowPlaying`).
     @Published private(set) var sharedViewModel: AlohaViewModel?
 
-    public init() {}
+    public init() {
+        AlohaMotionCoverSwitch.migrateIfNeeded()
+    }
 
     /// Host Now Playing provider state (1.0.19–1.0.20): the
     /// subject deliberately stays `false` — the host's
@@ -366,6 +368,17 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         Task { @MainActor in await AlohaPluginManager.shared.bootstrap() }
         return AnyView(
             AlohaRootView(viewModel: sharedViewModel(context: context))
+                // No scroll indicators anywhere in the
+                // plugin either (Jack 2026-12-25 grey bar
+                // while sliding; same root setting as the
+                // IPA window root in App/AlohaApp.swift).
+                .scrollIndicators(.hidden)
+                // Pages keep their scroll place across a
+                // background return (batchCQ, Coda
+                // ScenePreservingScrollView mechanism;
+                // AlohaCoverFlow.swift). The walk stays
+                // inside Aloha's subtree, never the host's.
+                .background { AlohaSceneScrollGuardProbe() }
                 // Window ground = theme canvas while Aloha
                 // is up, so rotation never exposes the host
                 // window's white; restored on leave
@@ -383,6 +396,17 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
         return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context))
+            // Settings is its own plugin root, outside
+            // makeRootView's hierarchy: hide its scroll
+            // indicators too (Jack 2026-12-25).
+            .scrollIndicators(.hidden)
+            .background { AlohaSceneScrollGuardProbe() }
+            // Same theme ground + root tint as the
+            // plugin root (Jack 2026-12-26): the host
+            // settings entry is its own root, so without
+            // this its sheets and rotation strips showed
+            // the host/system ground, not the theme.
+            .modifier(AlohaWindowGround(settingsStore: settingsStore))
             .alohaUpdatePrompt(accent: settingsStore.settings.themeAccent))
     }
 
@@ -533,17 +557,17 @@ private struct NowPlayingMiniHost: View {
             if let viewModel = module.sharedViewModel {
                 // The mini-bar pick applies here too:
                 // Aloha's original strip, or Coda's mini
-                // capsule in portrait only, and only
-                // while a track plays (Jack 2026-12-13:
-                // 竖屏未在播放不显示迷你条) — in
+                // capsule in portrait, always up — idle
+                // shows 未在播放 / Aloha (Coda
+                // GlassTabBar.swift:307,314; Jack
+                // 2026-12-27 沉浸就是按 Coda) — in
                 // landscape the chrome bar rides the
                 // pages' own inset in the plugin, never
                 // this host slot, so the slot empties
                 // rather than doubling the bar; portrait
                 // restores the capsule with the track.
                 if miniBarStyle == .coda {
-                    if !orientation.isLandscape,
-                       viewModel.player.currentTrack != nil {
+                    if !orientation.isLandscape {
                         AlohaCoverFlowMiniPlayer(player: viewModel.player)
                             .frame(height: 52)
                     }
@@ -567,6 +591,11 @@ private struct NowPlayingPresenterHost: View {
     var body: some View {
         if let viewModel = module.sharedViewModel {
             NowPlayingPresenter(player: viewModel.player, viewModel: viewModel)
+                // The presenter is mounted by the host
+                // outside makeRootView's hierarchy: hide
+                // scroll indicators in the player and its
+                // sheets too (Jack 2026-12-25).
+                .scrollIndicators(.hidden)
         } else {
             Color.clear
         }

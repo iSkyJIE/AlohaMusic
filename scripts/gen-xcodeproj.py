@@ -94,6 +94,7 @@ CORE_FILES = [
     "AlohaAutoMixEngine.swift",
     "SongCache.swift",
     "AlohaPodcastCore.swift",
+    "TabIconChoices.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -184,6 +185,7 @@ PLUGIN_FILES = [
     "SongCachePlayback.swift",
     "AlohaPodcasts.swift",
     "AlohaMusicVideos.swift",
+    "AlohaMotionCover.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).

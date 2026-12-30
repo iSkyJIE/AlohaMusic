@@ -801,10 +801,10 @@ struct MusicSearchView: View {
 
             // Yingxia `content` (`MusicView.swift:280-281`): the spinner
             // only while busy with nothing found yet — a bare
-            // ProgressView, full width, 80pt of vertical room.
+            // ProgressView (Aloha: the Settings loading mark), full width, 80pt of vertical room.
             if isSearching || explorePending > 0, results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty, pluginArtists.isEmpty, pluginAlbums.isEmpty, pluginPlaylists.isEmpty {
                 Section {
-                    ProgressView()
+                    AlohaLoadingMark(size: 28)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 80)
                         .listRowBackground(Color.clear)
@@ -1030,7 +1030,7 @@ struct MusicSearchView: View {
                         }
                     } label: {
                         if viewModel.isAdding {
-                            ProgressView(L.string("home.adding"))
+                            HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("home.adding")) }
                         } else {
                             Text(L.string("home.add"))
                                 .frame(maxWidth: .infinity)
@@ -1051,7 +1051,8 @@ struct MusicSearchView: View {
             .tint(viewModel.settingsStore.settings.themeAccent)
             .scrollContentBackground(.hidden)
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-            .navigationTitle(L.string("home.importPlaylist"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -2012,7 +2013,7 @@ struct MusicSearchView: View {
         // debounce task's cancellation reaches it through the
         // structured `async let` when a new query supersedes.
         // YouTube only via its plugin (installed+enabled+used).
-        async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text)) ?? []
+        async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text, limit: 50)) ?? []
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
             // Real channel plugin present → it answers that
@@ -2454,6 +2455,11 @@ struct MusicTrackRow: View {
     /// picking the menu stays shut, as Yingxia's iOS picking
     /// branch is empty (`:638-642`).
     var menuContent: AnyView? = nil
+    /// Apple preview-card menu spec (Jack 2026-12-24):
+    /// when set (沉浸 Coda rows), the long press is the
+    /// UIKit preview menu instead of `.contextMenu`;
+    /// nil keeps Yingxia's menuContent untouched.
+    var songMenuSpec: AlohaSongMenuSpec? = nil
     /// 沉浸 album/playlist detail row (Jack 2026-12-16:
     /// 沉浸都用 Coda 元素): Coda TrackList detail panel
     /// row (TrackList.swift:184-274) — cover 48 r6 (never
@@ -2465,6 +2471,24 @@ struct MusicTrackRow: View {
     /// row menu carries like, as Coda's does).
     var codaDetail = false
     var codaDivider = true
+    /// The row's cover is the long-press lift source
+    /// (Jack 2026-12-25 song cover transition) even
+    /// though the menu spec hangs outside this row and
+    /// the row is not a codaDetail row (home history
+    /// rows in 沉浸). Coda-detail and spec-carrying
+    /// rows report their cover without this flag;
+    /// plain 默认 rows never do, so they are untouched.
+    var liftCoverSource = false
+    /// Coda platform mark before the subtitle (Jack
+    /// 2026-12-24, 沉浸最近播放): Coda marks each song
+    /// with its platform where several are listed
+    /// together — local recents set `trackVersions`
+    /// per song (LibraryPages.swift:55-61,105) and the
+    /// row draws `PlatformMarkRow(size: 14)` before the
+    /// subtitle (TrackList.swift:205-206). Opt-in per
+    /// page: a single-platform page (album/playlist
+    /// detail) sets no versions in Coda, so no mark.
+    var codaPlatformMark = false
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
@@ -2473,7 +2497,10 @@ struct MusicTrackRow: View {
          downloadedMark: Bool = false, localCoverURL: URL? = nil,
          picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = [],
          menuContent: AnyView? = nil,
+         songMenuSpec: AlohaSongMenuSpec? = nil,
          codaDetail: Bool = false, codaDivider: Bool = true,
+         codaPlatformMark: Bool = false,
+         liftCoverSource: Bool = false,
          action: (() -> Void)? = nil) {
         self.track = track
         self.viewModel = viewModel
@@ -2484,8 +2511,11 @@ struct MusicTrackRow: View {
         self.picker = picker
         self.pickable = pickable
         self.menuContent = menuContent
+        self.songMenuSpec = songMenuSpec
         self.codaDetail = codaDetail
         self.codaDivider = codaDivider
+        self.codaPlatformMark = codaPlatformMark
+        self.liftCoverSource = liftCoverSource
         self.action = action
         self.player = viewModel.player
     }
@@ -2510,6 +2540,48 @@ struct MusicTrackRow: View {
         // Display only (Yingxia `ContentText.display`): the raw
         // artist/album stay what search and matching keep.
         return AlohaContentText.display(parts.joined(separator: codaDetail ? " - " : " · "))
+    }
+
+    /// The platform this track came from, for the Coda
+    /// mark: a platform plugin song carries it in its
+    /// `plugin:<provider>:<id>` videoId and its `.ext`
+    /// catalog id (`<provider>\u{1}<id>`, AlohaPluginSong
+    /// .playlistTrack); a host catalog song in `source`
+    /// (qq/netease/kuwo/migu/youtube/spotify). Nil when
+    /// nothing names a platform — no mark, never a
+    /// guessed one.
+    private var codaMarkProvider: String? {
+        if track.videoId.hasPrefix("plugin:") {
+            let provider = track.videoId.dropFirst("plugin:".count)
+                .split(separator: ":", maxSplits: 1).first.map(String.init)
+            if let provider, !provider.isEmpty { return provider }
+        }
+        if let ext = track.catalogIDs?[.ext],
+           let provider = ext.split(separator: "\u{1}", maxSplits: 1).first.map(String.init),
+           !provider.isEmpty {
+            return provider
+        }
+        return track.effectiveSource == .ext ? nil : track.effectiveSource.rawValue
+    }
+
+    /// Coda `PlatformMarkRow` (PlatformMark.swift:167-180):
+    /// 14pt mark, secondary, fixed size; the glyph is the
+    /// plugin descriptor's own mark, else Coda's legacy
+    /// drawing, else the short name's first letter in a
+    /// ring (PlatformMark.swift:18-32, AlohaPlatformMark).
+    @ViewBuilder
+    private var codaMark: some View {
+        if codaPlatformMark, let provider = codaMarkProvider {
+            let descriptor = AlohaPluginManager.shared.enabledPlatforms
+                .first { $0.provider == provider }?.descriptor
+            AlohaPlatformMark(provider: provider,
+                              glyph: descriptor?.glyph,
+                              shortName: descriptor?.shortName ?? provider,
+                              name: descriptor?.name ?? "",
+                              size: 14)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
     }
 
     /// Version pills (Yingxia `MusicTrackRow`,
@@ -2598,11 +2670,15 @@ struct MusicTrackRow: View {
                 .buttonStyle(.plain)
                 // Yingxia `MusicTrackRow.row` (`App/MusicView.swift:637-646`,
                 // HEAD 5b02de4): the context menu hangs on the row's Button.
-                .contextMenu {
-                    if !picking {
-                        menuContent
-                    }
-                }
+                // 沉浸 rows pass a spec and get the Apple
+                // preview card instead (Jack 2026-12-24);
+                // while picking both stay shut.
+                .alohaSongMenu(
+                    spec: picking ? nil : songMenuSpec,
+                    primary: {
+                        if picking, let picker { picker.toggle(track) } else { action() }
+                    },
+                    fallback: picking ? nil : menuContent)
                 .accessibilityLabel(Text(AlohaContentText.display([track.title, track.displayArtist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))))
                 .accessibilityAddTraits(picking && picker?.contains(track) == true ? .isSelected : [])
             } else {
@@ -2647,11 +2723,17 @@ struct MusicTrackRow: View {
                 }
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .modifier(AlohaLiftCoverGate(
+                    enabled: codaDetail || songMenuSpec != nil
+                        || liftCoverSource))
             } else {
                 Image(systemName: "music.note")
                     .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .modifier(AlohaLiftCoverGate(
+                        enabled: codaDetail || songMenuSpec != nil
+                            || liftCoverSource))
             }
             VStack(alignment: .leading, spacing: codaDetail ? 4 : 3) {
                 Text(AlohaContentText.display(track.title))
@@ -2660,11 +2742,17 @@ struct MusicTrackRow: View {
                     // title takes the theme accent.
                     .foregroundStyle(isCurrent ? player.themeAccent : .primary)
                     .lineLimit(1)
-                if let subtitle = subtitleText {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                // Coda TrackList.swift:205-213: mark +
+                // subtitle in one HStack, spacing
+                // tight(4) + 2 = 6 (Theme.swift:57).
+                HStack(spacing: 6) {
+                    codaMark
+                    if let subtitle = subtitleText {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             Spacer(minLength: 8)
@@ -2679,13 +2767,13 @@ struct MusicTrackRow: View {
                     .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
             }
             if isCurrent, !codaDetail {
-                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
+                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView (Aloha: the Settings loading mark), failure →
                 // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
                 // waveform in the theme accent with the iterative variable-color effect, paused →
                 // speaker icon secondary; 24×24.
                 Group {
                     if player.isResolving {
-                        ProgressView()
+                        AlohaLoadingMark(size: 20, color: viewModel.settingsStore.settings.themeAccent)
                     } else if player.errorKey != nil {
                         Image(systemName: "exclamationmark.circle")
                             .foregroundStyle(viewModel.settingsStore.settings.themeAmber)
@@ -2811,10 +2899,38 @@ struct AddToPlaylistSheet: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+                // Jack 2026-12-22: local 「我喜欢」 here too,
+                // toggling in place like the immersive sheet.
+                Button {
+                    Task { await viewModel.toggleLike(track: track) }
+                } label: {
+                    HStack {
+                        Label(L.string("coda.playlist.likedName"),
+                              systemImage: viewModel.isLikedSync(track: track)
+                              ? "heart.fill" : "heart")
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: L.string("home.tracksCount"),
+                                    viewModel.favorites.tracks.count))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if viewModel.isLikedSync(track: track) {
+                            Image(systemName: "checkmark.circle.fill")
+                        }
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 ForEach(viewModel.playlists) { playlist in
+                    let included = playlist.tracks.contains {
+                        $0.videoId == track.videoId
+                            && $0.effectiveSource == track.effectiveSource
+                    }
                     Button {
                         Task {
-                            if await viewModel.addTrack(track, to: playlist) {
+                            if included {
+                                await viewModel.removeTrack(track, from: playlist)
+                            } else if await viewModel.addTrack(track, to: playlist) {
                                 dismiss()
                             } else {
                                 messageKey = "search.saveFailed"
@@ -2828,6 +2944,9 @@ struct AddToPlaylistSheet: View {
                             Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if included {
+                                Image(systemName: "checkmark.circle.fill")
+                            }
                         }
                     }
                 }
@@ -2854,7 +2973,8 @@ struct AddToPlaylistSheet: View {
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-            .navigationTitle(L.string("search.choosePlaylist"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

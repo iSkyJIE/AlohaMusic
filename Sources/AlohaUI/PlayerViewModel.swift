@@ -5,6 +5,29 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
+extension PlayerStyle {
+    /// Skins offered in the current style (Jack
+    /// 2026-12-26: default follows Yingxia, whose
+    /// skins are standard/glass/studio/turntable,
+    /// App/MusicPlayerSkins.swift:14-22, with the
+    /// offered/shown shape at :43-51; the immersive
+    /// skin is offered only in immersive).
+    static var offeredNow: [PlayerStyle] {
+        UserDefaults.standard.string(forKey: AlohaMiniBarStyle.key)
+            == AlohaMiniBarStyle.coda.rawValue
+            ? allCases
+            : [.standard, .glass, .studio, .turntable]
+    }
+
+    /// The stored skin as shown now: a skin outside
+    /// the offered set shows as standard, the stored
+    /// value untouched (Yingxia `shown(_:)`,
+    /// App/MusicPlayerSkins.swift:43-51).
+    var shownNow: PlayerStyle {
+        Self.offeredNow.contains(self) ? self : .standard
+    }
+}
+
 // MARK: - Player view model (AVPlayer)
 //
 // Owns the AVPlayer and the play queue. Audio URLs are resolved fresh
@@ -124,10 +147,61 @@ private final class PlayerObservationTokens {
 /// nearest-192k / Hi-Res / master-claimed / highest
 /// among what channels answer. Channels that name no
 /// master/spatial tier simply never win those ranks.
-enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
-    case standard, higher, exhigh, lossless, hires, master, highest
+public enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
+    case standard, higher, exhigh, lossless, hires
+    /// 高清臻音 (Coda .jyeffect) and 全景声 (Coda .sky): tiers
+    /// a platform/LX row can name, never slider stops — the
+    /// slider keeps Coda's seven stops and spatial rides its
+    /// own toggle (SettingsManager.swift:4-13, :149-189).
+    /// Raw values are Coda's quality names, as plugin
+    /// qualityOptions and cache metadata spell them.
+    case effect = "jyeffect"
+    case sky
+    case master, highest
 
-    var id: String { rawValue }
+    /// The 期望音质 slider's seven stops, in order
+    /// (PlaybackQualityLevel.allCases,
+    /// SettingsManager.swift:149-151).
+    static let sliderLevels: [AlohaExpectedQualityLevel] = [
+        .standard, .higher, .exhigh, .lossless, .hires,
+        .master, .highest,
+    ]
+
+    /// Comparable tiers (DownloadSourceSearch.rank,
+    /// DownloadSourceSearch.swift:181-190): the spatial mix
+    /// and the effect tier sit with the master tier — none
+    /// is better than the others. 最高 is a slider stop, not
+    /// a served tier; it ranks above master so a current-row
+    /// comparison never demotes it.
+    var codaRank: Int {
+        switch self {
+        case .standard: return 0
+        case .higher: return 1
+        case .exhigh: return 2
+        case .lossless: return 3
+        case .hires: return 4
+        case .effect, .sky, .master: return 5
+        case .highest: return 6
+        }
+    }
+
+    /// Orders the tiers for "best" (PlaybackSourcePicker
+    /// .preference, PlaybackSourcePicker.swift:548-560):
+    /// master, effect and surround share the top rank;
+    /// among them the master stereo file wins, or the
+    /// surround mix when spatial audio is preferred.
+    func bestPreference(preferSpatial: Bool) -> Int {
+        let top: Int
+        switch self {
+        case .sky: top = preferSpatial ? 3 : 0
+        case .master: top = 2
+        case .effect: top = 1
+        default: top = 0
+        }
+        return codaRank * 10 + top
+    }
+
+    public var id: String { rawValue }
 
     var title: String {
         switch self {
@@ -136,6 +210,8 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .exhigh: return L.string("coda.quality.level.exhigh")
         case .lossless: return L.string("coda.quality.level.lossless")
         case .hires: return L.string("coda.quality.level.hires")
+        case .effect: return L.string("coda.quality.level.effect")
+        case .sky: return L.string("coda.quality.level.sky")
         case .master: return L.string("coda.quality.level.master")
         case .highest: return L.string("coda.quality.level.highest")
         }
@@ -148,6 +224,8 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .exhigh: return L.string("coda.quality.level.exhigh.detail")
         case .lossless: return L.string("coda.quality.level.lossless.detail")
         case .hires: return L.string("coda.quality.level.hires.detail")
+        case .effect: return L.string("coda.quality.level.effect.detail")
+        case .sky: return L.string("coda.quality.level.sky.detail")
         case .master: return L.string("coda.quality.level.master.detail")
         case .highest: return L.string("coda.quality.level.highest.detail")
         }
@@ -165,7 +243,7 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .higher: return "192 kbps"
         case .exhigh: return "320 kbps"
         case .lossless: return "16 bit / 44.1 kHz"
-        case .hires, .master: return "24 bit"
+        case .hires, .effect, .sky, .master: return "24 bit"
         case .highest: return nil
         }
     }
@@ -181,6 +259,8 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .exhigh: return .high
         case .lossless: return .losslessPreferred
         case .hires: return .hires
+        case .effect: return .effect
+        case .sky: return .spatial
         case .master: return .master
         case .highest: return .highest
         }
@@ -215,9 +295,12 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
             return .lossless
         }
         guard let bitrate = format.bitrate else { return nil }
-        if bitrate >= 250 { return .exhigh }
-        if bitrate >= 160 { return .higher }
-        return .standard
+        // AudioQualityCheck.lossyTier (AudioQualityCheck
+        // .swift:10-17): at or below 128k standard, at or
+        // below 192k higher, above that exhigh.
+        if bitrate <= 128 { return .standard }
+        if bitrate <= 192 { return .higher }
+        return .exhigh
     }
 
     /// The tier a channel claimed for its stream
@@ -228,6 +311,16 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
     static func claimed(_ claim: String?) -> AlohaExpectedQualityLevel? {
         guard let claim else { return nil }
         let text = claim.lowercased()
+        // Spatial/effect claims name their own tier (Coda
+        // AudioQuality .sky/.jyeffect, SettingsManager
+        // .swift:4-13); dropping them left sky/effect rows
+        // out of the picker entirely.
+        if text.contains("sky") || text.contains("spatial")
+            || text.contains("atmos") || text.contains("dolby")
+            || text.contains("全景") { return .sky }
+        if text.contains("jyeffect") || text.contains("臻音") {
+            return .effect
+        }
         if text.contains("master") || text.contains("母带") { return .master } // jymaster too
         if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return .hires }
         if text.contains("lossless") || text.contains("flac") || text.contains("alac")
@@ -292,6 +385,29 @@ public final class PlayerViewModel {
     /// the player views.
     var themeAccent: Color { themeSettings.themeAccent }
     var themeAmber: Color { themeSettings.themeAmber }
+    /// The settings store for the player … menu pages: they
+    /// paint the whole page in the colour theme (glass cards
+    /// on the theme canvas, Jack 2026-12-24), observing the
+    /// store so a theme pick recolours them at once — the
+    /// explicit threading settings pages use (1.0.128).
+    var themeSettingsStore: PluginSettingsStore? { settingsStore }
+    /// The song-info sheet's probe (Yingxia
+    /// `MusicSongInfoView` reads `music.selection.probe`,
+    /// `MusicSongInfoView.swift:15-16`): format, file size,
+    /// duration and completeness of the stream now playing.
+    /// Nil for YouTube / plugin playback with no probe —
+    /// the sheet shows Unavailable, as Yingxia does with
+    /// no selection.
+    var songInfoProbe: MusicProbeResult? { currentProbe }
+    /// The song-info sheet's Source value (Yingxia
+    /// `selection.candidate.name`,
+    /// `MusicSongInfoView.swift:48`): the upstream that
+    /// served the stream, when a channel served it.
+    var songInfoSourceName: String? { resolvedChannelLabel }
+    /// Whether a sourced selection is playing, for the
+    /// sheet's Lossy fallback tile (Yingxia shows it only
+    /// with a selection, `MusicSongInfoView.swift:37`).
+    var songInfoHasSelection: Bool { currentProbe != nil || currentResolved != nil }
     /// The whole theme settings, for the pages that observe this
     /// view model instead of the home view model (the downloads
     /// page paints its canvas from it). (1.0.45) A tracked
@@ -408,6 +524,10 @@ public final class PlayerViewModel {
     /// once per next song.
     private var preparedFor: String?
     private var prepareTask: Task<Void, Never>?
+    /// When the current preparation started; an early
+    /// preparation (below) expires with the prepared
+    /// selection's lifetime and is refreshed, not kept stale.
+    private var preparedStartedAt: Date?
     /// The next own song's stream, found while this one ends
     /// (1.0.106): Yingxia prepares an own song's selection too
     /// (`MusicPlaybackSession.prepareNextIfDue`,
@@ -490,6 +610,57 @@ public final class PlayerViewModel {
 
     public var player = AVPlayer()
 
+    /// Coda's deck starts every load and seek muted and only
+    /// unmutes once the player reports playing
+    /// (`AudioPlaybackDeck.swift:127-128` load sets
+    /// `player.volume = 0`, `:160-168` seek does the same,
+    /// `:219-230` the playing state restores
+    /// `outputVolume`), so decoder start/seek garbage and
+    /// the waveform discontinuity never reach the speaker
+    /// as a pop (Jack 2026-12-23: 歌曲爆音）. Aloha's
+    /// AVPlayer had no such gate: a new item and a seek
+    /// sounded at full volume from the first sample.
+    /// `settleMuteGeneration` invalidates a stale restore
+    /// when a newer load/seek supersedes it.
+    @ObservationIgnored private var settleMuteGeneration = 0
+    @ObservationIgnored private var settleMuteTask: Task<Void, Never>?
+
+    /// Mute now; once `item` is the current item and the
+    /// player reports playing, ramp back to full over
+    /// ~80 ms (Coda's mixer smooths its volume steps; an
+    /// AVPlayer volume jump at an arbitrary waveform point
+    /// is itself a discontinuity). A paused intent
+    /// restores at once — nothing is sounding — and a
+    /// 10 s ceiling keeps a stuck item from staying muted
+    /// if it later starts without a new mount.
+    private func muteUntilSettled(item: AVPlayerItem) {
+        settleMuteGeneration += 1
+        let generation = settleMuteGeneration
+        settleMuteTask?.cancel()
+        player.volume = 0
+        settleMuteTask = Task { @MainActor [weak self, weak item] in
+            let deadline = Date().addingTimeInterval(10)
+            while !Task.isCancelled {
+                guard let self, self.settleMuteGeneration == generation else { return }
+                guard let item, self.player.currentItem === item else { return }
+                if !self.isPlaying || self.player.timeControlStatus == .playing
+                    || Date() >= deadline {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, self.settleMuteGeneration == generation,
+                  let item, self.player.currentItem === item else { return }
+            // ~80 ms ramp in 8 steps.
+            for step in 1...8 {
+                if Task.isCancelled || self.settleMuteGeneration != generation { return }
+                self.player.volume = Float(step) / 8
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            self.player.volume = 1
+        }
+    }
+
     public private(set) var playlist: SavedPlaylist?
     public private(set) var queue: PlaybackQueue?
     /// The album or playlist the CURRENT track is playing from
@@ -528,6 +699,14 @@ public final class PlayerViewModel {
     /// `MusicPlaybackSession.swift:49`): a refusal or a wait,
     /// cleared after 3 s by `flash(_:)`.
     public private(set) var notice: String?
+
+    /// Similar Songs run (Yingxia `MusicRadioRun`, `MusicRadioViews.swift:5-13`):
+    /// the seed, for the next batch. Nil when no radio plays.
+    private var radioSeed: PlaylistTrack?
+    private var radioTask: Task<Void, Never>?
+    /// Instrumental versions found, offered to pick from (Yingxia
+    /// `MusicInstrumentalChoice`, `MusicRadioViews.swift:16-20`).
+    public var instrumentalChoice: (original: PlaylistTrack, versions: [PlaylistTrack])?
     /// Whether a per-song quality switch is in flight (Yingxia
     /// `MusicPlaybackSession.changingQuality`): the More menu
     /// shows an hourglass on the Quality row while it lasts.
@@ -582,6 +761,21 @@ public final class PlayerViewModel {
     /// load still resolving the previous one.
     private func launchLoad(resumePosition: Double? = nil) {
         loadTask?.cancel()
+        // Stage synchronously on EVERY entry point, not
+        // only `play()`/`playLocalTracks`: shuffle play,
+        // queue jumps, next/previous, retry and resume
+        // launched unstaged, leaving a window where
+        // `stagedRun == nil && !isResolving` read as
+        // settled while the load had not even started —
+        // a mini-bar tap there opened the immersive skin
+        // with every loading gate open (Jack 2026-12-25,
+        // seventh loading-open crash report). Staging
+        // here is the same prologue `playCurrent` ran
+        // first thing; it now just runs in the caller's
+        // transaction, as `play()` always did.
+        if stagedRun == nil {
+            stagedRun = stageCurrentTrack()
+        }
         loadTask = Task { await playCurrent(resumePosition: resumePosition) }
     }
     /// The per-item `status` KVO (1.0.86, Yingxia `setItem`,
@@ -628,6 +822,13 @@ public final class PlayerViewModel {
     /// `MusicPlaybackSession.lastSavedPosition`): the periodic
     /// save only writes once playback moved 5 s past it.
     private var lastSavedResumePosition: Double = 0
+    /// Position of the session restored paused at launch
+    /// (Coda `restoreState`, PlayerService.swift:506,
+    /// :3041-3085): no item is loaded until Play, which
+    /// re-resolves and starts at this second (Coda
+    /// `togglePlayPause`, :699-710). Cleared by any load
+    /// staging, stop, or give-up.
+    private var restoredResumePosition: Double?
 
     /// The media resolved for the current track (audio source, HLS
     /// master URL for the video player, true length), in memory
@@ -665,6 +866,12 @@ public final class PlayerViewModel {
     /// refresh the same channel once, then switch to an
     /// untried one. Reset in `playCurrent`'s prologue.
     private var recovery = MusicRecovery()
+    /// Providers whose mounted stream died on this load.
+    /// Recovery's untried list is empty once every LX route
+    /// has raced, so giving up re-selects with these
+    /// excluded instead of stopping on the song (Jack
+    /// 2026-12-27: 播放失败不会选其他音源).
+    private var deadSourceProviders: Set<String> = []
     /// A dead YouTube item already retried on its other
     /// address form (HLS <-> progressive, plain mount with
     /// no cache tee) for this load.
@@ -840,10 +1047,29 @@ public final class PlayerViewModel {
         let provider: String
         let platform: MusicPlatform
         let songID: String
+        /// The tier the source names (Coda
+        /// AudioQualityOption.quality, Models.swift:750-754).
         let level: AlohaExpectedQualityLevel
         /// The plugin's own row title (Coda option.title),
         /// nil for a probed answer.
         var title: String? = nil
+        /// Why the account cannot play this tier, when the
+        /// source refused it (Coda option.restriction,
+        /// Models.swift:758-765): a locked row, excluded
+        /// from best, never dropped.
+        var restriction: String? = nil
+        /// The tier the stream actually holds, when a check
+        /// found it below `level` (Coda option.actual,
+        /// Models.swift:755-764): best compares this, the
+        /// row warns 标称与实际不符.
+        var actualLevel: AlohaExpectedQualityLevel? = nil
+        var isPlayable: Bool { restriction == nil }
+        /// What "best" compares: the tier the file holds,
+        /// not the one named (Coda effectiveQuality,
+        /// Models.swift:762-764).
+        var effectiveLevel: AlohaExpectedQualityLevel {
+            actualLevel ?? level
+        }
         var id: String { "\(platform.rawValue)|\(provider)|\(level.rawValue)" }
     }
     private(set) var platformTierAnswers: [PlatformTierAnswer] = []
@@ -1030,6 +1256,7 @@ public final class PlayerViewModel {
             guard let self else { return }
             Task { @MainActor in
                 self.setTickInBackground(true)
+                self.listeningRecorder.checkpoint()
                 self.beginDownloadBackgroundTask()
             }
         }
@@ -1142,6 +1369,66 @@ public final class PlayerViewModel {
         if downloadQueue?.pending.contains(where: \.isActive) == true {
             beginDownloadBackgroundTask()
         }
+        restoreSavedSessionIfImmersive()
+    }
+
+    /// Coda launch restore (PlayerService.swift:506 init
+    /// `restoreState()`, :3041-3085): the saved queue,
+    /// current track and position come back paused, so
+    /// the mini bar shows the last song and Play resumes
+    /// at the breakpoint. 沉浸 only (Jack 2026-12-27
+    /// 沉浸就是按 Coda; 默认映匣不动 — its Continue card
+    /// stays the way back), and only while the resume
+    /// setting is on (the same `resumePlayback` gate as
+    /// `resumeFromPoint`). Nothing loads or sounds here:
+    /// the stream resolves on Play (`resume()`), exactly
+    /// as Coda's restored session re-resolves in
+    /// `togglePlayPause` (:699-710). A tap that starts
+    /// something first wins — the guards re-check after
+    /// the store read.
+    private func restoreSavedSessionIfImmersive() {
+        // Absent key = the AppStorage default `.coda`.
+        guard UserDefaults.standard.string(forKey: AlohaMiniBarStyle.key)
+                != AlohaMiniBarStyle.aloha.rawValue,
+              settingsStore?.settings.resumePlayback ?? true,
+              let historyStore else { return }
+        Task { [weak self] in
+            guard let self,
+                  let point = await historyStore.resumePoint(),
+                  point.isResumable, let track = point.currentTrack,
+                  currentTrack == nil, queue == nil,
+                  !isPlaying, stagedRun == nil else { return }
+            playlist = SavedPlaylist(
+                playlistId: "resume",
+                title: point.source ?? L.string("history.title"),
+                sourceInput: "",
+                isComplete: true,
+                tracks: point.tracks,
+                source: point.tracks.first?.source
+            )
+            detachedTrack = nil
+            dropPrepared()
+            lastSavedResumePosition = point.position
+            restoredResumePosition = point.position
+            queue = PlaybackQueue(
+                tracks: point.tracks,
+                startIndex: point.currentIndex,
+                isShuffling: point.isShuffling,
+                order: point.order,
+                collection: point.collection
+            )
+            currentTrack = track
+            currentCollection = point.collection
+            currentSavedPlaylist = nil
+            currentTime = max(0, point.position)
+            duration = track.durationSeconds ?? 0
+            isPlaying = false
+            updateNowPlaying()
+            // Coda loads the restored track's lyrics before
+            // the player first opens (PlayerService.swift:
+            // 507-510).
+            Task { await lyricsStore?.load(for: track) }
+        }
     }
 
     /// The player's settings and observers, again for each new player
@@ -1191,6 +1478,11 @@ public final class PlayerViewModel {
     /// watch. Runs on the main actor; never touches `isPlaying`
     /// (the 1.0.45 lesson).
     private func tick(_ time: CMTime) async {
+        // Launch-restored paused session: no item, no
+        // clock — the tick must not reconcile the
+        // restored position/duration back to zero
+        // before Play loads the stream.
+        if restoredResumePosition != nil, player.currentItem == nil { return }
         // Display trusts the known true duration, not the item
         // clock: the progressive itag-140 fallback reports
         // ~2x the real length with silence in the second half
@@ -1237,6 +1529,7 @@ public final class PlayerViewModel {
                 self.recordStartedPlaying()
             }
             self.prepareNextIfDue()
+            self.refillRadioIfDue()
             // (1.0.106) Levelling follows the loudness heard so
             // far, and a crossfade may be due (Yingxia tick:
             // `sound.follow(player.currentItem)` and
@@ -1488,7 +1781,19 @@ public final class PlayerViewModel {
     public func togglePlayPause() {
         if player.timeControlStatus == .playing {
             pause()
-        } else {
+        } else if !isResolving, stagedRun == nil {
+            // While a load is staged or resolving there is
+            // no item to resume yet; `resume()` would launch
+            // a second load over the in-flight one (the mini
+            // bar shows the loading mark instead of play
+            // while resolving, but the compact capsule and
+            // remote commands can still reach here — Jack
+            // 2026-12-24: tapping the mini bar while a song
+            // was loading crashed). The staged half was
+            // missing: between `play()` staging the run and
+            // `playCurrent` consuming it, `isResolving` is
+            // still false, so a tap in that window launched
+            // the second load this guard exists to refuse.
             resume()
         }
     }
@@ -1509,6 +1814,12 @@ public final class PlayerViewModel {
         backgroundGrace.release()
         recordHistoryPosition()
         saveResumePoint(force: true)
+        // Listening report: log heard seconds now, not only
+        // every 30 s / on track change (Coda
+        // checkpointPlayback, PlayerService.swift:3011) —
+        // otherwise pausing then opening the report (or the
+        // app being killed) loses the last partial chunk.
+        listeningRecorder.checkpoint()
         updateNowPlaying()
     }
 
@@ -1518,9 +1829,94 @@ public final class PlayerViewModel {
             player.play()
             isPlaying = true
         } else {
-            launchLoad()
+            // No item: a launch-restored session (or a
+            // give-up retry) re-resolves from here, at
+            // the restored breakpoint when there is one
+            // (Coda PlayerService.swift:708-710
+            // `startPlaying(track, resumeAt: progress)`).
+            let position = restoredResumePosition
+            restoredResumePosition = nil
+            launchLoad(resumePosition: position)
         }
         updateNowPlaying()
+    }
+
+
+    // MARK: - Similar Songs & instrumental (Yingxia, Jack 2026-12-24)
+
+    /// Starts a queue from `seed` that keeps filling with songs like
+    /// it (Yingxia `startRadio`, `MusicPlaybackSession.swift:739-754`):
+    /// the seed playing now plays on, radio songs after it.
+    public func startRadio(from seed: PlaylistTrack) {
+        if let current = currentTrack, current.videoId == seed.videoId, isPlaying || queue != nil {
+            dropPrepared(); dropIncoming()
+            playlist = SavedPlaylist(playlistId: "similar", title: L.string("nowplaying.similar.title"),
+                                     sourceInput: "", isComplete: true, tracks: [current], source: current.source)
+            queue = PlaybackQueue(tracks: [current], startIndex: 0)
+        } else {
+            play(playlist: SavedPlaylist(playlistId: "similar", title: L.string("nowplaying.similar.title"),
+                                         sourceInput: "", isComplete: true, tracks: [seed], source: seed.source), at: 0)
+        }
+        radioSeed = seed
+        flash(L.string("nowplaying.similar.finding"))
+        refillRadioIfDue()
+    }
+
+    private func endRadio() {
+        radioTask?.cancel(); radioTask = nil; radioSeed = nil
+    }
+
+    /// Finds the radio's next songs once few are left after the one
+    /// playing (Yingxia `refillRadioIfDue`, `:763-785`). Recent-history
+    /// avoidance is Yingxia's; Aloha's history store is async, so the
+    /// queue itself is the avoiding set here (stated gap).
+    private func refillRadioIfDue() {
+        guard let seed = radioSeed, radioTask == nil, let queue,
+              queue.tracks.count - queue.currentIndex - 1 < MusicRadio.lowWater else { return }
+        let seeds = [queue.currentTrack, seed].compactMap { $0 }
+        let avoiding = queue.tracks
+        let radio = MusicRadio()
+        radioTask = Task { [weak self] in
+            let found = await radio.more(seeds: seeds, avoiding: avoiding)
+            guard let self, !Task.isCancelled, self.radioSeed?.videoId == seed.videoId else { return }
+            self.radioTask = nil
+            guard !found.isEmpty else {
+                self.endRadio()
+                self.flash(L.string("nowplaying.similar.none"))
+                return
+            }
+            self.enqueue(tracks: found)
+            self.refillRadioIfDue()
+        }
+    }
+
+    /// Looks for a song's instrumental version and plays it (Yingxia
+    /// `MusicInstrumentalSearch.start`, `MusicRadioViews.swift:47-58`):
+    /// at once when one fits, the listener's pick when several do.
+    public func findInstrumental(for track: PlaylistTrack) {
+        flash(L.string("nowplaying.instrumental.finding"))
+        Task { [weak self] in
+            let found = await MusicInstrumentalFinder.shared.versions(of: track)
+            guard let self else { return }
+            switch found.count {
+            case 0: flash(L.string("nowplaying.instrumental.none"))
+            case 1: playNow(found[0])
+            default: instrumentalChoice = (original: track, versions: found)
+            }
+        }
+    }
+
+    /// Plays `track` now, the rest of the queue still after it
+    /// (Yingxia `playNow`, `MusicPlaybackSession.swift:816-820`).
+    public func playNow(_ track: PlaylistTrack) {
+        endRadio()
+        guard queue?.currentTrack != nil else {
+            play(playlist: SavedPlaylist(playlistId: "instrumental", title: track.title,
+                                         sourceInput: "", isComplete: true, tracks: [track], source: track.source), at: 0)
+            return
+        }
+        playNext(track: track)
+        nextTrack()
     }
 
     public func nextTrack() {
@@ -1723,7 +2119,18 @@ public final class PlayerViewModel {
     }
 
     public func seek(to seconds: Double) {
-        guard player.currentItem != nil else { return }
+        guard player.currentItem != nil else {
+            // Restored paused, nothing loaded yet: the
+            // seek moves the breakpoint Play will start
+            // from (Coda's `progress` is the same value
+            // its seek writes, PlayerService.swift:710).
+            if restoredResumePosition != nil {
+                restoredResumePosition = seconds
+                currentTime = seconds
+                updateNowPlaying()
+            }
+            return
+        }
         listeningRecorder.discontinuity()
         // (1.0.106) Yingxia `seek` ends the tail
         // (`MusicPlaybackSession.swift:703-706`); the incoming
@@ -1731,12 +2138,17 @@ public final class PlayerViewModel {
         // goes too and is remade if the new position is due.
         endTail(quick: true)
         dropIncoming()
+        // Coda seek mutes until playing again
+        // (`AudioPlaybackDeck.swift:160-168,219-230`).
+        if let item = player.currentItem { muteUntilSettled(item: item) }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         currentTime = seconds
         updateNowPlaying()
     }
 
     public func stop() {
+        restoredResumePosition = nil
+        endRadio()
         listeningRecorder.finish()
         recordHistoryPosition()
         saveResumePoint(force: true)
@@ -1791,6 +2203,10 @@ public final class PlayerViewModel {
         currentProbe = nil
         currentResolvedStream = nil
         currentResolved = nil
+        // Yingxia clears attempts at load start
+        // (`MusicPlaybackSession.swift:817`); the sourced
+        // start below refills them from the selection.
+        channelAttempts = []
         currentDegraded = false
         qualityTask?.cancel()
         qualityTask = nil
@@ -1816,6 +2232,7 @@ public final class PlayerViewModel {
     /// the bar stays, Now Playing stays open on the error, and
     /// the retry button can try the same track again.
     private func giveUpOnCurrentTrack() {
+        restoredResumePosition = nil
         recordHistoryPosition()
         saveResumePoint(force: true)
         cancelStartWatch()
@@ -2228,8 +2645,18 @@ public final class PlayerViewModel {
         let at = currentTime
         let previous = currentProbe
         cancelStartWatch()
-        switch recovery.next(failed: failed, untried: resolved.untried) {
+        deadSourceProviders.insert(failed.provider)
+        // -11828 is AVError.fileFormatNotRecognized: this
+        // channel's format cannot be opened, so refreshing
+        // the same channel only fails the same way.
+        let formatDead = (player.currentItem?.error as NSError?)?.code == -11828
+        switch recovery.next(failed: failed, untried: resolved.untried, skipRefresh: formatDead) {
         case .giveUp:
+            // Untried is empty once every LX route has raced
+            // and the winner died: re-select with every dead
+            // provider excluded, so another source gets the
+            // song before it is given up on.
+            if await fallbackReselect(track: track, at: at, run: run) { return }
             errorKey = deadItemDiagnostic()
             giveUpOnCurrentTrack()
         case .refresh(let candidate), .switchTo(let candidate):
@@ -2253,7 +2680,8 @@ public final class PlayerViewModel {
                 // { $0 != candidate }` does.
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
-                    untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded)
+                    untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded,
+                    attempts: chosen.attempts)
                 if isRefresh {
                     // The same channel, a fresh address: resume
                     // where it stopped, as Yingxia does for a
@@ -2302,11 +2730,49 @@ public final class PlayerViewModel {
         if let resolved = currentResolved {
             currentResolved = ResolvedSource(
                 stream: resolved.stream, candidate: candidate.downloadCandidate, probe: resolved.probe,
-                untried: resolved.untried, degraded: resolved.degraded)
+                untried: resolved.untried, degraded: resolved.degraded,
+                attempts: resolved.attempts)
         }
         await handleDeadItem(run: run)
     }
 
+    /// Recovery ran out of untried channels: select again
+    /// with every provider that already died on this load
+    /// excluded. Each round excludes at least one more
+    /// provider, so this ends; the cap only bounds a
+    /// pathological listing. False when no other source
+    /// can play the song — the caller then shows the
+    /// failure.
+    private func fallbackReselect(track: PlaylistTrack, at: Double, run: Int) async -> Bool {
+        guard deadSourceProviders.count <= 8 else { return false }
+        let settings = settingsStore?.settings ?? PluginSettings()
+        guard let resolver = resolver(for: settings) else { return false }
+        do {
+            let chosen = try await resolver.select(
+                trackIDs: track.allSongIDs,
+                track: track,
+                preference: effectiveQualityPreference(settings),
+                key: settings.key(for: "hyw"),
+                disabledProviders: settings.disabledChannels.union(deadSourceProviders),
+                preferSpatial: preferSpatialAudio)
+            guard playGeneration == run, isPlaying else { return true }
+            guard !deadSourceProviders.contains(chosen.candidate.provider) else { return false }
+            log("Dead item; re-selected from \(chosen.candidate.provider) excluding \(deadSourceProviders.sorted())")
+            recovery = MusicRecovery()
+            let resume: Double?
+            if at >= 1, let previous = currentProbe, let next = chosen.probe,
+               MusicRecovery.canContinue(at: at, from: previous, to: next) {
+                resume = at
+            } else { resume = nil }
+            startResolved(chosen, track: track, resumePosition: resume, run: run)
+            await refreshChannelAttempts()
+            return true
+        } catch {
+            guard playGeneration == run else { return true }
+            log("Fallback re-select failed: \(error)")
+            return false
+        }
+    }
 
     public func clearError() {
         errorKey = nil
@@ -2334,7 +2800,14 @@ public final class PlayerViewModel {
     /// starts it again.
     /// extension comes from the download response's MIME type
     /// (1.0.71).
-    public func download(track: PlaylistTrack) async {
+    /// Queue a download, optionally from the source/tier the
+    /// user picked in the download source picker (Coda
+    /// `DownloadManager.enqueue(track:quality:pin:)`,
+    /// DownloadSourcePicker.swift:75-82). No pick is the
+    /// automatic download every other entry makes.
+    public func download(track: PlaylistTrack,
+                         quality: AlohaExpectedQualityLevel? = nil,
+                         pin: DownloadPin? = nil) async {
         guard let queue = downloadQueue else {
             errorKey = "download.notReady"
             return
@@ -2355,7 +2828,7 @@ public final class PlayerViewModel {
             log("Already cached \(track.videoId), skipping download")
             return
         }
-        queue.enqueue(track)
+        queue.enqueue(track, pin: pin, qualityRaw: quality?.rawValue)
         log("Queued \(track.videoId) for download")
     }
 
@@ -2410,7 +2883,9 @@ public final class PlayerViewModel {
         var source = storedSource(for: track)
         while true {
             if source == nil {
-                let fresh = try await downloadSource(for: track)
+                let fresh = try await downloadSource(
+                    for: track, pin: item.pin,
+                    quality: item.qualityRaw.flatMap(AlohaExpectedQualityLevel.init(rawValue:)))
                 downloadQueue?.setSource(fresh.source.ref, for: track.videoId)
                 downloadQueue?.setCandidate(fresh.candidate, for: track.videoId)
                 if let probe = fresh.probe { downloadQueue?.setProbe(probe, for: track.videoId) }
@@ -2725,7 +3200,9 @@ public final class PlayerViewModel {
     /// with the song. A YouTube/Spotify direct download records
     /// a candidate with no platform (`MusicPlatform` has no
     /// youtube case) and provider `"youtube"`.
-    private func downloadSource(for track: PlaylistTrack) async throws -> (source: DownloadSource, candidate: DownloadCandidate, probe: MusicProbeResult?) {
+    private func downloadSource(for track: PlaylistTrack,
+                                pin: DownloadPin? = nil,
+                                quality: AlohaExpectedQualityLevel? = nil) async throws -> (source: DownloadSource, candidate: DownloadCandidate, probe: MusicProbeResult?) {
         // (1.0.93) Own tracks never go through the catalog
         // resolver here either (plan §5.6): a server song caches
         // its stream at original quality
@@ -2772,11 +3249,42 @@ public final class PlayerViewModel {
             // ask at all (no subscription, no LX source, no
             // extension).
             let resolved: ResolvedSource
-            do {
-                resolved = try await resolveSourcedTrack(
-                    track, preference: downloadQualityLevel.preference)
-            } catch SourceError.noChannels where resolverHasProviders {
-                throw SourceError.noSourceCouldPlay
+            if let pin, let platform = MusicPlatform(rawValue: pin.platform) {
+                // The picked custom source alone (Coda pin,
+                // DownloadSourcePicker.swift:75-82): ask that
+                // one route at the picked tier, the same ask
+                // the picker's row made (`queryCustomRow`).
+                // A failure fails the download row with its
+                // reason; it never silently goes automatic.
+                let settings = settingsStore?.settings ?? PluginSettings()
+                guard let resolver = resolver(for: settings) else {
+                    throw SourceError.noChannels
+                }
+                var asked = track
+                if asked.allSongIDs[platform] == nil,
+                   let wider = await resolver.widenedTrack(track) {
+                    asked = wider
+                }
+                guard let songID = asked.allSongIDs[platform] else {
+                    throw SourceError.noResource
+                }
+                let tier = LXQuality(rawValue: pin.quality)
+                let preference = quality?.preference
+                    ?? tier.map { CustomSourceRow(provider: pin.provider, platform: platform, quality: $0).preference }
+                    ?? downloadQualityLevel.preference
+                resolved = try await resolver.refresh(
+                    candidate: MusicCandidate(
+                        route: MusicRoutes.Route(platform, pin.provider),
+                        songID: songID),
+                    track: asked, preference: preference,
+                    key: settings.key(for: "hyw"))
+            } else {
+                do {
+                    resolved = try await resolveSourcedTrack(
+                        track, preference: (quality ?? downloadQualityLevel).preference)
+                } catch SourceError.noChannels where resolverHasProviders {
+                    throw SourceError.noSourceCouldPlay
+                }
             }
             let stream = resolved.stream
             let source = try await sniffDownloadSource(url: stream.url, headers: stream.headers)
@@ -3303,6 +3811,10 @@ public final class PlayerViewModel {
     /// here), and the generation claim is what `stop()` (1.0.58)
     /// invalidates.
     private func stageCurrentTrack() -> Int? {
+        // Any load supersedes the launch-restored
+        // breakpoint; `resume()` already captured it
+        // into the load's `resumePosition`.
+        restoredResumePosition = nil
         recordHistoryPosition()
         // (1.0.106) A new load drops the incoming crossfade song
         // and ends any fading tail — unless this load IS the
@@ -3395,6 +3907,7 @@ public final class PlayerViewModel {
         currentResolved = nil
         currentDegraded = false
         recovery = MusicRecovery()
+        deadSourceProviders = []
         deadItemRetriedAlternate = false
         deadItemTriedMatching = false
         currentMountLabel = nil
@@ -3561,6 +4074,8 @@ public final class PlayerViewModel {
                 // InnerTube call entirely: the next song was found
                 // while this one ended, and the preparation still
                 // holds (`usable(for:)`).
+                await awaitPrepared(for: track.videoId)
+                guard playGeneration == run else { return }
                 let media: ResolvedMedia
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
                    let readyMedia = ready.media {
@@ -3634,6 +4149,8 @@ public final class PlayerViewModel {
                 }
               }
             case .qq, .netease, .kuwo, .migu, .ext:
+                await awaitPrepared(for: track.videoId)
+                guard playGeneration == run else { return }
                 let resolved: ResolvedSource
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
                    let readySource = ready.source {
@@ -3681,7 +4198,7 @@ public final class PlayerViewModel {
             if case .rateLimited(let until) = error,
                let wait = SourceResolver.budgetWait(after: until, retries: budgetRetriesUsed) {
                 errorKey = nil
-                notice = String(format: String(localized: "play.budgetWait"), Int(wait.rounded(.up)))
+                notice = String(format: L.string("play.budgetWait"), Int(wait.rounded(.up)))
                 try? await Task.sleep(for: .seconds(wait))
                 guard playGeneration == run, !Task.isCancelled else { return }
                 notice = nil
@@ -3753,6 +4270,7 @@ public final class PlayerViewModel {
         currentProbe = resolved.probe
         currentResolvedStream = stream
         currentResolved = resolved
+        if !resolved.attempts.isEmpty { channelAttempts = resolved.attempts }
         currentMountLabel = stream.upstream ?? resolved.candidate.provider
         currentDegraded = resolved.degraded
         trustedDuration = resolved.probe?.duration ?? track.durationSeconds
@@ -3815,7 +4333,40 @@ public final class PlayerViewModel {
     private func refreshChannelAttempts() async {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        channelAttempts = await resolver.lastResolveAttempts()
+        let attempts = await resolver.lastResolveAttempts()
+        // Preparing the next song overwrites the resolver's
+        // last attempts; never let another song's rows replace
+        // the playing song's.
+        if !channelAttempts.isEmpty, let track = currentTrack {
+            let ids = Set(track.allSongIDs.values)
+            let mine = currentResolved.map { [$0.candidate.songID] } ?? []
+            if !attempts.contains(where: { ids.contains($0.songID) || mine.contains($0.songID) }) {
+                return
+            }
+        }
+        channelAttempts = attempts
+    }
+
+    /// Channels sheet opened with no rows — the song is
+    /// playing from cache / a local file / YouTube direct, so
+    /// no channel was ever asked. Ask them now (the listener
+    /// opened the sheet to switch) and fill the rows; the
+    /// playing stream is untouched until a row is tapped.
+    func loadChannelAttemptsIfNeeded() async {
+        guard channelAttempts.isEmpty, let track = currentTrack,
+              !track.isOwn else { return }
+        do {
+            let resolved = try await resolveSourcedTrack(track)
+            guard currentTrack?.videoId == track.videoId else { return }
+            if !resolved.attempts.isEmpty {
+                channelAttempts = resolved.attempts
+            } else {
+                await refreshChannelAttempts()
+            }
+        } catch {
+            guard currentTrack?.videoId == track.videoId else { return }
+            await refreshChannelAttempts()
+        }
     }
 
     /// Play a channel the viewer picked, at the same second when
@@ -3832,14 +4383,31 @@ public final class PlayerViewModel {
     func chooseChannel(provider: String,
                               level: AlohaExpectedQualityLevel? = nil,
                               platform: MusicPlatform? = nil,
-                              songID: String? = nil) {
-        guard let track = queue?.currentTrack else { return }
+                              songID: String? = nil,
+                              lxToken: LXQuality? = nil) {
+        // Coda switchStream guard + page disable
+        // (PlayerService.swift:922, PlaybackSourcePicker
+        // .swift:131-139): one switch at a time.
+        guard let track = queue?.currentTrack, !changingQuality else { return }
+        // A non-custom pick ends the custom pin; the check
+        // must not stay on a row that no longer plays.
+        if lxToken == nil {
+            pinnedCustomRowID = nil
+            pinnedCustomTrackID = nil
+        }
         dropPrepared()
         dropIncoming()
-        guard let resolved = currentResolved, let previous = currentProbe,
-              let platform = platform ?? resolved.candidate.platform else {
-            preferredProviderForNextResolve = provider
-            launchLoad()
+        // A cached/local copy has no currentResolved, but the
+        // Channels sheet's row carries its platform + songID:
+        // switching from the file to that channel is the
+        // sheet's whole job (Jack 2026-12-24: empty sheet, no
+        // function). Only a pick with neither a resolved
+        // stream nor a named platform fails.
+        guard let platform = platform ?? currentResolved?.candidate.platform else {
+            // Coda switch failure keeps the playing stream
+            // (PlayerService.swift:835-843,961): never
+            // restart the song for a failed pick.
+            flash(L.string("coda.sourcePicker.switchFailed"))
             return
         }
         let settings = settingsStore?.settings ?? PluginSettings()
@@ -3847,9 +4415,11 @@ public final class PlayerViewModel {
         let preference = level?.preference ?? effectiveQualityPreference(settings)
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(platform, provider),
-            songID: songID ?? track.allSongIDs[platform] ?? resolved.candidate.songID)
+            songID: songID ?? track.allSongIDs[platform]
+                ?? currentResolved?.candidate.songID ?? track.videoId)
         let at = currentTime
         let run = playGeneration
+        changingQuality = true
         Task {
             do {
                 var chosen = try await resolver.refresh(
@@ -3857,27 +4427,74 @@ public final class PlayerViewModel {
                     key: settings.key(for: "hyw"),
                     // An explicit tier row （母带/最佳） is asked
                     // exactly; spatial only rides the slider.
-                    preferSpatial: level == nil && preferSpatialAudio)
+                    preferSpatial: level == nil && preferSpatialAudio,
+                    lxToken: lxToken)
                 guard self.playGeneration == run else { return }
+                self.changingQuality = false
+                // Exact tier row (Coda PlayerService
+                // .swift:978,1002-1003): a preference ask
+                // landing on another tier is a failed
+                // pick, not a silent different row. A
+                // master claim satisfies hires/master.
+                if let level, level != .highest {
+                    let claimedLevel = AlohaExpectedQualityLevel
+                        .claimed(chosen.stream.claimedQuality)
+                    let actualLevel = AlohaExpectedQualityLevel
+                        .actual(format: chosen.probe?.format)
+                    // Coda labelled: a master ask served at
+                    // high resolution is master; a spatial
+                    // ask served lossless is the mix (no
+                    // channel count in Aloha's probe — the
+                    // stated gap). An LX token claim is the
+                    // token asked, so it never outranks a
+                    // probed tier below it.
+                    let served: AlohaExpectedQualityLevel?
+                    if claimedLevel == .master,
+                       lxToken == nil || actualLevel == .hires {
+                        // A plugin's master claim is its
+                        // served tier (Jack 2026-12-21); an
+                        // LX token claim is only the token
+                        // asked, so it needs the 24-bit file.
+                        served = .master
+                    } else if level == .sky,
+                              chosen.probe?.format.isLossless == true {
+                        served = .sky
+                    } else {
+                        served = actualLevel ?? claimedLevel
+                    }
+                    let exact = served.map {
+                        // Master/effect/sky share the top rank
+                        // but are different versions: each
+                        // row is satisfied only by itself
+                        // (DownloadSourceSearch.rank).
+                        if level.codaRank == 5 {
+                            return $0 == level
+                        }
+                        return $0.codaRank >= level.codaRank
+                            && (level == .lossless || level == .hires
+                                || $0 == level)
+                    } ?? false
+                    guard exact else {
+                        self.flash(L.string("coda.sourcePicker.switchFailed"))
+                        return
+                    }
+                }
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
-                    untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded)
-                let resumeAt: Double?
-                if let nextProbe = chosen.probe, MusicRecovery.canResume(from: previous, to: nextProbe) {
-                    resumeAt = at
-                } else {
-                    resumeAt = nil
-                }
+                    untried: (self.currentResolved?.untried ?? []).filter { $0 != candidate }, degraded: chosen.degraded,
+                    attempts: chosen.attempts)
+                // Coda resumeAt: position, unconditional
+                // (PlayerService.swift:1045,1085).
+                let resumeAt: Double? = at > 1 ? at : nil
                 self.switchStream(to: chosen, at: resumeAt, run: run)
                 await self.refreshChannelAttempts()
             } catch {
-                // The pick did not resolve: fall back to a full
-                // load asking that provider first, so the failure
-                // surfaces through the normal path instead of
-                // leaving the old channel playing with no answer.
+                guard self.playGeneration == run else { return }
+                self.changingQuality = false
+                // Coda: toast, old stream keeps playing
+                // (PlayerService.swift:961,978,1035).
                 self.log("Choose channel failed: \(error)")
-                self.preferredProviderForNextResolve = provider
-                self.launchLoad()
+                self.flash(L.string("coda.sourcePicker.switchFailed"))
             }
         }
     }
@@ -4048,21 +4665,36 @@ public final class PlayerViewModel {
         let provider: String
         let platform: MusicPlatform
         let quality: LXQuality
+        /// The pin naming source + platform + asked token
+        /// (Coda CustomSourcePin, DownloadSourceSearch
+        /// .swift:6-11): the row's identity, its check and
+        /// its recorded answer all key by this, never by
+        /// provider alone.
         var id: String { "\(provider)|\(platform.rawValue)|\(quality.rawValue)" }
+        /// The tier the token asks for (LXQualityToken.tier,
+        /// LXQualityToken.swift:41-56).
         var level: AlohaExpectedQualityLevel {
             switch quality {
             case .q128k: return .standard
+            case .q192k: return .higher
             case .q320k: return .exhigh
             case .flac: return .lossless
-            case .flac24bit: return .hires
+            case .flac24bit, .q24bit, .hires: return .hires
+            case .jyeffect: return .effect
+            case .spatial, .sky, .atmos, .atmosPlus: return .sky
+            case .master, .jymaster: return .master
             }
         }
         var preference: MusicQualityPreference {
-            switch quality {
-            case .q128k: return .standard
-            case .q320k: return .high
-            case .flac: return .losslessPreferred
-            case .flac24bit: return .hires
+            switch level {
+            case .standard: return .standard
+            case .higher: return .higher
+            case .exhigh: return .high
+            case .lossless: return .losslessPreferred
+            case .hires: return .hires
+            case .effect: return .effect
+            case .sky: return .spatial
+            case .master, .highest: return .master
             }
         }
     }
@@ -4072,11 +4704,35 @@ public final class PlayerViewModel {
         let rows: [CustomSourceRow]
     }
     var customSourceSections: [CustomSourceSection] {
-        (lxSources?.sources ?? []).filter(\.enabled).map { source in
+        // Platforms the script declares and the song can be
+        // found on, the track's own first, then Coda's
+        // searchable order wy/tx/kg/kw/mg/qs
+        // (CustomAudioSource.platforms,
+        // CustomAudioSource.swift:430-441;
+        // searchablePlatforms :17). Aloha has no kg/qs
+        // catalog, so those platforms list no rows — a
+        // stated gap, not a filled one. Tiers highest
+        // first, each token once in the script's own word
+        // (DownloadSourceSearch.tokens,
+        // DownloadSourceSearch.swift:372-376;
+        // LXQualityToken.effective).
+        let searchable: [MusicPlatform] = [.netease, .qq, .kuwo, .migu]
+        let own = currentTrack.flatMap {
+            MusicPlatform(rawValue: $0.effectiveSource.rawValue)
+        }
+        let platforms = (own.map { [$0] } ?? [])
+            + searchable.filter { $0 != own }
+        return (lxSources?.sources ?? []).filter(\.enabled).map { source in
             var rows: [CustomSourceRow] = []
-            for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+            for platform in platforms {
                 guard let key = LXSourceKey.key(for: platform) else { continue }
-                for quality in source.declaredQualities(for: key) {
+                let declared = source.declaredQualities(for: key)
+                let tokens = LXQuality.effective(declared)
+                // LX's basic four when it lists none Coda
+                // knows (DownloadSourceSearch.tokens).
+                let shown = (tokens.isEmpty && !declared.isEmpty)
+                    ? LXQuality.basicTokens : tokens
+                for quality in shown.reversed() {
                     rows.append(CustomSourceRow(
                         provider: "lx:\(source.id)", platform: platform, quality: quality))
                 }
@@ -4085,37 +4741,205 @@ public final class PlayerViewModel {
         }
     }
 
-    /// Query one custom row without switching
-    /// (DownloadSourcePicker candidateRow: tap asks,
-    /// one request). Returns the claimed tier title or
-    /// throws the source error.
+    // MARK: - Custom pin + recorded answers
+    // (Coda CustomSourceResults, CustomSourceResults
+    // .swift:12-60: what one script answered for one
+    // platform and tier of a song, kept in memory for
+    // every reader, so a request is never sent twice for
+    // the same answer and the page opens without asking
+    // anything. Addresses expire within minutes and are
+    // not written to disk.)
+
+    /// How long an answer is reused (addressLifetime /
+    /// failureLifetime, CustomSourceResults.swift:15-18).
+    private static let customAnswerLifetime: TimeInterval = 10 * 60
+    /// Records kept at most (capacity, :19-20).
+    private static let customAnswerCapacity = 500
+
+    struct CustomRowAnswer {
+        let claim: String?
+        let detail: String
+        let heldTitle: String
+        /// The tier the found file holds (Coda
+        /// DownloadCandidateResult.Found.quality).
+        let heldLevel: AlohaExpectedQualityLevel
+        let byteCount: Int64?
+        /// The resolved stream itself, so picking the row
+        /// reuses the address already on record instead of
+        /// asking again (CustomAudioSource.resolve,
+        /// DownloadSourceSearch.swift:359-379).
+        let resolved: ResolvedSource
+        let at: Date
+    }
+    private var customAnswers: [String: CustomRowAnswer] = [:]
+    private var customFailures: [String: (reason: String, at: Date)] = [:]
+    /// The pin the current song is playing from (Coda
+    /// pinnedSource, PlaybackSourcePicker.swift:454-458;
+    /// CustomSourceResults.choose/lastChosen).
+    private(set) var pinnedCustomRowID: String?
+    private var pinnedCustomTrackID: String?
+
+    private func customAnswerKey(_ row: CustomSourceRow) -> String? {
+        guard let track = currentTrack else { return nil }
+        // Song identity as Coda keys it: title, artists,
+        // duration seconds (CustomSourceResults.song,
+        // CustomSourceResults.swift:62-64), then the pin.
+        let song = "\(track.title)|\(track.artist ?? "")|\(Int(track.durationSeconds ?? 0))"
+        return song + "|" + row.id
+    }
+
+    /// The fresh recorded answer for a row, if there is
+    /// one (CustomSourceResults.outcome/found, :72-90).
+    func recordedCustomAnswer(_ row: CustomSourceRow)
+        -> CustomRowAnswer? {
+        guard let key = customAnswerKey(row),
+              let answer = customAnswers[key] else { return nil }
+        guard Date().timeIntervalSince(answer.at)
+            < Self.customAnswerLifetime else {
+            customAnswers[key] = nil
+            return nil
+        }
+        return answer
+    }
+
+    /// The fresh recorded failure for a row, if there is
+    /// one (failureLifetime, :17-18).
+    func recordedCustomFailure(_ row: CustomSourceRow) -> String? {
+        guard let key = customAnswerKey(row),
+              let failure = customFailures[key] else { return nil }
+        guard Date().timeIntervalSince(failure.at)
+            < Self.customAnswerLifetime else {
+            customFailures[key] = nil
+            return nil
+        }
+        return failure.reason
+    }
+
+    private func recordCustomAnswer(_ row: CustomSourceRow,
+                                    _ answer: CustomRowAnswer) {
+        guard let key = customAnswerKey(row) else { return }
+        customAnswers[key] = answer
+        customFailures[key] = nil
+        if customAnswers.count > Self.customAnswerCapacity {
+            let excess = customAnswers.count
+                - Self.customAnswerCapacity
+            for old in customAnswers.sorted(by: {
+                $0.value.at < $1.value.at
+            }).prefix(excess).map(\.key) {
+                customAnswers[old] = nil
+            }
+        }
+    }
+
+    private func recordCustomFailure(_ row: CustomSourceRow,
+                                     reason: String) {
+        guard let key = customAnswerKey(row) else { return }
+        customFailures[key] = (reason, Date())
+        customAnswers[key] = nil
+    }
+
+    /// Whether this exact pin is the one playing (Coda
+    /// candidateRow: row.pin == currentPin,
+    /// DownloadSourcePicker.swift:126). The recorded pin
+    /// decides; a stream that arrived by the general race
+    /// names its token in the attempt's claim, which is
+    /// the same pin spelled out.
+    func isPinnedCustomRow(_ row: CustomSourceRow) -> Bool {
+        guard !isPlayingLocalFile,
+              pinnedCustomTrackID == currentTrack?.videoId,
+              let pinned = pinnedCustomRowID else { return false }
+        return pinned == row.id
+    }
+
+    func pinCustomRow(_ row: CustomSourceRow) {
+        pinnedCustomRowID = row.id
+        pinnedCustomTrackID = currentTrack?.videoId
+    }
+
     /// Ask one custom row; returns its claim plus the
     /// detail line and held-tier title in Coda's words
     /// (DownloadSourcePicker.detail, :146-167: 档名 ·
     /// 约kbps · 格式 · 大小 · 秒数， the title dropped
     /// when the file holds less than asked, that case
     /// told in the red warning instead).
+    ///
+    /// The row is a pin: the script is asked that exact
+    /// token (Coda ask(pin), DownloadSourceSearch
+    /// .swift:323-347), and a fresh recorded answer is
+    /// reused without asking again
+    /// (CustomSourceResults.outcome, :72-83). A failure
+    /// is recorded the same way, so reopening the page
+    /// shows it instead of re-asking every row.
     func queryCustomRow(_ row: CustomSourceRow) async throws
         -> (claim: String?, detail: String, heldTitle: String) {
-        guard let track = currentTrack,
-              let songID = track.allSongIDs[row.platform] else {
+        if let recorded = recordedCustomAnswer(row) {
+            return (recorded.claim, recorded.detail,
+                    recorded.heldTitle)
+        }
+        guard let track = currentTrack else {
             throw SourceError.noResource
         }
+        return try await queryCustomRow(row, for: track)
+    }
+
+    /// The same row ask for a song that is not playing — the
+    /// download source picker's rows (DownloadSourcePicker
+    /// .swift:110-145: tapping an unasked row asks it, one
+    /// request). A platform the song has no ID for is matched
+    /// into its catalog first, as the platform catalogue does
+    /// (`loadPlatformCatalogue` widenedTrack).
+    func queryCustomRow(_ row: CustomSourceRow, for track: PlaylistTrack) async throws
+        -> (claim: String?, detail: String, heldTitle: String) {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
+        var track = track
+        if track.allSongIDs[row.platform] == nil,
+           let wider = await resolver.widenedTrack(track) {
+            track = wider
+        }
+        guard let songID = track.allSongIDs[row.platform] else {
+            throw SourceError.noResource
+        }
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(row.platform, row.provider), songID: songID)
         let started = Date()
-        let found = try await resolver.refresh(
-            candidate: candidate, track: track, preference: row.preference,
-            key: settings.key(for: "hyw"))
+        let found: ResolvedSource
+        do {
+            found = try await resolver.refresh(
+                candidate: candidate, track: track, preference: row.preference,
+                key: settings.key(for: "hyw"), lxToken: row.quality)
+        } catch {
+            recordCustomFailure(row, reason: L.errorText(error))
+            throw error
+        }
         let elapsed = Date().timeIntervalSince(started)
-        await refreshChannelAttempts()
+        // Channel attempts describe the playing song only; a
+        // download picker's ask must not rewrite them.
+        if currentTrack?.videoId == track.videoId {
+            await refreshChannelAttempts()
+        }
+        // The tier the file holds (Coda labelled,
+        // CustomAudioSource.swift:501-513): a master
+        // request served at high resolution is the master
+        // tier; served below that it is what it is, never
+        // the token's name. A spatial token served as a
+        // surround file is the mix; a stereo file is the
+        // script stepping down. Aloha's probe carries no
+        // channel count, so a spatial claim stands only
+        // when the file is lossless — the stated gap.
         let claimed = AlohaExpectedQualityLevel
             .claimed(found.stream.claimedQuality)
-        let held: AlohaExpectedQualityLevel = claimed == .master ? .master
-            : (AlohaExpectedQualityLevel.actual(format: found.probe?.format)
-            ?? claimed ?? row.level)
+        let actual = AlohaExpectedQualityLevel
+            .actual(format: found.probe?.format)
+        let held: AlohaExpectedQualityLevel
+        if row.level == .master, actual == .hires {
+            held = .master
+        } else if row.level == .sky,
+                  found.probe?.format.isLossless == true {
+            held = .sky
+        } else {
+            held = actual ?? claimed ?? row.level
+        }
         let duration = found.probe?.duration ?? track.durationSeconds
         var kbps: Double?
         if let bytes = found.probe?.byteLength, bytes > 0,
@@ -4144,12 +4968,39 @@ public final class PlayerViewModel {
             parts.append(String(
                 format: L.string("coda.sourcePicker.seconds"), elapsed))
         }
-        let rank = { (level: AlohaExpectedQualityLevel) in
-            AlohaExpectedQualityLevel.allCases.firstIndex(of: level) ?? 0
+        if held.codaRank < row.level.codaRank {
+            parts.removeFirst()
         }
-        if rank(held) < rank(row.level) { parts.removeFirst() }
-        return (found.stream.claimedQuality,
-                parts.joined(separator: " · "), heldTitle)
+        let answer = CustomRowAnswer(
+            claim: found.stream.claimedQuality,
+            detail: parts.joined(separator: " · "),
+            heldTitle: heldTitle, heldLevel: held,
+            byteCount: found.probe?.byteLength.map(Int64.init),
+            resolved: found, at: Date())
+        recordCustomAnswer(row, answer)
+        return (answer.claim, answer.detail, answer.heldTitle)
+    }
+
+    /// Pick a custom row (Coda choose(.custom(pin)) ->
+    /// CustomAudioSource.resolve, DownloadSourceSearch
+    /// .swift:359-379): the address already on record
+    /// while it is fresh, else one request for that pin.
+    /// The pin is recorded as the one playing, so the
+    /// check lands on this row alone.
+    func chooseCustomRow(_ row: CustomSourceRow) {
+        guard let track = currentTrack, !changingQuality else { return }
+        pinCustomRow(row)
+        if let recorded = recordedCustomAnswer(row) {
+            dropPrepared()
+            dropIncoming()
+            let at = currentTime
+            switchStream(to: recorded.resolved,
+                         at: at > 1 ? at : nil, run: playGeneration)
+            Task { await refreshChannelAttempts() }
+            return
+        }
+        chooseChannel(provider: row.provider, level: row.level,
+                      platform: row.platform, lxToken: row.quality)
     }
 
     /// 查询其余 (PlaybackSourcePicker.swift:119-127):
@@ -4178,7 +5029,11 @@ public final class PlayerViewModel {
     func loadPlatformCatalogue() async {
         guard let current = currentTrack else { return }
         var track = current
-        if platformTierTrackID == track.videoId, platformTierLoadDone { return }
+        // Coda reloads on every open
+        // (PlaybackSourcePicker.swift:145-147,605-608):
+        // a cached table never refreshes after login
+        // changes, and a cancelled half-table must not
+        // pin itself as done.
         if platformTierTrackID != track.videoId {
             platformTierTrackID = track.videoId
             platformTierAnswers = []
@@ -4190,7 +5045,9 @@ public final class PlayerViewModel {
         isLoadingPlatformTiers = true
         defer {
             isLoadingPlatformTiers = false
-            if platformTierTrackID == track.videoId { platformTierLoadDone = true }
+            if platformTierTrackID == track.videoId, !Task.isCancelled {
+                platformTierLoadDone = true
+            }
         }
         let attemptsSnapshot = channelAttempts
         // No-ID platforms: companion-match the song into
@@ -4281,7 +5138,8 @@ public final class PlayerViewModel {
         await withTaskGroup(
             of: (Int, String,
                  [(level: AlohaExpectedQualityLevel,
-                   title: String?)]).self
+                   title: String?, restriction: String?,
+                   actualLevel: AlohaExpectedQualityLevel?)]).self
         ) { group in
             for (index, entry) in tableGroups.enumerated() {
                 for provider in entry.providers where provider.hasPrefix("plugin:") {
@@ -4305,7 +5163,10 @@ public final class PlayerViewModel {
                         let levels = await platform.qualityOptionLevels(song: song)
                             .compactMap { option in
                                 AlohaExpectedQualityLevel.claimed(option.quality)
-                                    .map { (level: $0, title: option.title) }
+                                    .map { (level: $0, title: option.title,
+                                            restriction: option.restriction,
+                                            actualLevel: AlohaExpectedQualityLevel
+                                                .claimed(option.actual)) }
                             }
                         return (index, provider, levels)
                     }
@@ -4325,7 +5186,9 @@ public final class PlayerViewModel {
                     let answer = PlatformTierAnswer(
                         provider: provider, platform: entry.platform,
                         songID: entry.songID, level: option.level,
-                        title: option.title)
+                        title: option.title,
+                        restriction: option.restriction,
+                        actualLevel: option.actualLevel)
                     if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
                         platformTierAnswers.append(answer)
                     }
@@ -4345,9 +5208,14 @@ public final class PlayerViewModel {
         // answer lists as its own row; a 320k answer to
         // the higher ask records at 极高 and the hunt
         // continues, never relabelled.
+        // Hires/master asked too: channels answering
+        // master only when asked jymaster otherwise
+        // never list a master row (Coda one-call table
+        // ScriptAudioSource.swift:52-66).
         let tiers: [(AlohaExpectedQualityLevel, MusicQualityPreference)] = [
             (.standard, .standard), (.higher, .higher),
             (.exhigh, .high), (.lossless, .losslessPreferred),
+            (.hires, .hires), (.master, .master),
         ]
         for group in groups where !tableDone.contains("\(group.platform.rawValue)|\(group.songID)") {
             let providers = group.providers.sorted {
@@ -4390,7 +5258,9 @@ public final class PlayerViewModel {
                     // answer satisfies the 无损 ask); an
                     // answer at another tier is recorded
                     // above and the next channel is asked.
-                    if level == asked || (asked == .lossless && (level == .hires || level == .master)) {
+                    if level == asked
+                        || (asked == .lossless && (level == .hires || level == .master))
+                        || (asked == .hires && level == .master) {
                         break
                     }
                 }
@@ -4453,7 +5323,9 @@ public final class PlayerViewModel {
     /// Switch playback to a local copy at the current
     /// position (Coda choose(.downloaded/.cached)).
     func chooseLocal(_ copy: LocalCopy) {
-        guard let track = currentTrack, !isPlayingLocal(copy) else { return }
+        guard let track = currentTrack, !isPlayingLocal(copy),
+              !changingQuality else { return }
+        changingQuality = true
         let at = currentTime
         if copy.isCached, let store = songCache() {
             // storedEntry/retain are actor-isolated on
@@ -4465,19 +5337,25 @@ public final class PlayerViewModel {
                 let lease = await store.retain(entry)
                 guard currentTrack?.videoId == track.videoId,
                       !isPlayingLocal(copy) else {
+                    changingQuality = false
                     try? await store.release(lease)
                     return
                 }
                 dropPrepared(); dropIncoming()
+                changingQuality = false
                 startCachedFile(url: entry.fileURL, lease: lease,
-                                track: track, resumePosition: nil, run: playGeneration)
-                if at > 1 { seek(to: at) }
+                                track: track,
+                                resumePosition: at > 1 ? at : nil,
+                                run: playGeneration)
             }
         } else if let selection = localSelection(for: track) {
             dropPrepared(); dropIncoming()
+            changingQuality = false
             startLocalFile(selection: selection, track: track,
-                           resumePosition: nil, run: playGeneration)
-            if at > 1 { seek(to: at) }
+                           resumePosition: at > 1 ? at : nil,
+                           run: playGeneration)
+        } else {
+            changingQuality = false
         }
     }
 
@@ -4529,19 +5407,28 @@ public final class PlayerViewModel {
         guard let total, total > 0 else { return nil }
         return Int((Double(total) * 8 / duration / 1000).rounded())
     }
-    /// Red warning when the playing file holds less
-    /// than its named tier (Coda currentWarning).
+    /// The tier the playing file's measured bitrate
+    /// allows when it is below the named tier (Coda
+    /// AudioQualityOption.bitrateCeiling, Models
+    /// .swift:801-813, checked :787-790): a "lossless"
+    /// stream averaging 320 kbps is not lossless, and a
+    /// "320k" one averaging 128 kbps is not 320k. A
+    /// lossless claim at or above 360 kbps is not
+    /// second-guessed — a FLAC's resolution needs its
+    /// header, so lossless and Hi-Res are not told apart
+    /// here. Nil when the file holds its tier.
     var currentQualityWarningLevel: AlohaExpectedQualityLevel? {
         guard let level = currentQualityLevel,
-              let kbps = currentMeasuredBitrateKbps else { return nil }
-        let floor: Int
-        switch level {
-        case .standard: floor = 100
-        case .higher: floor = 160
-        case .exhigh: floor = 250
-        case .lossless, .hires, .master, .highest: floor = 500
-        }
-        return kbps < floor ? level : nil
+              let kbps = currentMeasuredBitrateKbps, kbps > 0
+        else { return nil }
+        let lossless = level.codaRank
+            >= AlohaExpectedQualityLevel.lossless.codaRank
+        if lossless, kbps >= 360 { return nil }
+        // AudioQualityCheck.lossyTier (AudioQualityCheck
+        // .swift:10-17).
+        let tier: AlohaExpectedQualityLevel = kbps <= 128
+            ? .standard : kbps <= 192 ? .higher : .exhigh
+        return tier.codaRank < level.codaRank ? tier : nil
     }
 
     /// What a resolve asks for: the active network's
@@ -4590,11 +5477,26 @@ public final class PlayerViewModel {
         // playing (Coda badge reads the served level,
         // PlayerService.swift:2484; Jack 2026-12-21).
         if AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality) == .master {
-            return .master
+            // An LX master token is the token asked, not a
+            // served tier (Coda labelled,
+            // CustomAudioSource.swift:501-513): it is
+            // master only on a high-resolution file.
+            let playingLX = channelAttempts.first {
+                if case .succeeded = $0.outcome { return true }
+                return false
+            }?.provider.hasPrefix("lx:") == true
+            if !playingLX
+                || AlohaExpectedQualityLevel.actual(
+                    format: currentQualityFormat) == .hires
+                || currentQualityFormat == nil {
+                return .master
+            }
         }
+        // Unknown stays unknown (Coda servedQuality nil
+        // -> 未知音质, PlaybackSourcePicker.swift:491);
+        // the slider stop must not pose as served.
         return AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
             ?? AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality)
-            ?? activeExpectedQuality
     }
 
     /// Play the current song at another quality, from the same
@@ -4645,7 +5547,7 @@ public final class PlayerViewModel {
                     currentResolved = ResolvedSource(
                         stream: stream, candidate: resolved.candidate,
                         probe: resolved.probe, untried: resolved.untried,
-                        degraded: resolved.degraded)
+                        degraded: resolved.degraded, attempts: resolved.attempts)
                 }
                 updateNowPlaying()
                 return
@@ -4653,8 +5555,8 @@ public final class PlayerViewModel {
             guard let found, found.stream.url != playingStream.url,
                   !(preference.wantsLossless && !(found.probe?.format.isLossless ?? false)) else {
                 self.flash(found == nil || preference.wantsLossless
-                    ? String(localized: "play.quality.unavailable")
-                    : String(localized: "play.quality.same"))
+                    ? L.string("play.quality.unavailable")
+                    : L.string("play.quality.same"))
                 return
             }
             let at = self.currentTime
@@ -4702,6 +5604,20 @@ public final class PlayerViewModel {
         currentProbe = resolved.probe
         currentResolvedStream = stream
         currentResolved = resolved
+        // Merge the switch's outcomes into the sheet's rows:
+        // a refresh only re-asks one candidate, the other
+        // rows keep their outcomes.
+        for attempt in resolved.attempts {
+            if let index = channelAttempts.firstIndex(where: {
+                $0.provider == attempt.provider && $0.platform == attempt.platform
+                    && $0.songID == attempt.songID
+            }) {
+                channelAttempts[index].outcome = attempt.outcome
+            } else if channelAttempts.isEmpty {
+                channelAttempts = resolved.attempts
+                break
+            }
+        }
         currentDegraded = resolved.degraded
         resolvedChannelLabel = stream.upstream
         currentTime = seconds ?? 0
@@ -4859,7 +5775,7 @@ public final class PlayerViewModel {
     /// Open the full-screen Now Playing view. All four styles
     /// are free (1.0.10: no Pro trial, no counting, no refusal).
     public func openNowPlaying() {
-        presentedStyle = settingsStore?.settings.playerStyle ?? .standard
+        presentedStyle = (settingsStore?.settings.playerStyle ?? .standard).shownNow
         nowPlayingPresented = true
     }
 
@@ -4869,7 +5785,7 @@ public final class PlayerViewModel {
     /// choice waits for the next open.
     public func setPlayerStyle(_ style: PlayerStyle) {
         settingsStore?.settings.playerStyle = style
-        presentedStyle = style
+        presentedStyle = style.shownNow
     }
 
     /// Whether the lyrics toggle shows in Now Playing (Phase 4).
@@ -4928,13 +5844,44 @@ public final class PlayerViewModel {
     /// off there is no tap and nothing is deferred: the song
     /// plays untouched, exactly as before this version.
     private func attachSound(to item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL, run: Int) -> Bool {
+        // Coda's pipeline alignment (Jack 2026-12-23 爆音）:
+        // an 8 s forward buffer (its deck's
+        // `bufferDuration`, `AudioPlaybackDeck.swift:127-128`
+        // configuration `bufferSizeInSeconds: max(bufferDuration, 8)`,
+        // called with 8/16 from `PlayerService.swift:2008`)
+        // instead of AVPlayer's small default, which
+        // underran into audible gaps/pops on lossless
+        // streams; and the load starts muted until playing
+        // (deck `:127-128` + `:219-230`, see
+        // `muteUntilSettled`). Every new-song mount calls
+        // here beside its `replaceCurrentItem`, so this is
+        // the one place both apply; continuity switches
+        // (video, crossfade hand-over) do not call here
+        // and stay unmuted.
+        item.preferredForwardBufferDuration = 8
+        muteUntilSettled(item: item)
         if let old = player.currentItem, old !== item {
             sound.finish(old)
         }
-        guard let tap = sound.playing(item, track: track, duration: duration, url: url) else { return false }
+        // HLS items cannot be tapped for the fluid backdrop;
+        // the cache tee's handle knows where its fetched
+        // parts are (nil when the cache is off / direct).
+        let hlsAnalysis = songCacheHandles[ObjectIdentifier(item)]?.hlsAnalysisSource
+        guard let tap = sound.playing(item, track: track, duration: duration, url: url,
+                                      hlsAnalysis: hlsAnalysis) else { return false }
         Task { [weak self] in
             guard let self else { return }
-            await self.sound.install(tap, on: item, url: url)
+            // Cap the wait: a slow HLS loadTracks must not hold
+            // the song silent; the tap finishes installing
+            // beside playback (Coda starts at 0.3 s buffered,
+            // AudioPlaybackDeck.swift:220-245).
+            let installing = Task { await self.sound.install(tap, on: item, url: url) }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await installing.value }
+                group.addTask { try? await Task.sleep(for: .seconds(2)) }
+                _ = await group.next()
+                group.cancelAll()
+            }
             guard self.playGeneration == run, self.player.currentItem === item, self.isPlaying else { return }
             self.player.play()
         }
@@ -5258,12 +6205,14 @@ public final class PlayerViewModel {
             currentProbe = resolved.probe
             currentResolvedStream = resolved.stream
             currentResolved = resolved
+            if !resolved.attempts.isEmpty { channelAttempts = resolved.attempts }
             currentDegraded = resolved.degraded
             trustedDuration = resolved.probe?.duration ?? track.durationSeconds
         }
         // The tap is already on; this only tells the controller
         // the song is the current one now.
-        _ = sound.playing(handoff.item, track: track, duration: trustedDuration, url: handoff.url)
+        _ = sound.playing(handoff.item, track: track, duration: trustedDuration, url: handoff.url,
+                          hlsAnalysis: songCacheHandles[ObjectIdentifier(handoff.item)]?.hlsAnalysisSource)
         observeItemStatus(handoff.item, run: run)
         currentPlaybackURL = handoff.url
         currentPlaybackHeaders = [:]
@@ -5300,7 +6249,13 @@ public final class PlayerViewModel {
         tailEnd = nil
         if quick { autoMixRamp.cancel() }
         guard let tail else { return }
-        if quick { tail.volume = 1; tail.rate = tail.rate == 0 ? 0 : 1 }
+        // Never pull a fading tail back to full volume: under
+        // AutoMix its volume IS the fade (Coda's cancel stops
+        // the discarded deck, AutoMixDeckTransitionController
+        // .swift:142-176); restoring 1.0 here blasted the old
+        // song back at +12…27 dB until the tap fade caught up
+        // (Jack's popping, 2026-12-22). It fades away from
+        // wherever it is.
         self.tail = nil
         let tap = tailTap
         tailTap = nil
@@ -5327,6 +6282,17 @@ public final class PlayerViewModel {
         prepared = nil
         preparedFor = nil
         preparedOwnStream = nil
+        preparedStartedAt = nil
+    }
+
+    /// A manual switch to the song being prepared waits for
+    /// that preparation instead of starting a second resolve
+    /// of the same song beside it (double budget, double
+    /// probe traffic, slower both).
+    private func awaitPrepared(for trackID: String) async {
+        guard preparedFor == trackID, prepared == nil, preparedOwnStream == nil,
+              let task = prepareTask else { return }
+        await task.value
     }
 
     /// Find the next song's channel during the last seconds of
@@ -5359,16 +6325,40 @@ public final class PlayerViewModel {
         if AlohaAutoMixPreferences.shared.enabled {
             lead = max(lead, max(AlohaAutoMixPreferences.shared.preloadLeadTime, 60) + 12)
         }
-        guard isPlaying, let queue, queue.repeatMode != .one,
-              MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead) else { return }
+        // Coda prefetches the upcoming queue as soon as a song
+        // plays (PlayerService.updatePrefetch :2668-2685,
+        // held while buffering), so a manual switch mid-song
+        // is instant; Yingxia/Aloha only prepared in the last
+        // `lead` seconds, so every early switch resolved from
+        // scratch in silence. Prepare once this song is
+        // sounding and buffered ahead, refresh before the
+        // prepared selection's lifetime runs out.
+        let nearEnd = MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead)
+        let bufferedAhead = player.currentItem?.loadedTimeRanges.last
+            .map { CMTimeGetSeconds($0.timeRangeValue.end) - currentTime } ?? 0
+        let early = currentTime >= 5 && bufferedAhead >= 8
+        guard isPlaying, let queue, queue.repeatMode != .one, nearEnd || early else { return }
         var copy = queue
-        guard let next = copy.next(), preparedFor != next.videoId else { return }
+        guard let next = copy.next() else { return }
+        if preparedFor == next.videoId {
+            // Heat (Jack 2026-12-27): the early prepare used
+            // to expire after 90 s and fully re-resolve the
+            // next song (all-channel race) two or three
+            // times per track. Mid-song the early result
+            // stands; only inside the lead window does an
+            // aged selection refresh once, against address
+            // expiry.
+            if !nearEnd { return }
+            let fresh = preparedStartedAt.map { Date().timeIntervalSince($0) < 90 } ?? false
+            if fresh { return }
+        }
         guard !sleepEndsWithItem, localFileURL(for: next) == nil else { return }
         prepareTask?.cancel()
         prepareTask = nil
         prepared = nil
         preparedOwnStream = nil
         preparedFor = next.videoId
+        preparedStartedAt = Date()
         prepareTask = Task {
             // (1.0.106) A song of the listener's own server or
             // folder: its address there, so a crossfade can reach
@@ -5689,6 +6679,12 @@ public final class PlayerViewModel {
             return
         }
         if queue.repeatMode == .one {
+            // Same track again is a new play in the report
+            // (Coda finish+begin at track end,
+            // PlayerService.swift:2882-2883,2873); without
+            // this, repeat-one merges into one event and
+            // plays undercount.
+            listeningRecorder.finish()
             seek(to: 0)
             player.play()
             isPlaying = true
@@ -5730,7 +6726,11 @@ public final class PlayerViewModel {
         guard !audioSessionConfigured else { return }
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default)
+            // Coda's session (`PlayerService.swift:535-540`):
+            // long-form audio policy, not the default —
+            // the system treats this as long-form playback
+            // for routing/buffering instead of short media.
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
             try session.setActive(true)
             audioSessionConfigured = true
             log("Audio session configured: playback category")
@@ -5803,6 +6803,30 @@ public final class PlayerViewModel {
         )
         if let artwork = artworkCache[track.videoId] {
             info[NowPlayingInfoKey.artwork] = artwork
+        }
+        // Lock-screen animated artwork (Apple MediaPlayer,
+        // iOS 26; "Providing animated artwork for media
+        // items"): MPMediaItemAnimatedArtwork under the key
+        // matching the video's aspect — 1x1 square or 3x4
+        // tall; the system ignores a variant whose key it
+        // does not support, and a square file under the 3x4
+        // key never engages. Our extraction prefers the
+        // square cut (AlohaMotionCover.swift:308), so the
+        // old 3x4-only wiring silently never showed. Local
+        // file only, preview = first frame. iOS 17-25 keep
+        // the static 1024 artwork above.
+        if #available(iOS 26.0, *),
+           // Default matches Settings @AppStorage = true;
+           // bool(forKey:) read false until first toggle,
+           // so the switch showed on while lock stayed off.
+           AlohaMotionCoverSwitch.isEnabled,
+           !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           !UIAccessibility.isReduceMotionEnabled {
+            if let (key, animated) = lockMotionArtwork(for: track),
+               MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+                   .contains(key) {
+                info[key] = animated
+            }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         lastNowPlayingUpdate = Date()
@@ -6492,6 +7516,152 @@ public final class PlayerViewModel {
     /// Fetch the track cover for the Now Playing artwork, in memory
     /// only (see `artworkCache`). A failure only logs — playback and
     /// the rest of the Now Playing info are unaffected.
+    /// 1024px lock-screen artwork (Coda NowPlayingManager.swift:
+    /// 154-168): tap-to-fullscreen presentation needs
+    /// high-resolution art to engage. Known CDNs are asked
+    /// for their 1024 tier (Coda Models.swift:648-693
+    /// resizedImageURL); anything smaller is rendered up to
+    /// a 1024 square so the system still engages.
+    private static func lockScreenArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        let side: CGFloat = 1024
+        let scale = max(side / max(image.size.width, 1),
+                        side / max(image.size.height, 1))
+        let drawn = CGSize(width: image.size.width * scale,
+                           height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(
+            size: CGSize(width: side, height: side), format: format
+        ).image { _ in
+            image.draw(in: CGRect(x: (side - drawn.width) / 2,
+                                  y: (side - drawn.height) / 2,
+                                  width: drawn.width, height: drawn.height))
+        }
+        return MPMediaItemArtwork(
+            boundsSize: CGSize(width: side, height: side)) { _ in rendered }
+    }
+
+    /// Coda resizedImageURL(1024) for the CDNs Aloha covers
+    /// come from; unknown hosts keep their URL (signed
+    /// queries must not be touched) and rely on the render.
+    private static func artwork1024URL(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return url }
+        if c.scheme == "http" { c.scheme = "https" }
+        let host = c.host?.lowercased() ?? ""
+        // QQ tiers (Coda :648-678): smallest tier >= 1024.
+        if host == "y.gtimg.cn" || host.hasSuffix(".qpic.cn") {
+            c.path = c.path.replacingOccurrences(
+                of: #"(T00[12])(?:R\d+x\d+)?(M000)"#,
+                with: "$1R1200x1200$2", options: .regularExpression)
+            return c.url ?? url
+        }
+        if host == "kugou.com" || host.hasSuffix(".kugou.com") {
+            var seg = c.path.components(separatedBy: "/")
+            if seg.count > 3, ["stdmusic", "softhead", "custom"].contains(seg[1]),
+               Int(seg[2]) != nil { seg[2] = "1024"; c.path = seg.joined(separator: "/") }
+            c.path = c.path.replacingOccurrences(of: "{size}", with: "1024")
+            return c.url ?? url
+        }
+        // NetEase imageView param (Coda :686-693), preserving
+        // the rest of the pipeline byte for byte.
+        if host.hasSuffix("music.126.net") || host.hasSuffix("music.127.net") {
+            var items = c.percentEncodedQuery?.components(separatedBy: "&").filter {
+                $0.components(separatedBy: "=").first?.removingPercentEncoding != "param"
+            } ?? []
+            items.append("param=1024y1024")
+            c.percentEncodedQuery = items.joined(separator: "&")
+            return c.url ?? url
+        }
+        // Apple Music mzstatic size token, YouTube thumbs.
+        if host.hasSuffix("mzstatic.com") {
+            c.path = c.path.replacingOccurrences(
+                of: #"\d+x\d+(bb)?\.(jpg|png)"#, with: "1024x1024bb.$2",
+                options: .regularExpression)
+            return c.url ?? url
+        }
+        if host.hasSuffix("googleusercontent.com") {
+            c.path = c.path.replacingOccurrences(
+                of: #"=w\d+-h\d+.*$"#, with: "=w1024-h1024-l90-rj",
+                options: .regularExpression)
+            return c.url ?? url
+        }
+        return url
+    }
+
+    private var lockMotionCache: [String: NSObject] = [:]
+    private var lockMotionKeys: [String: String] = [:]
+    private var lockMotionPreview: [String: UIImage] = [:]
+    private var lockMotionAttempted: Set<String> = []
+
+    @available(iOS 26.0, *)
+    private func lockMotionArtwork(
+        for track: PlaylistTrack
+    ) -> (String, MPMediaItemAnimatedArtwork)? {
+        let baseID = "\(track.artist ?? "")|\(track.album ?? track.title)"
+        // Tall 3x4 cut first: extraction prefers square
+        // for detail, and supplying only 1x1 left the
+        // lock screen on static artwork (Jack #636).
+        // Square cache is interim only; still fetch tall.
+        let tall = AlohaMotionCoverStore.shared.cachedLock(for: track)
+        if tall == nil, lockMotionAttempted.insert(baseID).inserted {
+            Task { [weak self] in
+                let got = await AlohaMotionCoverStore.shared.lockVideo(for: track)
+                // Heat (Jack 2026-12-27): a miss used to clear
+                // the attempt mark and refresh Now Playing,
+                // which re-entered here at once — a busy loop
+                // (negative-cache hit) or unspaced network
+                // retries (unmatched). Keep the mark; only a
+                // landed tall cut needs the refresh.
+                if got != nil { self?.updateNowPlaying() }
+            }
+        }
+        guard let video = tall
+            ?? AlohaMotionCoverStore.shared.cached(for: track) else {
+            return nil
+        }
+        // Cache per cut file, so tall landing replaces
+        // the interim square instead of hitting its entry.
+        let id = baseID + "|" + video.lastPathComponent
+        if let cached = lockMotionCache[id] as? MPMediaItemAnimatedArtwork,
+           let key = lockMotionKeys[id] {
+            return (key, cached)
+        }
+        guard let preview = lockMotionPreview[id] else {
+            if lockMotionAttempted.insert("preview|" + id).inserted {
+                Task { [weak self] in
+                    let gen = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+                    gen.maximumSize = CGSize(width: 768, height: 1024)
+                    if let frame = try? await gen.image(at: .zero).image {
+                        self?.lockMotionPreview[id] = UIImage(cgImage: frame)
+                        self?.updateNowPlaying()
+                    }
+                    // Preview miss keeps its mark too: the
+                    // 30 s safety refresh would otherwise
+                    // re-generate every half minute forever.
+                }
+            }
+            return nil
+        }
+        // Key by the video's own aspect (preview frame):
+        // near-square goes 1x1, tall goes 3x4. artworkID
+        // carries the variant so the system detects a
+        // change of cut for the same album.
+        let aspect = preview.size.height > 0
+            ? preview.size.width / preview.size.height : 1
+        let key = aspect > 0.875
+            ? MPNowPlayingInfoProperty1x1AnimatedArtwork
+            : MPNowPlayingInfoProperty3x4AnimatedArtwork
+        let animated = MPMediaItemAnimatedArtwork(
+            artworkID: id + "|" + key,
+            previewImageRequestHandler: { _ in preview },
+            videoAssetFileURLRequestHandler: { _ in video })
+        lockMotionCache[id] = animated
+        lockMotionKeys[id] = key
+        return (key, animated)
+    }
+
     private func fetchArtwork(for track: PlaylistTrack) {
         if artworkCache[track.videoId] != nil {
             updateNowPlaying()
@@ -6503,8 +7673,10 @@ public final class PlayerViewModel {
         if let local = localCoverURL(for: track),
            let data = try? Data(contentsOf: local),
            let image = UIImage(data: data) {
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            artworkCache[track.videoId] = artwork
+            // Heat audit: 1024 artwork per song was kept
+            // for the whole session; cap the cache.
+            if artworkCache.count >= 8 { artworkCache.removeAll() }
+            artworkCache[track.videoId] = Self.lockScreenArtwork(image)
             if currentTrack?.videoId == track.videoId {
                 updateNowPlaying()
             }
@@ -6512,17 +7684,23 @@ public final class PlayerViewModel {
         }
         guard let url = track.coverURL else { return }
         Task {
-            do {
-                let (data, _) = try await URLSession.shared.data(from: url)
-                guard let image = UIImage(data: data) else { return }
-                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                artworkCache[track.videoId] = artwork
+            // 1024 tier first, original as fallback.
+            for candidate in [Self.artwork1024URL(url), url] {
+                let data: Data?
+                if MusicOwnArtwork.handles(candidate) {
+                    data = await MusicOwnArtwork.data(for: candidate)
+                } else {
+                    data = try? await URLSession.shared.data(from: candidate).0
+                }
+                guard let data, let image = UIImage(data: data) else { continue }
+                if artworkCache.count >= 8 { artworkCache.removeAll() }
+                artworkCache[track.videoId] = Self.lockScreenArtwork(image)
                 if currentTrack?.videoId == track.videoId {
                     updateNowPlaying()
                 }
-            } catch {
-                log("Artwork fetch failed for \(track.videoId): \(error.localizedDescription)")
+                return
             }
+            log("Artwork fetch failed for \(track.videoId)")
         }
     }
 }

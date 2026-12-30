@@ -156,7 +156,8 @@ struct AlohaLXSourcePage: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(current.info.name)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(String(format: L.string("lx.removeConfirmQuestion"), current.info.name),
                             isPresented: $confirmingRemove, titleVisibility: .visible) {
@@ -236,7 +237,8 @@ struct AlohaLXSourcesPageContent: View {
                         }
                         .settingsGlassPage(store: settingsStore)
                         .environment(\.editMode, .constant(.active))
-                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationTitle("")
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         SettingsFormLabel(
@@ -456,8 +458,7 @@ struct AlohaLXSourcesPageContent: View {
     private func latency(_ source: LXSource) -> some View {
         switch store.latencies[source.id] {
         case .measuring:
-            ProgressView()
-                .controlSize(.mini)
+            AlohaLoadingMark(size: 14)
                 .accessibilityLabel(L.string("lx.latency.measuring"))
         case .measured(let milliseconds):
             Text(verbatim: "\(milliseconds) ms")
@@ -548,6 +549,7 @@ struct AlohaLXAddSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "link").foregroundStyle(.secondary)
@@ -564,7 +566,7 @@ struct AlohaLXAddSheet: View {
                                 }
                             }
                             .labelStyle(.iconOnly).buttonBorderShape(.capsule)
-                            .tint(.pink)
+                            .tint(settingsStore.settings.themeAccent)
                         }
                     }
                 } footer: {
@@ -577,7 +579,7 @@ struct AlohaLXAddSheet: View {
                         HStack {
                             Spacer()
                             if isBusy {
-                                ProgressView().controlSize(.small)
+                                AlohaLoadingMark(size: 18)
                             } else {
                                 Text(L.string("lx.add")).fontWeight(.semibold)
                             }
@@ -615,9 +617,16 @@ struct AlohaLXAddSheet: View {
                             .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
+                }
+                .settingsGlassRows(store: settingsStore)
             }
-            .scrollContentBackground(.visible)
-            .navigationTitle(L.string("lx.addPageTitle"))
+            // Theme canvas + glass rows like every
+            // settings page (Jack 2026-12-26); the old
+            // form kept the system grouped ground and a
+            // pink paste button whatever the theme.
+            .settingsGlassPage(store: settingsStore)
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

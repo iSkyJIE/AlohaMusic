@@ -831,8 +831,11 @@ actor JSCSourceRuntime {
     /// The sources a script declared in its `inited` payload:
     /// `{key: {type: 'music', actions: [...], qualitys: [...]}}`.
     /// Only `music` entries with a `musicUrl` action count. A key
-    /// with no `qualitys` list is treated as declaring all four
-    /// tiers (the LX Music default).
+    /// with no `qualitys` list is treated as declaring LX's
+    /// basic four (CustomAudioSource.basicTokens,
+    /// CustomAudioSource.swift:27-28) — never the whole token
+    /// table, or every script would list master/sky rows it
+    /// never declared.
     static func declaredSources(from inited: [String: Any]) -> [LXSourceKey: [LXQuality]] {
         guard let sources = inited["sources"] as? [String: Any] else { return [:] }
         var out: [LXSourceKey: [LXQuality]] = [:]
@@ -843,7 +846,7 @@ actor JSCSourceRuntime {
             let actions = entry["actions"] as? [String] ?? []
             guard actions.contains("musicUrl") else { continue }
             let declared = (entry["qualitys"] as? [String] ?? []).compactMap { LXQuality(rawValue: $0) }
-            out[key] = declared.isEmpty ? Array(LXQuality.allCases) : declared
+            out[key] = declared.isEmpty ? LXQuality.basicTokens : declared
         }
         return out
     }

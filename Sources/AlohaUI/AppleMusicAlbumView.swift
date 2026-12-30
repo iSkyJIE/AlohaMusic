@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // MARK: - Apple Music album page (metadata only, 1.0.9 spec §5)
@@ -22,6 +23,33 @@ struct AppleMusicAlbumView: View {
     @State private var isLoading = false
     @State private var loadFailed = false
     @State private var filter = ""
+    /// 查看歌手 local destination (see
+    /// MusicCollectionView.pushedArtistName).
+    @State private var pushedArtistName: String?
+    /// Measured scroll viewport width; content column
+    /// pinned to it (see body).
+    @State private var pageWidth: CGFloat = 393
+
+    @State private var pageWidthRefreshToken = 0
+
+    /// Rotation/fold settle re-read (Jack 2026-12-25
+    /// 22:24 HST: 旋转后变样、切页才正常): geometry
+    /// fires while window bounds/insets may still be
+    /// the old orientation's and nothing re-reads them
+    /// once settled, so the stored width stuck. Same
+    /// shape as AlohaLandscapeState.refreshSoon.
+    private func refreshPageWidthSoon() {
+        pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+        pageWidthRefreshToken += 1
+        let token = pageWidthRefreshToken
+        for delay in [0.05, 0.45, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard pageWidthRefreshToken == token else { return }
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
+    }
+    @Environment(\.scenePhase) private var scenePhase
     /// 沉浸: Coda album interface (Jack 2026-12-16);
     /// 经典 keeps Yingxia's album page. Metadata only:
     /// the action row shows for the … menu's 查看歌手
@@ -94,11 +122,27 @@ struct AppleMusicAlbumView: View {
                         searchDisabled: isLoading,
                         isSaved: false, canSave: false,
                         canPlay: false,
-                        showsActions: !(metadata.artist ?? "").isEmpty,
-                        accent: .primary
+                        // No play/shuffle/save backend here, so
+                        // no action row; 查看歌手 rides the
+                        // auxiliary-bar … menu (Jack 2026-12-24).
+                        showsActions: false,
+                        shuffleFavoriteActions: true,
+                        motionQuery: AlohaDetailMotionQuery(
+                            kind: .album, title: metadata.title,
+                            track: PlaylistTrack(
+                                videoId: "motion-cover",
+                                title: metadata.title,
+                                artist: metadata.artist,
+                                durationSeconds: nil,
+                                coverURLString: nil, source: nil,
+                                album: metadata.title)),
+                        menuTint: viewModel.settingsStore.settings.themeAccent,
+                        accent: .primary,
+                        pageWidth: min(pageWidth, 1240),
+                        yingxiaCover: true
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
-                            Button { viewModel.artistDestination = artist } label: {
+                            Button { pushedArtistName = artist } label: {
                                 Label(L.string("coda.viewArtist"),
                                       menuIcon: "person.fill")
                             }
@@ -136,7 +180,7 @@ struct AppleMusicAlbumView: View {
                             .lineLimit(2)
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button {
-                                viewModel.artistDestination = artist
+                                pushedArtistName = artist
                             } label: {
                                 Text(detailsText)
                                     .font(.subheadline)
@@ -165,9 +209,9 @@ struct AppleMusicAlbumView: View {
 
             if isLoading, tracks.isEmpty {
                 // Yingxia `MusicCollectionView`
-                // (`MusicView.swift:881`): a bare spinner,
+                // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
                 // full width, 60 above and below — no label.
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {
@@ -266,8 +310,46 @@ struct AppleMusicAlbumView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        .frame(maxWidth: 1240)
-        .frame(maxWidth: .infinity)
+        // Pinned to the measured scroll viewport
+        // (the ScrollView's safe-area width),
+        // capped at Yingxia's 1240. containerRelativeFrame
+        // measured the WINDOW, and maxWidth alone inside
+        // the ScrollView did the same on Duo: the column
+        // centred in the narrower viewport, shifted left
+        // with an empty strip on the right (Jack
+        // 2026-12-25 artist page). The hero cover bleeds
+        // to the window edges by offset only, never by
+        // layout width.
+        .frame(width: min(AlohaDetailPageWidth.clamped(pageWidth), 1240))
+        .frame(maxWidth: .infinity,
+               alignment: pageWidth > 1240 ? .center : .leading)
+        }
+        // 沉浸 album search drawer: open scrolled
+        // past the search row, cover top shifted up
+        // hiding it, pull down to reveal (Jack
+        // 2026-12-25 20:30 HST video).
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+        .scrollClipDisabled()
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
+        .onGeometryChange(for: CGFloat.self) {
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0; refreshPageWidthSoon() }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            refreshPageWidthSoon()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                refreshPageWidthSoon()
+            }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
@@ -279,11 +361,34 @@ struct AppleMusicAlbumView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(artworkURL: metadata.artworkURL, enabled: immersive))
-        .navigationTitle(metadata.title)
+        // Jack 2026-12-26 17:31 HST: every immersive
+        // page uses the Yingxia Discover cover form.
+        .alohaYingxiaDetailCover(
+            coverURL: metadata.artworkURL,
+            motionQuery: immersive ? AlohaDetailMotionQuery(
+                kind: .album, title: metadata.title,
+                track: PlaylistTrack(
+                    videoId: "motion-cover",
+                    title: metadata.title,
+                    artist: metadata.artist,
+                    durationSeconds: nil,
+                    coverURLString: nil, source: nil,
+                    album: metadata.title)) : nil,
+            pageWidth: min(pageWidth, 1240),
+            enabled: immersive)
+        .navigationTitle(immersive ? "" : metadata.title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
+        .navigationDestination(isPresented: Binding(
+            get: { pushedArtistName != nil },
+            set: { if !$0 { pushedArtistName = nil } }
+        )) {
+            if let pushedArtistName {
+                MusicArtistView(name: pushedArtistName, viewModel: viewModel)
+            }
+        }
         .task {
             await loadTracks()
         }

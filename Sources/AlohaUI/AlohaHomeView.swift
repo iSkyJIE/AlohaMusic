@@ -170,10 +170,41 @@ final class AlohaViewModel: ObservableObject {
     /// A collection pushed from "Go to Album" (a track row's
     /// context menu) or an artist page: the root list owns the
     /// navigation destination, any pushed page can set it.
-    @Published var albumDestination: MusicCollection?
+    @Published var albumDestination: MusicCollection? {
+        didSet {
+            // Latch on every set, not only from nil: a
+            // value left over from another tab kept the
+            // old owner, so the showing stack's gate
+            // stayed shut and the tap did nothing.
+            if albumDestination != nil {
+                albumOwnerStackID = activeBrowseStackID
+            }
+        }
+    }
     /// An artist name pushed from "View Artist": the artist page
     /// looks the artist up itself.
-    @Published var artistDestination: String?
+    @Published var artistDestination: String? {
+        didSet {
+            if artistDestination != nil {
+                artistOwnerStackID = activeBrowseStackID
+            }
+        }
+    }
+    /// Which tab stack is showing (the app root keeps this
+    /// current; the plugin has one stack). The global
+    /// destinations below are registered on EVERY tab stack,
+    /// so without an owner every stack presented the same
+    /// detail: tapping another tab in a playlist showed that
+    /// same playlist sliding over itself, tab after tab
+    /// (Jack video 2026-12-25 23:54 HST). A destination
+    /// latches the showing stack as its owner when it is set
+    /// and only that stack presents it; switching tabs shows
+    /// the other tab's own root, switching back finds the
+    /// detail still open in its own stack.
+    var activeBrowseStackID = "plugin"
+    @Published var browseOwnerStackID = "plugin"
+    @Published var albumOwnerStackID = "plugin"
+    @Published var artistOwnerStackID = "plugin"
     /// A browse route pushed from a song menu's 查看专辑/
     /// 查看歌手 row: Coda's menu rows are Buttons calling
     /// `openDestination` (TrackList.swift:600-608), because
@@ -182,11 +213,78 @@ final class AlohaViewModel: ObservableObject {
     /// on 探索 charts (Jack 2026-12-22: 完全没修改过).
     /// Same shape as `albumDestination` above: the stack
     /// roots own the destination, any page can set it.
-    @Published var browseDestination: AlohaBrowseRoute?
+    /// Setting it PUSHES onto a stack (Jack 2026-12-25:
+    /// 该歌手的其他专辑点击无反应): the old single slot
+    /// meant a route set from inside an already-pushed
+    /// album page replaced the slot in place — the
+    /// destination view kept its loaded state, so the
+    /// page visibly did nothing. Each stack level now
+    /// registers the next (alohaBrowseDestinations), so
+    /// album → other album → … pushes and backs one
+    /// level at a time. Assigning nil clears the stack.
+    @Published var browseDestinationStack: [AlohaBrowseRoute] = [] {
+        didSet {
+            if browseDestinationStack.isEmpty {
+                browsePresentedByHost = false
+            }
+        }
+    }
+    /// Value-pushed browse pages currently showing
+    /// （推荐歌单列表 aggregateGrid, category, artist…):
+    /// they are in the NavigationStack path, not in
+    /// browseDestinationStack. A route set from one of
+    /// them （列表里点歌单） must push on top of that
+    /// page; the root-anchored isPresented destination
+    /// instead presents from the stack root and pops
+    /// the list, so back landed on 主页 (Jack
+    /// 2026-12-25: 进入推荐歌单列表再进去歌单，返回
+    /// 被返回主页）. The showing host page registers
+    /// the push itself (nextBrowseLevel from its
+    /// baseline); browsePresentedByHost latches that
+    /// choice at append time so the root destination
+    /// stays out of the way even after the host page
+    /// disappears under the pushed page.
+    var browseValueHostCount = 0
+    @Published var browsePresentedByHost = false
+    var browseDestination: AlohaBrowseRoute? {
+        get { browseDestinationStack.last }
+        set {
+            if let newValue {
+                if browseDestinationStack.isEmpty
+                    || browseOwnerStackID != activeBrowseStackID {
+                    // Fresh push from the showing stack.
+                    // A stack left over under another owner
+                    // (detail open in a tab since left, or
+                    // an owner latched to a stack that
+                    // never presented) must not swallow
+                    // this tap by appending to it: the
+                    // showing stack's gate stayed shut and
+                    // every cover after it was dead too
+                    // (Jack 2026-12-26, 探索/推荐 all
+                    // covers). Same-owner appends (other
+                    // album from inside a detail) keep
+                    // stacking below.
+                    browseOwnerStackID = activeBrowseStackID
+                    browsePresentedByHost = browseValueHostCount > 0
+                    browseDestinationStack = [newValue]
+                    return
+                }
+                guard browseDestinationStack.last != newValue else { return }
+                browseDestinationStack.append(newValue)
+            } else {
+                browseDestinationStack.removeAll()
+            }
+        }
+    }
     /// A track pushed from Now Playing's "more" menu
     /// ("Add to Playlist"): the root view presents the
     /// add-to-playlist sheet for it.
     @Published var addToPlaylistTrack: PlaylistTrack?
+    /// A track whose download source is being picked (Coda
+    /// `DownloadSourceRequest`, DownloadSourcePicker.swift:
+    /// 3-7): the root presents the 选择下载音源 sheet for it,
+    /// whichever page's song menu asked (沉浸 缓存…).
+    @Published var downloadSourceTrack: PlaylistTrack?
     let settingsStore: PluginSettingsStore
     let subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore
@@ -280,7 +378,15 @@ final class AlohaViewModel: ObservableObject {
         self.lyricsStore = lyricsStore
         self.store = PlaylistStore(directory: context.dataDirectory)
         self.favoritesStore = FavoritesStore(directory: context.dataDirectory)
-        self.downloadsStore = DownloadsStore(directory: context.dataDirectory.appendingPathComponent("Downloads"))
+        // Downloads live in `context.downloadsDirectory`
+        // (Documents in the app, the data directory in the
+        // plugin); the old Application Support folder is the
+        // legacy side the store migrates from, once. In the
+        // plugin both are the same folder and the store's
+        // migration is a no-op.
+        self.downloadsStore = DownloadsStore(
+            directory: context.downloadsDirectory,
+            legacyDirectory: context.dataDirectory.appendingPathComponent("Downloads", isDirectory: true))
         // Typed intermediate: the nine-argument init plus a
         // trailing closure in one expression is the same shape
         // that made the compiler give up on `homeSections`
@@ -994,6 +1100,8 @@ struct AlohaRootView: View {
     /// Pushed inside another stack (音乐 folded into 更多）:
     /// no stack of its own (see AlohaHomeView.embedded).
     var embedded = false
+    /// The tab stack this root rides (owner gate above).
+    var browseStackID = "plugin"
     @StateObject private var language = LanguageRefresh()
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @ObservedObject private var orientation = AlohaLandscapeState.shared
@@ -1010,7 +1118,18 @@ struct AlohaRootView: View {
     @State private var qaOwnPage = false
     #endif
 
-    var body: some View {
+    private var duoSizeClasses: DuoSizeClasses {
+        DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
+    }
+
+    private func handleDuoSizeClasses(_ now: DuoSizeClasses) {
+        let horizontalRegular: Bool = now.horizontal == .regular
+        let verticalRegular: Bool = now.vertical == .regular
+        guard horizontalRegular, verticalRegular else { return }
+        DuoOrientationRefresh.refresh()
+    }
+
+    private var rootContent: some View {
         // The language identity lives on the home view only
         // (1.0.10): on the root view it destroyed the whole root
         // (and, before the shared view model, the player) on
@@ -1024,9 +1143,10 @@ struct AlohaRootView: View {
         // question, not a fix in this version.
         Group {
             #if ALOHA_APP
-            AlohaHomeView(viewModel: viewModel, externalPath: homePath, embedded: embedded)
+            AlohaHomeView(viewModel: viewModel, externalPath: homePath, embedded: embedded,
+                          browseStackID: browseStackID)
             #else
-            AlohaHomeView(viewModel: viewModel)
+            AlohaHomeView(viewModel: viewModel, browseStackID: browseStackID)
             #endif
         }
             .id(language.tick)
@@ -1050,7 +1170,7 @@ struct AlohaRootView: View {
             // gear hidden while settings shows
             // (showsSettingsButton: !isShowingSettings,
             // MainWindow.swift:189-191).
-            .overlay {
+            .overlay(alignment: .topTrailing) {
                 AlohaWideTopChrome(expected: coverFlowChrome.current)
             }
             .overlay {
@@ -1059,7 +1179,7 @@ struct AlohaRootView: View {
                     // ZStack form (see app root): ignores
                     // on the stack, never on the bar.
                     ZStack {
-                        Color.clear
+                        Color.clear.allowsHitTesting(false)
                         AlohaLandscapeChromeBar(
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
@@ -1071,16 +1191,19 @@ struct AlohaRootView: View {
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) },
                         currentTab: coverFlowChrome.currentTab,
-                        onSelectTab: { AlohaCoverFlowChrome.shared.requestTab($0) },
-                        // Duo inner landscape: lift clear
-                        // of the Gnoix host main navigation
-                        // bar (Jack 2026-12-21).
-                        bottomClearance: 64,
-                        trailingClearance: 88,
-                        solidBacking: true)
+                        onSelectTab: { AlohaCoverFlowChrome.shared.requestTab($0) })
                         .frame(maxHeight: .infinity, alignment: .bottom)
                     }
-                    .ignoresSafeArea()
+                    // Bottom edge only (Jack 2026-12-25):
+                    // ignoring every edge pushed the bar
+                    // under the Gnoix host navigation rail
+                    // on the leading side after rotation;
+                    // the horizontal safe area is the
+                    // host rail's own inset, whichever
+                    // side it is on. The bottom ignore
+                    // keeps the IPA/Coda position, 12pt
+                    // above the screen edge.
+                    .ignoresSafeArea(edges: .bottom)
                 }
             }
             // 云盘 login gate (IOSMainWindow.swift:
@@ -1115,10 +1238,23 @@ struct AlohaRootView: View {
             // here; an inner duplicate on a pushed page is what
             // made Settings visibly re-evaluate (SettingsView
             // appearance page note).
+            // Plugin root geometry refresh, as the IPA
+            // root has (App/AlohaApp.swift onGeometryChange):
+            // rotation/fold inside the Gnoix host must
+            // re-read landscape/wide state, or the chrome
+            // bar keeps the previous form's cell widths
+            // (Jack 2026-12-25 plugin landscape scramble).
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                orientation.refresh()
+            }
             .tint(viewModel.settingsStore.settings.themeAccent)
             #if !ALOHA_APP
             .alohaResolvedColorScheme(settingsStore: viewModel.settingsStore)
             #endif
+    }
+
+    var body: some View {
+        rootContent
             // (1.0.99) The playlist name prompt (G5, Yingxia
             // `MusicPlaylistPromptHost`, `MusicPlaylistViews.swift:90-142`):
             // asked once here, at the root of the window, whenever a
@@ -1143,6 +1279,9 @@ struct AlohaRootView: View {
                 if MusicOwnQA.page != nil { qaOwnPage = true }
             }
             #endif
+            .sheet(item: $viewModel.downloadSourceTrack) { track in
+                AlohaDownloadSourcePicker(track: track, viewModel: viewModel)
+            }
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 // 沉浸 long-press 收藏… opens Coda's
                 // AddToPlaylistSheet (TrackList.swift:558-561,
@@ -1173,7 +1312,7 @@ struct AlohaRootView: View {
             // (1.0.54) The root `.safeAreaInset` is gone: it never reached the pages'
             // safe area on device (1.0.53's last rows still slid under the bar), so
             // each page now carries its own strip inset (`alohaPlayerInset`, below).
-            .onChange(of: DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)) { now in
+            .onChange(of: duoSizeClasses) { now in
                 // Yingxia RootView #3094 (1.0.16): unfolding Duo
                 // moves the app to the inner display; UIKit can
                 // keep the outer screen's orientation there until
@@ -1188,9 +1327,7 @@ struct AlohaRootView: View {
                 // home screen where the unfold happens — 1.0.15
                 // put the nudge inside the player, so it never
                 // fired at unfold time.
-                if now.horizontal == .regular && now.vertical == .regular {
-                    DuoOrientationRefresh.refresh()
-                }
+                handleDuoSizeClasses(now)
             }
             .onAppear {
                 Task { await viewModel.autoSyncAllIfNeeded() }
@@ -1374,7 +1511,8 @@ private struct AlohaOwnServersView: View {
         }
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .alohaPlayerInset(player: viewModel.player)
-        .navigationTitle(L.string("music.platform.server"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1396,6 +1534,7 @@ private struct AlohaPluginNavigationPage: View {
     @AppStorage("aloha.moreLayout") private var layout = "tiles"
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     @State private var historyCount: Int?
     @State private var showsTabBarEditor = false
 
@@ -1469,7 +1608,8 @@ private struct AlohaPluginNavigationPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .alohaPlayerInset(player: viewModel.player)
-        .navigationTitle(L.string("nav.more"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -1584,10 +1724,13 @@ private struct AlohaPluginNavigationPage: View {
     private func glyph(_ tab: AlohaMainTab, size: CGFloat, symbolSize: CGFloat,
                        alignment: Alignment = .center) -> some View {
         let tint = tab.glyphTint(viewModel.settingsStore.settings)
+        // The glyph picked in Edit Tab Bar > Icons
+        // (Yingxia MoreView.swift:352-355,444-447, #5525),
+        // as the app More page draws it.
         if iconStyle == .kubai {
-            GlyphTile(symbol: tab.kubai, tint: tint, size: size)
+            GlyphTile(symbol: tab.tileGlyph(in: TabIconChoices(stored: storedIcons)), tint: tint, size: size)
         } else {
-            SectionGlyph(icon: tab.symbol, tint: tint, size: symbolSize)
+            SectionGlyph(icon: tab.symbol(in: TabIconChoices(stored: storedIcons)), tint: tint, size: symbolSize)
                 .frame(width: size, height: size, alignment: alignment)
         }
     }
@@ -1745,6 +1888,9 @@ struct AlohaHomeView: View {
     /// open. Embedded, the content rides More's stack and
     /// `externalPath` is More's path.
     var embedded = false
+    /// The tab stack this page rides (owner gate on
+    /// AlohaViewModel); the plugin's one stack is "plugin".
+    var browseStackID = "plugin"
     /// Plugin stack path lives in a shared store, not page
     /// @State: the host rebuilds the root view on rotation,
     /// and a page-owned path took every pushed subpage
@@ -1896,10 +2042,11 @@ struct AlohaHomeView: View {
         )
     }
 
-    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil, embedded: Bool = false) {
+    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil, embedded: Bool = false, browseStackID: String = "plugin") {
         self.viewModel = viewModel
         self.externalPath = externalPath
         self.embedded = embedded
+        self.browseStackID = browseStackID
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
@@ -2020,7 +2167,10 @@ struct AlohaHomeView: View {
             // Clearing the field swaps the shelves back in.
             Group {
                 if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !hasActiveSource {
+                   !hasActiveSource, miniBarStyle == .coda {
+                    // Immersive only: default falls through
+                    // to the Yingxia empty state below
+                    // (App/MusicView.swift:520-525).
                     noContentPage
                 } else if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ScrollView {
@@ -2109,9 +2259,9 @@ struct AlohaHomeView: View {
             // menu-pushed browseDestination alike; the plugin
             // form avoids a second registration in its stack.
             #if ALOHA_APP
-            .alohaBrowseDestinations(viewModel: viewModel)
+            .alohaBrowseDestinations(viewModel: viewModel, stackID: browseStackID)
             #else
-            .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
+            .alohaBrowseDestinationsInPlugin(viewModel: viewModel, stackID: browseStackID)
             #endif
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             #if !ALOHA_APP
@@ -2252,7 +2402,8 @@ struct AlohaHomeView: View {
                 }
             }
             #endif
-            .navigationTitle(L.string("plugin.title"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             // The search field floats as a glass capsule under
             // the navigation bar while the page scrolls (Yingxia
             // `catalogSearchable`, App/GlassKit.swift: `placement:
@@ -2329,8 +2480,14 @@ struct AlohaHomeView: View {
                     .accessibilityLabel(L.string("nav.more"))
                 }
                 #endif
-                ToolbarItem(placement: .primaryAction) {
-                    styleMenu
+                // Default has no style menu button
+                // (Yingxia App/MusicView.swift:202-215:
+                // import + settings only; player style
+                // is a Music Settings row).
+                if miniBarStyle == .coda {
+                    ToolbarItem(placement: .primaryAction) {
+                        styleMenu
+                    }
                 }
                 // (1.0.110) Import Playlist in the bar, always
                 // (Jack 2026-12-10 23:14 HST: the side bar was
@@ -2403,16 +2560,22 @@ struct AlohaHomeView: View {
             // page) can set them through the shared view model
             // and the stack pushes the page.
             .navigationDestination(isPresented: Binding(
-                get: { viewModel.albumDestination != nil },
-                set: { if !$0 { viewModel.albumDestination = nil } }
+                get: { viewModel.albumDestination != nil
+                    && viewModel.albumOwnerStackID == browseStackID },
+                set: { if !$0, viewModel.albumOwnerStackID == browseStackID {
+                    viewModel.albumDestination = nil
+                } }
             )) {
                 if let collection = viewModel.albumDestination {
                     MusicCollectionView(collection: collection, viewModel: viewModel)
                 }
             }
             .navigationDestination(isPresented: Binding(
-                get: { viewModel.artistDestination != nil },
-                set: { if !$0 { viewModel.artistDestination = nil } }
+                get: { viewModel.artistDestination != nil
+                    && viewModel.artistOwnerStackID == browseStackID },
+                set: { if !$0, viewModel.artistOwnerStackID == browseStackID {
+                    viewModel.artistDestination = nil
+                } }
             )) {
                 if let name = viewModel.artistDestination {
                     MusicArtistView(name: name, viewModel: viewModel)
@@ -2446,7 +2609,7 @@ struct AlohaHomeView: View {
     /// happens in the player when Now Playing opens, never here.
     private var styleMenu: some View {
         Menu {
-            ForEach(PlayerStyle.allCases, id: \.self) { style in
+            ForEach(PlayerStyle.offeredNow, id: \.self) { style in
                 Button {
                     viewModel.player.setPlayerStyle(style)
                 } label: {
@@ -3241,20 +3404,19 @@ struct AlohaHomeView: View {
                 } label: {
                     MusicTrackRow(track: track, viewModel: viewModel,
                                   showsFavoriteMark: false,
-                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId })
+                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                                  liftCoverSource: miniBarStyle == .coda)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    TrackRowMenu(
-                        viewModel: viewModel,
-                        track: track,
-                        play: { viewModel.playHistoryEntry(entry) },
-                        removeFromHistory: {
-                            Task { await viewModel.deleteHistoryEntry(entry) }
-                        }
-                    )
-                }
+                .alohaTrackRowMenu(TrackRowMenu(
+                    viewModel: viewModel,
+                    track: track,
+                    play: { viewModel.playHistoryEntry(entry) },
+                    removeFromHistory: {
+                        Task { await viewModel.deleteHistoryEntry(entry) }
+                    }
+                )) { viewModel.playHistoryEntry(entry) }
                 MusicRowHeart(track: track, viewModel: viewModel)
             }
         }
@@ -3446,6 +3608,25 @@ struct MyPlaylistsView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var immersive: Bool { miniBarStyle == .coda }
+    /// Merge (Jack 2026-12-22): signed-in platforms' own
+    /// playlists join the local ones, deduped by title; a
+    /// platform card opens that platform's playlist page.
+    /// The liked list is not here — it is 我喜欢的歌曲.
+    @State private var platformFavorites = AlohaPlatformFavorites()
+    @State private var loadingPlatforms = false
+    @State private var loadedOnce = false
+    @State private var selectedPlatformPlaylist: AlohaLibraryEntry?
+
+    private var platformPlaylists: [AlohaLibraryEntry] {
+        let localKeys = Set(viewModel.playlists.flatMap {
+            [AlohaPlatformFavoritesLoader.titleKey($0.title),
+             AlohaPlatformFavoritesLoader.titleKey($0.displayTitle)]
+        })
+        return platformFavorites.ownPlaylists.filter {
+            !localKeys.contains(
+                AlohaPlatformFavoritesLoader.titleKey($0.playlist.title))
+        }
+    }
 
     /// Coda `CardGrid` compact rule (`Cards.swift:146-159`).
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -3472,7 +3653,11 @@ struct MyPlaylistsView: View {
                 .fixedSize()
                 .padding(.horizontal, 20)
 
-                if viewModel.playlists.isEmpty {
+                if viewModel.playlists.isEmpty && platformPlaylists.isEmpty {
+                    if loadingPlatforms || !loadedOnce {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                    } else {
                     // Yingxia `EmptyResults`
                     // (App/StateViews.swift:48-105, 172-198):
                     // the 76pt glass disc, the 20pt semibold
@@ -3498,6 +3683,7 @@ struct MyPlaylistsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
                     .padding(.horizontal, 16)
+                    }
                 } else {
                     // Coda `CardGrid` (`Cards.swift:151-165`)
                     // inside the library section page's
@@ -3595,9 +3781,19 @@ struct MyPlaylistsView: View {
                                 }
                             }
                         }
+                        ForEach(platformPlaylists) { entry in
+                            Button {
+                                selectedPlatformPlaylist = entry
+                            } label: {
+                                PlatformPlaylistGridCard(entry: entry,
+                                                         width: gridCardWidth)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, 20)
                 }
+                failureRows
             }
             .padding(.top, 16)
             .padding(.bottom, 8)
@@ -3614,27 +3810,45 @@ struct MyPlaylistsView: View {
                     title: playlist.displayTitle,
                     subtitle: String(format: L.string("home.tracksCount"),
                                      playlist.tracks.count))
+            } + platformPlaylists.map { entry in
+                AlohaCoverFlowItem(
+                    id: "platform-playlist:" + entry.id,
+                    coverURL: entry.playlist.coverURL,
+                    title: entry.playlist.title,
+                    subtitle: String(format: L.string("home.tracksCount"),
+                                     entry.playlist.trackCount))
             },
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .collections,
             isDetail: true, allowsEmpty: true,
             onPlay: { index in
-                guard viewModel.playlists.indices.contains(index) else { return }
-                let playlist = viewModel.playlists[index]
-                viewModel.player.play(playlist: playlist, at: 0,
-                                      savedPlaylist: playlist)
+                if viewModel.playlists.indices.contains(index) {
+                    let playlist = viewModel.playlists[index]
+                    viewModel.player.play(playlist: playlist, at: 0,
+                                          savedPlaylist: playlist)
+                } else if platformPlaylists.indices.contains(
+                            index - viewModel.playlists.count) {
+                    selectedPlatformPlaylist =
+                        platformPlaylists[index - viewModel.playlists.count]
+                }
             },
             onOpen: { index in
-                guard viewModel.playlists.indices.contains(index) else { return }
-                let playlist = viewModel.playlists[index]
-                if let path {
-                    path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
-                } else {
-                    selectedPlaylist = playlist
+                if viewModel.playlists.indices.contains(index) {
+                    let playlist = viewModel.playlists[index]
+                    if let path {
+                        path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
+                    } else {
+                        selectedPlaylist = playlist
+                    }
+                } else if platformPlaylists.indices.contains(
+                            index - viewModel.playlists.count) {
+                    selectedPlatformPlaylist =
+                        platformPlaylists[index - viewModel.playlists.count]
                 }
             })
-        .navigationTitle(L.string("home.myPlaylists"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .navigationDestination(isPresented: Binding(
@@ -3645,7 +3859,115 @@ struct MyPlaylistsView: View {
                 TrackListView(playlist: playlist, viewModel: viewModel)
             }
         }
+        .navigationDestination(isPresented: Binding(
+            get: { selectedPlatformPlaylist != nil },
+            set: { if !$0 { selectedPlatformPlaylist = nil } }
+        )) {
+            if let entry = selectedPlatformPlaylist {
+                AlohaPluginPlaylistView(playlist: entry.playlist,
+                                        platform: entry.platform,
+                                        viewModel: viewModel, current: .collections)
+            }
+        }
+        .refreshable { await loadPlatforms() }
+        .task(id: AlohaPlatformFavoritesLoader.taskID) {
+            await loadPlatforms()
+        }
         .alohaHomeDestinations(viewModel: viewModel, path: path)
+    }
+
+    @ViewBuilder
+    private var failureRows: some View {
+        ForEach(platformFavorites.failures, id: \.platform.provider) { failure in
+            HStack(spacing: 8) {
+                AlohaPlatformMark(provider: failure.platform.provider,
+                                  glyph: failure.platform.descriptor.glyph,
+                                  shortName: failure.platform.descriptor.shortName,
+                                  name: failure.platform.descriptor.name, size: 20)
+                    .foregroundStyle(.secondary)
+                Text(failure.message).lineLimit(2).foregroundStyle(.secondary)
+                Button(L.string("coda.retry")) {
+                    Task { await loadPlatforms() }
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func loadPlatforms() async {
+        loadingPlatforms = true
+        platformFavorites = await AlohaPlatformFavoritesLoader.load()
+        loadingPlatforms = false
+        loadedOnce = true
+    }
+}
+
+/// A signed-in platform's own playlist card, the local
+/// grid card's shape (`MyPlaylistGridCard` metrics).
+private struct PlatformPlaylistGridCard: View {
+    let entry: AlohaLibraryEntry
+    var width: CGFloat?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    GeometryReader { proxy in
+                        if let cover = entry.playlist.coverURL {
+                            CachedCoverImage(url: cover) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Color.secondary.opacity(0.2)
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.width)
+                            .clipped()
+                        } else {
+                            Image(systemName: "music.note.list")
+                                .font(.title)
+                                .foregroundStyle(.secondary)
+                                .frame(width: proxy.size.width, height: proxy.size.width)
+                                .background(Color.secondary.opacity(0.2))
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .overlay(alignment: .topLeading) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle")
+                        Text(String(format: L.string("coda.library.trackBadge"),
+                                    entry.playlist.trackCount))
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.45), in: Capsule())
+                    .padding(8)
+                }
+            Text(AlohaContentText.display(entry.playlist.title))
+                .font(.body.weight(.medium))
+                .lineLimit(2, reservesSpace: true)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(entry.platform.descriptor.name)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -3716,7 +4038,7 @@ private struct MyPlaylistGridCard: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if refreshing {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                             .padding(8)
                     }
                 }
@@ -3913,12 +4235,15 @@ struct HistoryAllView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: entries.compactMap(\.track).first?.coverURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: entries.compactMap(\.track).first?.coverURL,
+            enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
         // the page is titled "Recently Played", the same as the home
         // section — not "全部最近播放".
-        .navigationTitle(L.string("history.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPhoneCoverFlow(
             title: L.string("history.title"),
@@ -4079,23 +4404,22 @@ struct HistoryAllView: View {
                     } label: {
                         MusicTrackRow(track: track, viewModel: viewModel,
                                       showsFavoriteMark: false,
-                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId })
+                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                                      liftCoverSource: miniBarStyle == .coda)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .contextMenu {
-                        TrackRowMenu(
-                            viewModel: viewModel,
-                            track: track,
-                            play: { viewModel.playHistoryEntry(entry) },
-                            removeFromHistory: {
-                                Task {
-                                    await viewModel.deleteHistoryEntry(entry)
-                                    entries = await viewModel.loadAllHistory()
-                                }
+                    .alohaTrackRowMenu(TrackRowMenu(
+                        viewModel: viewModel,
+                        track: track,
+                        play: { viewModel.playHistoryEntry(entry) },
+                        removeFromHistory: {
+                            Task {
+                                await viewModel.deleteHistoryEntry(entry)
+                                entries = await viewModel.loadAllHistory()
                             }
-                        )
-                    }
+                        }
+                    )) { viewModel.playHistoryEntry(entry) }
                     MusicRowHeart(track: track, viewModel: viewModel)
                 }
                 }
@@ -4256,7 +4580,8 @@ struct HistoryAllView: View {
             leadingAccessibilityLabel: L.string("collection.shuffle"),
             leadingDisabled: displayedTracks.isEmpty,
             onLeading: { playShuffledDisplayed() },
-            accent: .primary
+            accent: .primary,
+            yingxiaCover: true
         ) {
             AlohaCollectionSortMenu(sort: $sortOrder)
             if !entries.isEmpty {
@@ -4416,26 +4741,32 @@ struct HistoryAllView: View {
                               showsFavoriteMark: false,
                               downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
                               codaDetail: true,
-                              codaDivider: !isLast)
+                              codaDivider: !isLast,
+                              // Coda local recents mark
+                              // each song's platform
+                              // (LibraryPages.swift:55-61,105).
+                              codaPlatformMark: true)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu {
-                TrackRowMenu(
-                    viewModel: viewModel,
-                    track: track,
-                    play: {
-                        if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
-                            playDisplayed(from: start)
-                        }
-                    },
-                    removeFromHistory: {
-                        Task {
-                            await viewModel.deleteHistoryEntry(entry)
-                            entries = await viewModel.loadAllHistory()
-                        }
+            .alohaTrackRowMenu(TrackRowMenu(
+                viewModel: viewModel,
+                track: track,
+                play: {
+                    if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
+                        playDisplayed(from: start)
                     }
-                )
+                },
+                removeFromHistory: {
+                    Task {
+                        await viewModel.deleteHistoryEntry(entry)
+                        entries = await viewModel.loadAllHistory()
+                    }
+                }
+            )) {
+                if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
+                    playDisplayed(from: start)
+                }
             }
         }
     }
@@ -4464,7 +4795,7 @@ private struct RowActivityMark: View {
     var body: some View {
         Group {
             if player.isResolving {
-                ProgressView()
+                AlohaLoadingMark(size: 20, color: accent)
             } else if player.isPlaying {
                 Image(systemName: "waveform")
                     .foregroundStyle(accent)
@@ -4505,6 +4836,14 @@ private struct RowDownloadMark: View {
     }
 }
 
+private extension View {
+    func alohaTrackRowMenu(_ menu: TrackRowMenu,
+                           primary: @escaping () -> Void) -> some View {
+        alohaSongMenu(spec: menu.songMenuSpec, primary: primary,
+                      fallback: menu.fallbackMenu)
+    }
+}
+
 /// Yingxia `MusicTrackRow`'s context menu
 /// (App/MusicView.swift:536-556), in its order: like, play next,
 /// add to up next, add to playlist, go to artist, go to album,
@@ -4522,6 +4861,18 @@ private struct TrackRowMenu: View {
     var removeFromHistory: (() -> Void)?
     var removeFromPlaylist: (() -> Void)?
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+
+    /// Apple preview-card spec in 沉浸, nil in 默认
+    /// (Yingxia menu as fallback, Jack 2026-12-24).
+    var songMenuSpec: AlohaSongMenuSpec? {
+        miniBarStyle == .coda
+            ? AlohaHostSongMenu(track: track, viewModel: viewModel,
+                                play: play,
+                                removeFromHistory: removeFromHistory,
+                                removeFromPlaylist: removeFromPlaylist).spec
+            : nil
+    }
+    var fallbackMenu: AnyView { AnyView(yingxiaMenu) }
 
     var body: some View {
         // 沉浸: the Coda song menu, removes in Coda's
@@ -4769,9 +5120,12 @@ struct TrackListView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: currentPlaylist.tracks.first?.coverURL, enabled: immersive))
-        .navigationTitle(AlohaContentText.display(currentPlaylist.displayTitle))
+        .alohaYingxiaDetailCover(
+            coverURL: currentPlaylist.tracks.first?.coverURL,
+            enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -5203,15 +5557,17 @@ struct TrackListView: View {
                     playShown(track)
                 }
                     .contentShape(Rectangle())
-                    .contextMenu {
-                        TrackRowMenu(
-                            viewModel: viewModel,
-                            track: track,
-                            play: { playShown(track) },
-                            removeFromPlaylist: {
-                                Task { await viewModel.removeTrack(track, from: currentPlaylist) }
-                            }
-                        )
+                    .alohaTrackRowMenu(TrackRowMenu(
+                        viewModel: viewModel,
+                        track: track,
+                        play: { playShown(track) },
+                        removeFromPlaylist: {
+                            Task { await viewModel.removeTrack(track, from: currentPlaylist) }
+                        }
+                    )) {
+                        // The row Button picks while picking;
+                        // the overlay forwards the same tap.
+                        if picker.active { picker.toggle(track) } else { playShown(track) }
                     }
             }
             // (1.0.47) Yingxia's row rhythm
@@ -5339,14 +5695,15 @@ struct TrackListView: View {
                         playShown(first)
                     }
                 },
+                shuffleFavoriteActions: true,
+                canShuffle: !orderedTracks.isEmpty,
+                onShuffle: { playShuffledShown() },
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
-                accent: .primary
+                menuTint: viewModel.settingsStore.settings.themeAccent,
+                accent: .primary,
+                yingxiaCover: true
             ) {
-                Button { playShuffledShown() } label: {
-                    Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-                }
-                .disabled(orderedTracks.isEmpty)
                 Button(L.string("coda.renamePlaylist")) {
                     viewModel.playlistPrompt =
                         MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
@@ -5443,9 +5800,11 @@ extension View {
 /// - `.coda`: portrait Coda's mini-player capsule above
 ///   the tab bar (GlassTabBar.swift:226-340 legacyOverlay;
 ///   Theme.Layout.FloatingChrome horizontalMargin 12,
-///   barSpacing 8, miniPlayerHeight 52), only while a
-///   track plays (Jack 2026-12-13: 竖屏未在播放不显示
-///   迷你条，横屏除外), landscape
+///   barSpacing 8, miniPlayerHeight 52), always up —
+///   no track shows 未在播放 / Aloha (Coda
+///   GlassTabBar.swift:307,314; Jack 2026-12-27
+///   沉浸就是按 Coda, superseding the 2026-12-13
+///   portrait hide rule), landscape
 ///   (window orientation, `AlohaLandscapeState`) the
 ///   chrome bar instead of the capsule/panel, always up
 ///   like Coda's window bar (IOSMainWindow.swift:
@@ -5518,7 +5877,11 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     /// (compact); before that there is no way to hide the
     /// slot, so pages show the floating strip themselves.
     private var classicAccessoryUsed: Bool {
-        guard miniBarStyle != .coda, classicAccessoryAtRoot, compact else { return false }
+        // batchID: rail portrait carries the strip in
+        // the page inset; the accessory slot clips it
+        // under the vertical bar.
+        guard miniBarStyle != .coda, classicAccessoryAtRoot, compact,
+              !orientation.isRailPortrait else { return false }
         if #available(iOS 26.1, *) { return true }
         return false
     }
@@ -5575,19 +5938,35 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                           #available(iOS 26.0, *) {
                     // App root: iOS 26 tabViewBottomAccessory
                     // (Coda IOSMainWindow.swift:1815-1870)
-                    // owns portrait mini bar size/place.
+                    // owns portrait mini bar size/place,
+                    // rail portrait included — the slot's
+                    // system length is Coda's length; the
+                    // page-inset capsule below ran full
+                    // width (Jack 2026-12-27).
                     EmptyView()
-                } else if miniBarStyle == .coda,
-                          player.currentTrack != nil {
-                    // Portrait Coda capsule, only while a
-                    // track plays — no 未在播放 bar when
-                    // idle (Jack 2026-12-13; landscape
-                    // above keeps the chrome bar always).
+                } else if miniBarStyle == .coda {
+                    // Portrait Coda capsule, always up:
+                    // idle shows 未在播放 / Aloha (Coda
+                    // GlassTabBar.swift:307,314; Jack
+                    // 2026-12-27 沉浸就是按 Coda).
                     VStack(spacing: 0) {
                         Color.clear.frame(height: contentGap)
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
-                            .padding(.horizontal, 12)
+                            // Duo outer portrait (rail form):
+                            // the page-inset capsule aligns
+                            // with the content column (Coda
+                            // PhonePageLayout contentInset
+                            // 20, GlassTabBar.swift:30-38),
+                            // not the legacy overlay's 12
+                            // (Theme.swift:157) — at 12 it
+                            // ran past the content edge on
+                            // the left and up against the
+                            // vertical rail on the right
+                            // (Jack 2026-12-27). Other forms
+                            // keep 12.
+                            .padding(.horizontal,
+                                     orientation.isRailPortrait ? 20 : 12)
                             .padding(.bottom, 8)
                     }
                 } else if classicAccessoryUsed {
@@ -6155,6 +6534,22 @@ struct PlayerBar: View {
     /// kept, no Stop); phone inline stays play-only
     /// (Yingxia App/MusicMiniPlayer.swift:79-83).
     var showsInlineTransport = false
+    /// Copied navigation-title ink in the system
+    /// accessory (Jack 2026-12-26 16:21); nil — the
+    /// floating form — follows the scheme as before.
+    var ink: Color? = nil
+    /// Detail cover verdict (Jack 2026-12-26 16:45):
+    /// the floating strip takes the Yingxia on-demand
+    /// scheme while a detail shows, as the accessory
+    /// form does through the ink sync; nil off
+    /// detail, scheme as before.
+    @ObservedObject private var detailVerdict =
+        AlohaDetailSchemeVerdict.shared
+    @Environment(\.colorScheme) private var scheme
+    private var resolvedInk: Color? {
+        detailVerdict.isDark.map { $0 ? .white : .black }
+            ?? ink
+    }
     private var floating: Bool { !inline && !inAccessory }
     private var coverSize: CGFloat { inline ? 28 : 34 }
     /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
@@ -6212,6 +6607,7 @@ struct PlayerBar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(resolvedInk ?? .primary)
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
                         // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:58-59`): plain
@@ -6230,7 +6626,7 @@ struct PlayerBar: View {
                         // (App/MusicMiniPlayer.swift:60-62).
                         Text(AlohaContentText.display(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist")))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(resolvedInk.map { $0.opacity(0.6) } ?? .secondary)
                             .lineLimit(1)
                     }
                 }
@@ -6270,6 +6666,7 @@ struct PlayerBar: View {
                     .accessibilityLabel(L.string("player.retry"))
                 } else if player.isResolving, !player.isPlaying {
                     ProgressView()
+                        .tint(resolvedInk ?? .primary)
                         .frame(width: 36, height: 36)
                 } else {
                     Button {
@@ -6313,6 +6710,7 @@ struct PlayerBar: View {
                 }
             }
             .font(.title3)
+            .foregroundStyle(resolvedInk ?? .primary)
         }
         // Yingxia App/MusicMiniPlayer.swift:87-91: 14pt in,
         // trailing 4 inline / 8 floating, full height of
@@ -6385,6 +6783,10 @@ struct PlayerBar: View {
         // Yingxia: the gutter/bottom space is outside the
         // strip's tap/swipe/menu area.
         .modifier(PlayerBarOuterPadding(floating: floating))
+        .environment(\.colorScheme,
+                     detailVerdict.isDark.map {
+                         $0 ? ColorScheme.dark : .light
+                     } ?? scheme)
     }
 }
 

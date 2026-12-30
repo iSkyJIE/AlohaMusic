@@ -66,6 +66,7 @@ struct LyricsPickerView: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 Section {
                     Button {
                         cancelRequests()
@@ -92,7 +93,7 @@ struct LyricsPickerView: View {
                 }
                 Section {
                     if searching {
-                        ProgressView(L.string("lyrics.loadingShort"))
+                        HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("lyrics.loadingShort")) }
                             .accessibilityIdentifier("music.lyricsPicker.searching")
                     } else if searchFailed {
                         VStack(alignment: .leading, spacing: 8) {
@@ -141,10 +142,17 @@ struct LyricsPickerView: View {
                         Text(L.string("lyrics.choose.pickNote"))
                     }
                 }
+                }
+                .settingsGlassRows(store: store.settingsStore)
             }
+            // Whole page in the colour theme (Jack
+            // 2026-12-24): glass rows on the theme canvas
+            // + glow, theme accent tint.
+            .settingsGlassPage(store: store.settingsStore)
             // Keep text editing out of the native List row's button event handling.
             .safeAreaInset(edge: .top, spacing: 0) { searchControls }
-            .navigationTitle(L.string("lyrics.choose.title"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -211,7 +219,23 @@ struct LyricsPickerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.background)
+        // No canvas of its own (Jack 2026-12-24): the
+        // page already paints the theme canvas + glow
+        // full-bleed (`settingsGlassPage`); painting
+        // `ThemeCanvas` again here squeezed the whole
+        // page gradient into this strip and stopped at
+        // the safe-area trailing edge — the solid
+        // yellow block. Frosted material + the cards'
+        // white veil instead: the page canvas shows
+        // through tinted, rows scrolling under blur
+        // out, and the backing runs under the Duo
+        // status column to the sheet edge like the
+        // canvas does.
+        .background {
+            Rectangle().fill(.ultraThinMaterial)
+                .overlay { SettingsGlassRowView(onGlow: true) }
+                .ignoresSafeArea(edges: .horizontal)
+        }
     }
 
     /// Only user edits invalidate results; changing the initial
@@ -256,7 +280,7 @@ struct LyricsPickerView: View {
                 }
             }
             if let entryID, loading == entryID {
-                ProgressView().controlSize(.small)
+                AlohaLoadingMark(size: 18)
                     .accessibilityIdentifier("music.lyricsPicker.loading")
                     .frame(width: 22)
             } else {

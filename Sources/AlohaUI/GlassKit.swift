@@ -317,6 +317,11 @@ struct GlassChipStyle: ButtonStyle {
             .glassSurface(selected ? .regular.tint(tint).interactive() : .regular.interactive(), in: Capsule())
             .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
+            // Press/release animate at once: without an
+            // explicit animation the pressed dim held,
+            // then snapped back on release — buttons
+            // looked stuck for a beat (Jack 2026-12-25).
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -389,6 +394,10 @@ struct GlassButtonStyle: ButtonStyle {
             .glassSurface(prominent ? .regular.tint(tint).interactive() : .regular.interactive(), in: Capsule())
             .contentShape(Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.38)
+            // Press/release animate at once (see
+            // GlassChipStyle): no held dim, no snap-back
+            // pause on release (Jack 2026-12-25).
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

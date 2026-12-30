@@ -92,6 +92,43 @@ struct LXMusicProvider: MusicStreamProvider {
             upstream: "lx:\(source.info.name)")
     }
 
+    /// Ask the script for one exact declared token — the
+    /// 音源优选 row's pin (Coda ask(pin),
+    /// DownloadSourceSearch.swift:323-347): the script is
+    /// asked in its own word, never a preference's nearest
+    /// tier. The claim is the token asked, so the playing
+    /// row's check can name it exactly.
+    func resolveExactLXToken(
+        _ token: LXQuality, songID: String,
+        platform: MusicPlatform, track: PlaylistTrack?
+    ) async throws -> ResolvedSourceStream {
+        guard let lxKey = LXSourceKey.key(for: platform) else {
+            throw SourceError.noResource
+        }
+        let track = track ?? PlaylistTrack(
+            videoId: songID, title: "", source: platformSource(platform))
+        let musicInfo = LXMusicInfo.build(track: track, platform: platform)
+        let start = Date()
+        let urlString: String
+        do {
+            urlString = try await runtime.musicUrl(
+                source: source, key: lxKey, quality: token,
+                musicInfo: musicInfo)
+        } catch is CancellationError {
+            if Date().timeIntervalSince(start) >= LXMusicProvider.slowAnswer {
+                throw SourceError.timeout
+            }
+            throw SourceError.cancelled
+        }
+        guard let url = playableURL(urlString) else {
+            throw SourceError.noResource
+        }
+        return ResolvedSourceStream(
+            url: url,
+            claimedQuality: token.rawValue,
+            upstream: "lx:\(source.info.name)")
+    }
+
     /// The `PlaylistSource` a platform maps to, for the fallback
     /// track built when the resolver has no track object.
     private func platformSource(_ platform: MusicPlatform) -> PlaylistSource? {

@@ -75,6 +75,10 @@ public struct SourceHealth: Codable, Sendable {
 
 public actor SourceHealthStore {
     public let directory: URL
+    /// In-memory copy: every candidate check used to re-read
+    /// and re-decode the whole file on the actor, serially,
+    /// before a switch could even ask its channels.
+    private var cached: SourceHealth?
     private var fileURL: URL { directory.appendingPathComponent("source-health.json") }
 
     public init(directory: URL) {
@@ -82,12 +86,14 @@ public actor SourceHealthStore {
     }
 
     public func load() -> SourceHealth {
-        guard let data = try? Data(contentsOf: fileURL) else { return SourceHealth() }
+        if let cached { return cached }
+        guard let data = try? Data(contentsOf: fileURL) else { cached = SourceHealth(); return cached! }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let health = try? decoder.decode(SourceHealth.self, from: data) else {
-            return SourceHealth()
+            cached = SourceHealth(); return cached!
         }
+        cached = health
         return health
     }
 
@@ -183,6 +189,7 @@ public actor SourceHealthStore {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        cached = health
         let data = try encoder.encode(health)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)

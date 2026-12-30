@@ -1130,6 +1130,7 @@ final class AlohaAutoMixFadeRamp {
     }
     private var outgoingEQ: EQSide?
     private var incomingEQ: EQSide?
+    private weak var incomingPlayer: AVPlayer?
 
     var isRunning: Bool { task != nil }
 
@@ -1140,6 +1141,7 @@ final class AlohaAutoMixFadeRamp {
                baseVolume: Float = 1,
                onFinish: (@MainActor () -> Void)? = nil) {
         cancel()
+        incomingPlayer = incoming
         let started = ContinuousClock.now
         let duration = max(plan.duration, 0.1)
         incoming.volume = 0
@@ -1177,6 +1179,10 @@ final class AlohaAutoMixFadeRamp {
             guard !Task.isCancelled else { return }
             incoming.volume = baseVolume
             if incoming.rate != 0 { incoming.rate = 1 }
+            // Spectral time-pitch is for the tempo match
+            // only; left on, it phase-vocodes the whole
+            // song (watery hiss). Back to default.
+            incoming.currentItem?.audioTimePitchAlgorithm = .timeDomain
             outgoing.volume = 0
             self?.restoreEqualizers()
             self?.task = nil
@@ -1184,15 +1190,25 @@ final class AlohaAutoMixFadeRamp {
         }
     }
 
-    /// Stop without touching volumes/rates (the caller is
-    /// tearing the transition down itself). The EQ swap
+    /// Stop and restore the incoming (kept) player to full
+    /// volume / rate 1 — Coda's cancel gains [1,0] + rate
+    /// (AutoMixDeckTransitionController.swift:148-176).
+    /// Leaving them at transition values stranded the kept
+    /// song quiet and off-tempo, and the next transition's
+    /// first tick jumped it back (popping). The EQ swap
     /// is reset, as Coda's cancel resets its equalizers
     /// (AutoMixDeckTransitionController.swift:169): the
     /// incoming song keeps playing after a cancel and
     /// must not keep its -12 dB low band.
     func cancel() {
+        let wasRunning = task != nil
         task?.cancel()
         task = nil
+        if wasRunning, let incomingPlayer {
+            incomingPlayer.volume = 1
+            if incomingPlayer.rate != 0 { incomingPlayer.rate = 1 }
+        }
+        incomingPlayer?.currentItem?.audioTimePitchAlgorithm = .timeDomain
         restoreEqualizers()
     }
 

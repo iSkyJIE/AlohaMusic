@@ -228,12 +228,18 @@ struct AlohaPluginManifest: Codable, Hashable, Sendable {
 
         /// The text in the user's language, or the first one given.
         var localized: String {
-            for language in [AppLanguage.resolvedLanguage()] + Locale.preferredLanguages {
-                if let text = values[language] { return text }
-                let base = String(language.prefix { $0 != "-" })
-                if let match = values.first(where: { $0.key == base || $0.key.hasPrefix(base + "-") }) { return match.value }
-            }
-            return values[""] ?? values["zh-Hans"] ?? values.sorted { $0.key < $1.key }.first?.value ?? ""
+            // Interface language only, never the system
+            // list (Jack: host passes interface language).
+            let language = AppLanguage.resolvedLanguage()
+            if let text = values[language] { return text }
+            let base = String(language.prefix { $0 != "-" })
+            let variants = values.keys
+                .filter { $0 == base || $0.hasPrefix(base + "-") }
+                .sorted()
+            if let key = variants.first, let text = values[key] { return text }
+            return values[""] ?? values["zh-Hans"] ?? values["zh-Hant"]
+                ?? values["en"]
+                ?? values.sorted { $0.key < $1.key }.first?.value ?? ""
         }
     }
 

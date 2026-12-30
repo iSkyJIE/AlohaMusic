@@ -50,10 +50,25 @@ protocol AlohaContext {
     /// directory (host per-module directory in the plugin,
     /// `Application Support/AlohaMusic/` in the app).
     var dataDirectory: URL { get }
+    /// Where downloaded songs live. The standalone app puts
+    /// them in Documents' localized downloads folder, which
+    /// the Files app shows (Coda `CodaPaths.publicDownloads`,
+    /// Core/Storage/CodaPaths.swift:44-59); the plugin keeps
+    /// them in its data directory and never touches the
+    /// host's Documents (the default below).
+    var downloadsDirectory: URL { get }
     var preferences: any AlohaPreferences { get }
     var logger: any AlohaLogging { get }
     /// Main-actor: the monitor itself is (see above), and
     /// building the plugin's adapter around the host monitor
     /// must happen there too.
     @MainActor var network: any AlohaNetworkMonitoring { get }
+}
+
+extension AlohaContext {
+    /// Plugin form: downloads stay in the module data
+    /// directory, exactly as before the Documents move.
+    var downloadsDirectory: URL {
+        dataDirectory.appendingPathComponent("Downloads", isDirectory: true)
+    }
 }

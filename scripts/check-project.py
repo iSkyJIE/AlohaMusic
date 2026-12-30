@@ -500,6 +500,26 @@ check('@objc(%s)' % manifest["entryClass"] in entry_src, "@objc entry class matc
 check(manifest["binaryPath"] == "AlohaPlugin.framework/AlohaPlugin", "manifest binaryPath is the framework binary")
 check(re.search(r"<key>CFBundleIdentifier</key>\s*<string>com\.gnoix\.plugin\.aloha</string>", plist) is not None,
       "plist bundle id is com.gnoix.plugin.aloha")
+# Version identity must agree across both products (Jack
+# 2026-12-24: the Gnoix plugin lagged the IPA by many builds).
+# The formal version bump landed on main only, so dev kept
+# shipping manifest/plist 1.0.144 while the installed formal
+# plugin was 1.26.1222 — an older-version package the host
+# would not take over the installed one, so every dev fix
+# reached the IPA and never the plugin. One version string,
+# everywhere, or the build fails here.
+_version = manifest["version"]
+check(re.search(r"<key>CFBundleShortVersionString</key>\s*<string>%s</string>" % re.escape(_version), plist) is not None,
+      "plist CFBundleShortVersionString matches manifest version")
+_module_src = open(os.path.join(ROOT, "Sources/AlohaUI/AlohaModule.swift")).read()
+check('version: "%s"' % _version in _module_src,
+      "AlohaModule descriptor version matches manifest version")
+_settings_src = open(os.path.join(ROOT, "Sources/AlohaUI/SettingsView.swift")).read()
+check('"%s"' % _version in _settings_src,
+      "Settings About version matches manifest version")
+_marketing = set(re.findall(r"MARKETING_VERSION = ([^;]+);", pbxproj)) - {"1.0.0"}
+check(_marketing == {_version},
+      "pbxproj MARKETING_VERSION matches manifest version (%s)" % sorted(_marketing))
 
 # 4. forbidden content in Swift sources (and everywhere except docs)
 swift_files = []

@@ -222,7 +222,7 @@ struct AlohaPluginWebSessionView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                if session.isLoading { ProgressView().controlSize(.small) }
+                if session.isLoading { AlohaLoadingMark(size: 18) }
                 Button(L.string("plugin.cancel")) { session.cancel() }
                 if let finish = session.request.finishButton { Button(finish) { session.complete() }.bold() }
             }

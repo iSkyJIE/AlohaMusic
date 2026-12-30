@@ -69,6 +69,21 @@ enum DotPattern: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The reveal that suits it (Yingxia DotPatterns.swift:33-45).
+    var reveal: DotReveal {
+        switch self {
+        case .ripple: .lens
+        case .breath: .halftone
+        case .helix: .unzip
+        case .grain: .denoise
+        case .spiral: .spiralWipe
+        case .smoke: .dissolve
+        case .plasma: .interference
+        case .lightBand: .stream
+        case .snowflakes: .cellBloom
+        }
+    }
+
     // Each pattern's own defaults from the design.
     var pitch: Float {
         switch self {
@@ -107,6 +122,42 @@ enum DotPattern: String, CaseIterable, Identifiable, Sendable {
         case .lightBand: 1.3
         case .spiral: 1.5
         case .helix: 1.4
+        }
+    }
+}
+
+/// How the player comes in through the dots (Yingxia
+/// DotPatterns.swift:91-117, `DotReveal`): nine reveals,
+/// each pattern's own unless one is chosen in Settings
+/// (empty choice = Matching Pattern). Yingxia opens its
+/// waiting layer onto the video with the `dotLeave`
+/// shader (HeroCover.metal:180-285); Aloha draws the
+/// same opening shapes as a Canvas mask (`DotLeaveMask`
+/// below), the rasterizer adaptation this file already
+/// makes for the dots themselves.
+enum DotReveal: String, CaseIterable, Identifiable, Sendable {
+    case lens, halftone, unzip, denoise, spiralWipe, dissolve, interference, stream, cellBloom
+
+    /// Empty: the pattern's own (`DotPattern.reveal`).
+    static let key = "player.loadingReveal"
+    static func current(for pattern: DotPattern, choice: String) -> DotReveal { DotReveal(rawValue: choice) ?? pattern.reveal }
+    static func current(for pattern: DotPattern) -> DotReveal {
+        DotReveal(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? pattern.reveal
+    }
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .lens: L.string("settings.loading.reveal.lens")
+        case .halftone: L.string("settings.loading.reveal.halftone")
+        case .unzip: L.string("settings.loading.reveal.unzip")
+        case .denoise: L.string("settings.loading.reveal.denoise")
+        case .spiralWipe: L.string("settings.loading.reveal.spiralWipe")
+        case .dissolve: L.string("settings.loading.reveal.dissolve")
+        case .interference: L.string("settings.loading.reveal.interference")
+        case .stream: L.string("settings.loading.reveal.stream")
+        case .cellBloom: L.string("settings.loading.reveal.cellBloom")
         }
     }
 }
@@ -257,23 +308,45 @@ enum LoadingStyle: String, CaseIterable, Identifiable {
 }
 
 /// Aloha's loading mark everywhere (Jack 2026-12-14
-/// premises): the Settings choice — breathing dots
-/// (Yingxia `BreathingDots`) or Classic spinner
-/// (`LoadingStyle.isClassic`, DotPatterns.swift:121-136)
-/// — dyed the colour theme's accent by the caller.
-/// Observes the style key so a Settings change applies
-/// at once, as `AlohaBrowseLoading` does.
+/// premises; 2026-12-22: the loading animation must use
+/// the pattern chosen in Settings): the Settings choice
+/// — the chosen pattern's breathing dots (`BreathingDots`
+/// reads `DotPattern.current` + its tuning, as the wait
+/// field does, Yingxia `PlaybackWaitView.swift:60,150`)
+/// or Classic spinner (`LoadingStyle.isClassic`,
+/// DotPatterns.swift:121-136) — dyed the colour theme's
+/// accent unless the caller passes its own colour (a
+/// dark player ground, a white button). Observes the
+/// style and theme keys so a Settings change applies at
+/// once, as `AlohaBrowseLoading` does. The theme is read
+/// from the same `aloha.*` defaults the settings store
+/// persists to (`PluginSettingsStore.colorThemeKey`;
+/// preferences are `UserDefaults.standard` in both the
+/// IPA and the plugin, `App/AppEnvironment.swift:14`),
+/// so a caller with no settings in scope still gets the
+/// theme accent instead of the system spinner grey.
 struct AlohaLoadingMark: View {
     var size: CGFloat = 28
-    let color: Color
+    var color: Color? = nil
     @AppStorage(LoadingStyle.key) private var loadingStyle = LoadingStyle.dots.rawValue
+    @AppStorage(PluginSettingsStore.colorThemeKey) private var colorThemeRaw = ""
+
+    private var resolvedColor: Color {
+        if let color { return color }
+        var settings = PluginSettings()
+        if !colorThemeRaw.isEmpty { settings.colorTheme = colorThemeRaw }
+        if let custom = UserDefaults.standard.object(forKey: PluginSettingsStore.customThemeColorsKey) as? [String: String] {
+            settings.customThemeColors = custom
+        }
+        return settings.themeAccent
+    }
 
     var body: some View {
         if LoadingStyle.isClassic {
-            ProgressView().tint(color)
+            ProgressView().tint(resolvedColor)
                 .frame(width: size, height: size)
         } else {
-            BreathingDots(size: size, color: color)
+            BreathingDots(size: size, color: resolvedColor)
         }
     }
 }
@@ -528,6 +601,7 @@ struct BreathingField: View {
     /// Frames a second at most; the previews in Settings run nine at once.
     var rate: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     /// The breathing clock: where it stood at `clock`, so a change of speed carries on from there instead of jumping.
     @State private var clock = Date()
@@ -544,7 +618,12 @@ struct BreathingField: View {
             let box = CGSize(width: proxy.size.width / shrink, height: proxy.size.height / shrink)
             let scale = DotTuning.frameScale(box.width)
             let grid = HeroDotGrid(box: box, pitch: Float(tuning.pitch * scale), noiseScale: Float(tuning.noiseScale * scale))
-            TimelineView(.animation(minimumInterval: rate.map { 1 / $0 }, paused: reduceMotion)) { context in
+            // Capped at 30 fps like every other dot field
+            // (heat, Jack 2026-12-26): uncapped, the wait
+            // field re-ran its shader grid at display
+            // rate — 120 Hz on ProMotion — for a slow
+            // breathing pattern.
+            TimelineView(.animation(minimumInterval: 1 / (rate ?? 30), paused: reduceMotion || scenePhase != .active)) { context in
                 // A still pattern with Reduce Motion: a moment in, where every pattern has something to show.
                 let time = reduceMotion ? 2.4 : Float(clockTime + context.date.timeIntervalSince(clock) * tuning.breathing)
                 DotFieldView(grid: grid, levels: grid.levels(pattern, time: time),
@@ -563,16 +642,23 @@ struct BreathingField: View {
     }
 }
 
-/// The player's loading mark in place of a spinner: a small round field of dots breathing in the same fBm as the heroes'
-/// wait, a little faster, so it always reads as busy. 30 frames a second and a few dozen dots: next to nothing.
-/// (`HeroCover.swift`, `BreathingDots`; the `dotTile` shader's numbers — radius 0.12 to 0.36 of the pitch, opacity
-/// 0.2 to 1, fading to the round rim, halo 0.25 — drawn on a Canvas here.)
+/// The player's loading mark in place of a spinner: a small round field of dots in the pattern chosen in
+/// Settings › Playback › Loading Animation, with that pattern's tuning, a little faster than the wait field
+/// so it always reads as busy (Jack 2026-12-22: the loading animation must use the set pattern; Yingxia's
+/// small mark is generic fBm, `HeroCover.swift:144`, only its wait field takes the pattern,
+/// `PlaybackWaitView.swift:60,150` — Aloha's mark follows Jack's rule instead). 30 frames a second and a
+/// few dozen dots: next to nothing. (The `dotTile` shader's numbers — radius 0.12 to 0.36 of the pitch,
+/// opacity 0.2 to 1, fading to the round rim, halo 0.25 — drawn on a Canvas here; the tuning scales pitch,
+/// noise, dot size and glow by its ratio to the pattern's defaults, so an untuned pattern draws as before.)
 struct BreathingDots: View {
     var size: CGFloat = 18
     /// The dots' colour; by default white in Dark Mode and near-black in light.
     var color: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(DotPattern.key) private var patternRaw = DotPattern.standard.rawValue
+    @AppStorage(DotTuning.key) private var tunings = ""
     @State private var clock = Date()
 
     var body: some View {
@@ -584,12 +670,20 @@ struct BreathingDots: View {
     }
 
     @ViewBuilder private var dots: some View {
+        let pattern = DotPattern(rawValue: patternRaw) ?? .standard
+        let tuning = DotTuning.saved(pattern, in: tunings)
         // About six dots across, and one noise cell to a little more than the mark, so it shows a patch or two at once.
-        let grid = HeroDotGrid(box: CGSize(width: size, height: size), pitch: Float(size) / 5.5, noiseScale: Float(size) * 0.55)
+        let pitch = min(max(Float(size) / 5.5 * Float(tuning.pitch / Double(pattern.pitch)), Float(size) / 8), Float(size) / 3.5)
+        let noiseScale = Float(size) * 0.55 * Float(tuning.noiseScale / Double(pattern.noiseScale))
+        let grid = HeroDotGrid(box: CGSize(width: size, height: size), pitch: pitch, noiseScale: noiseScale)
         let ink = color ?? (colorScheme == .dark ? .white : Color(white: 0.1))
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let time = reduceMotion ? 0 : Float(context.date.timeIntervalSince(clock) * 2.2)
-            let levels = grid.values(time: time, low: 0.36, high: 0.64)
+        let dotScale = Float(tuning.dotSize / Double(pattern.dotSize))
+        let haloScale = Float(tuning.dotGlow / Double(HeroCoverLook.dotGlow))
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { context in
+            // A still pattern with Reduce Motion: a moment in, where every pattern has something to show
+            // (as `BreathingField`).
+            let time = reduceMotion ? 2.4 : Float(context.date.timeIntervalSince(clock) * 2.2 * tuning.breathing)
+            let levels = grid.levels(pattern, time: time)
             Canvas { ctx, _ in
                 let pitch = CGFloat(grid.pitch)
                 let mid = CGPoint(x: size / 2, y: size / 2)
@@ -602,7 +696,7 @@ struct BreathingDots: View {
                         let cy = CGFloat(grid.originY + Float(row) * grid.pitch)
                         let within = 1 - HeroDotGrid.smoothstep(Float(0.5 * rim), Float(rim), Float(hypot(cx - mid.x, cy - mid.y)))
                         guard within > 0 else { continue }
-                        let haloAlpha = Double(0.25 * v * v * within)
+                        let haloAlpha = Double(0.25 * haloScale * v * v * within)
                         if haloAlpha > 0.003 {
                             let radius = 0.9 * pitch
                             let stops: [Gradient.Stop] = [
@@ -614,7 +708,7 @@ struct BreathingDots: View {
                             ctx.fill(Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)),
                                      with: .radialGradient(Gradient(stops: stops), center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: radius))
                         }
-                        let radius = CGFloat((0.12 + 0.24 * v) * grid.pitch)
+                        let radius = CGFloat(min(0.48, (0.12 + 0.24 * v) * dotScale) * grid.pitch)
                         let alpha = Double((0.2 + 0.8 * v) * within)
                         ctx.fill(Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)),
                                  with: .color(ink.opacity(alpha)))
@@ -638,6 +732,7 @@ struct GlassDotField: View {
     var noiseScale: Float = 110
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var clock = Date()
 
     var body: some View {
@@ -647,7 +742,7 @@ struct GlassDotField: View {
             // Where the shaders cannot run (#5551) the cover shows through a plain dim mask instead of the dots.
             paint(proxy.size).mask {
                 if DotShaders.supported {
-                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing || reduceMotion)) { context in
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing || reduceMotion || scenePhase != .active)) { context in
                         let time = reduceMotion ? 0 : Float(context.date.timeIntervalSince(clock) * HeroCoverLook.breathing)
                         DotFieldView(grid: grid, levels: grid.values(time: time), dotSize: 0.3, glow: 0.3, foot: false, ink: .white)
                     }
@@ -685,13 +780,14 @@ struct TurntableDots: View {
     let playing: Bool
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var clock = Date()
 
     var body: some View {
         GeometryReader { proxy in
             let grid = HeroDotGrid(box: proxy.size, pitch: 16, noiseScale: 220)
             if DotShaders.supported {
-                TimelineView(.animation(minimumInterval: 1 / 20, paused: !playing || reduceMotion)) { context in
+                TimelineView(.animation(minimumInterval: 1 / 20, paused: !playing || reduceMotion || scenePhase != .active)) { context in
                     // Half the heroes' breathing pace: a backdrop, not a show.
                     let time = reduceMotion ? 0 : Float(context.date.timeIntervalSince(clock) * HeroCoverLook.breathing * 0.5)
                     Rectangle().fill(tint).brightness(0.3)
@@ -707,5 +803,184 @@ struct TurntableDots: View {
         .opacity(0.16)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The wait layer leaving as the player comes in through
+/// the dots: a mask that is opaque where the reveal has
+/// not opened yet. The opening shapes are Yingxia's
+/// `dotLeave` (HeroCover.metal:180-285) worked out per
+/// sample cell on the CPU — the same formulas, sampled
+/// at half the dot pitch instead of per pixel, as this
+/// file draws the dots on a Canvas instead of the
+/// shader. The shader's thin white front line and the
+/// Halftone/Denoise/Cell Bloom ring glow are not drawn
+/// (stated gap). `progress` is plain time 0...1; the
+/// eased curve is Yingxia's (HeroCover.swift:57-69,
+/// cubic-bezier(0.16, 1, 0.3, 1), applied in
+/// DotPatterns.swift:452).
+struct DotLeaveMask: View {
+    let progress: Double
+    let reveal: DotReveal
+    let tuning: DotTuning
+
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            let r = Float(Self.ease(progress))
+            guard r > 0 else { return }
+            let frame = Float(DotTuning.frameScale(size.width))
+            let pitch = Float(tuning.pitch) * frame
+            let scale = Float(tuning.noiseScale) * frame
+            let seconds = Float(progress * tuning.revealTime)
+            context.blendMode = .destinationOut
+            if reveal == .halftone {
+                // A hole grows in every dot's cell until
+                // they meet (HeroCover.metal:198-204).
+                var y: Float = 0
+                while y < Float(size.height) {
+                    var x: Float = 0
+                    while x < Float(size.width) {
+                        let cellX = (x / pitch).rounded(.down), cellY = (y / pitch).rounded(.down)
+                        let radius = min(max(1.25 * r - 0.15 * Self.hash(cellX, cellY), 0), 1) * 0.75 * pitch
+                        if radius > 0 {
+                            let c = CGPoint(x: CGFloat((cellX + 0.5) * pitch), y: CGFloat((cellY + 0.5) * pitch))
+                            context.fill(Path(ellipseIn: CGRect(x: c.x - CGFloat(radius), y: c.y - CGFloat(radius),
+                                                                width: CGFloat(radius) * 2, height: CGFloat(radius) * 2)),
+                                         with: .color(.white))
+                        }
+                        x += pitch
+                    }
+                    y += pitch
+                }
+                return
+            }
+            let step = max(4, pitch / 2)
+            var y: Float = 0
+            while y < Float(size.height) {
+                var x: Float = 0
+                while x < Float(size.width) {
+                    let open = Self.open(reveal, x: x + step / 2, y: y + step / 2, size: size,
+                                         r: r, seconds: seconds, pitch: pitch, scale: scale)
+                    if open > 0.003 {
+                        context.fill(Path(CGRect(x: CGFloat(x), y: CGFloat(y),
+                                                 width: CGFloat(step) + 0.5, height: CGFloat(step) + 0.5)),
+                                     with: .color(.white.opacity(Double(min(open, 1)))))
+                    }
+                    x += step
+                }
+                y += step
+            }
+        }
+    }
+
+    /// How open the reveal is at a point, 0...1
+    /// (HeroCover.metal:189-270, one case per reveal).
+    private static func open(_ reveal: DotReveal, x: Float, y: Float, size: CGSize,
+                             r: Float, seconds: Float, pitch: Float, scale: Float) -> Float {
+        let w = Float(size.width), h = Float(size.height)
+        let midX = w / 2, midY = h / 2
+        let halfDiagonal = hypotf(midX, midY)
+        let awayX = x - midX, awayY = y - midY
+        let distanceOut = hypotf(awayX, awayY)
+        func smooth(_ a: Float, _ b: Float, _ v: Float) -> Float { HeroDotGrid.smoothstep(a, b, v) }
+        switch reveal {
+        case .lens:
+            // A circle grows from the centre to cover the box.
+            return smooth(-1.5, 1.5, (1.3 * r - 0.1) * halfDiagonal - distanceOut)
+        case .halftone:
+            return 0 // drawn as circles above
+        case .unzip:
+            // Opens from the middle outward, edges waving
+            // with the helix until they settle straight.
+            let unit = h / 306
+            let limit = r * (midY + 30 * unit) + 22 * unit * sinf(x / (44 * unit) - 1.8 * seconds) * (1 - r)
+            return smooth(-1.5, 1.5, limit - abs(y - midY))
+        case .denoise:
+            // The layer thins out under grain that
+            // refreshes 24 times a second.
+            let grain = hash((x / 1.5).rounded(.down) + (seconds * 24).rounded(.down) * 17,
+                             (y / 1.5).rounded(.down) + (seconds * 24).rounded(.down) * 31) - 0.5
+            return min(max(r + grain * 0.9 * (1 - r) * (1 - r), 0), 1)
+        case .spiralWipe:
+            // One arm sweeps out from the centre.
+            var turn = atan2f(awayY, awayX) / 6.2831853 + 1
+            turn -= turn.rounded(.down)
+            let key = 0.72 * distanceOut / halfDiagonal + 0.28 * turn
+            return smooth(-1.5, 1.5, (1.12 * r - 0.06 - key) * halfDiagonal)
+        case .dissolve:
+            // A smooth two-octave noise map opening where
+            // it is below the threshold.
+            let qx = x / (h * 0.22), qy = y / (h * 0.22)
+            let n = 0.65 * noise(qx, qy) + 0.35 * noise(qx * 2 + 7.3, qy * 2 + 7.3)
+            return smooth(-0.03, 0.03, 1.3 * r - 0.15 - n)
+        case .interference:
+            // The four-sine sum as a threshold map, still moving.
+            let qx = x / scale, qy = y / scale, rr = distanceOut / scale
+            let sum = sinf(2.6 * qx + 0.9 * seconds) + sinf(3.1 * qy - 1.1 * seconds)
+                + sinf(2.2 * (qx + qy) + 0.7 * seconds) + sinf(4.4 * rr - 1.5 * seconds)
+            return smooth(-0.02, 0.02, 1.25 * r - 0.1 - (0.5 + 0.125 * sum))
+        case .stream:
+            // Rows arrive from the top; the band just
+            // above the front breaks up in blocks.
+            let line = (1.22 * r - 0.06) * h
+            let band = 0.16 * h
+            let front = line - y
+            if front <= 0 { return 0 }
+            if front >= band { return 1 }
+            let depth = front / band
+            let block = 16 + (2 - 16) * depth
+            return hash((x / block).rounded(.down) + block, (y / block).rounded(.down) + block) >= 1 - depth ? 1 : 0
+        case .cellBloom:
+            // Voronoi cells about a fifth of the height,
+            // each opening as a circle from its seed at
+            // its own moment.
+            let cellSize = h / 5
+            let gx = (x / cellSize).rounded(.down), gy = (y / cellSize).rounded(.down)
+            var best: Float = 1e9, seedCellX = gx, seedCellY = gy
+            for dy in -1...1 {
+                for dx in -1...1 {
+                    let cx = gx + Float(dx), cy = gy + Float(dy)
+                    let seedX = (cx + hash(cx, cy)) * cellSize
+                    let seedY = (cy + hash(cx + 3.7, cy + 3.7)) * cellSize
+                    let d = hypotf(x - seedX, y - seedY)
+                    if d < best { best = d; seedCellX = cx; seedCellY = cy }
+                }
+            }
+            let start = 0.55 * hash(seedCellX + 9.1, seedCellY + 9.1)
+            let radius = min(max((r - start) / (1 - start), 0), 1) * cellSize * 1.3
+            return smooth(-1.5, 1.5, radius - best)
+        }
+    }
+
+    /// The shader's hash (HeroCover.metal:168), on the
+    /// CPU lattice hash this file already uses.
+    private static func hash(_ x: Float, _ y: Float) -> Float {
+        HeroNoise.lattice(Int32(x.rounded()), Int32(y.rounded()), 41)
+    }
+
+    /// The shader's value noise (HeroCover.metal:169-173).
+    private static func noise(_ x: Float, _ y: Float) -> Float {
+        let ix = x.rounded(.down), iy = y.rounded(.down)
+        var fx = x - ix, fy = y - iy
+        fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy)
+        let a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1)
+        return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy
+    }
+
+    /// cubic-bezier(0.16, 1, 0.3, 1): fast in, a long
+    /// settle (HeroCover.swift:57-69).
+    static func ease(_ x: Double) -> Double {
+        let x = min(max(x, 0), 1)
+        func curve(_ s: Double, _ a: Double, _ b: Double) -> Double {
+            let u = 1 - s
+            return 3 * a * s * u * u + 3 * b * s * s * u + s * s * s
+        }
+        var low = 0.0, high = 1.0
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if curve(mid, 0.16, 0.3) < x { low = mid } else { high = mid }
+        }
+        return curve((low + high) / 2, 1, 1)
     }
 }

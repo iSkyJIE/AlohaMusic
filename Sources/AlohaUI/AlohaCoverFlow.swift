@@ -269,6 +269,58 @@ enum AlohaPageSlideDirection {
 /// is `isPhoneLandscape` (IOSMainWindow.swift:819-822);
 /// the Duo inner display is regular in both
 /// orientations, so size class alone cannot say it here.
+/// Apple's own form reads only (Prepare your app for
+/// iPhone Duo; Jack 2026-12-26: official detection,
+/// three devices — iPhone, iPhone Duo, iPad — never
+/// geometry thresholds guessing the device):
+/// size classes instead of orientation/device checks
+/// (outer display compact width like other iPhones,
+/// inner display regular in both dimensions, iPad
+/// regular) and the verticalBarEdge trait (SwiftUI
+/// toolbarVerticalEdge, iOS 27.1+), .unspecified
+/// where the system never places a vertical bar.
+/// A Duo outer display reads compact width plus a
+/// vertical bar; the inner display reads
+/// regular/regular (portrait included, where bars
+/// stay horizontal); a slab iPhone reads neither;
+/// iPad is excluded by the phone-idiom guard.
+/// Pre-27.1 systems have no vertical-bar trait and
+/// keep the old geometry fallback at each call site,
+/// behaviour unchanged.
+enum AlohaOfficialForm {
+    /// Duo outer display, either orientation.
+    /// nil pre-27.1 (no official signal; caller
+    /// falls back to its old geometry test).
+    static var duoOuter: Bool? {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        guard #available(iOS 27.1, *) else { return nil }
+        guard let scene = UIApplication.shared.appWindowScene else { return false }
+        let window = scene.keyWindow ?? scene.windows.first
+        return scene.traitCollection.horizontalSizeClass == .compact
+            && (window.map {
+                $0.traitCollection.verticalBarEdge != .unspecified
+            } ?? false)
+    }
+
+    /// Duo inner display, either orientation.
+    /// Size classes exist on every supported OS,
+    /// so this read is official on all of them.
+    static var duoInner: Bool {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        guard let scene = UIApplication.shared.appWindowScene else { return false }
+        return scene.traitCollection.horizontalSizeClass == .regular
+            && scene.traitCollection.verticalSizeClass == .regular
+    }
+
+    /// Either Duo display. nil pre-27.1 when the
+    /// inner read is false and the outer display
+    /// cannot be told officially yet.
+    static var duo: Bool? {
+        if duoInner { return true }
+        return duoOuter
+    }
+}
+
 @MainActor
 final class AlohaLandscapeState: ObservableObject {
     static let shared = AlohaLandscapeState()
@@ -285,24 +337,37 @@ final class AlohaLandscapeState: ObservableObject {
     @Published private(set) var isWideScreen = false
     /// iPhone Duo OUTER display in landscape (Jack
     /// 2026-12-21): only there the chrome bar narrows
-    /// its icon spacing. Signature is the outer
-    /// panel's own geometry — 678x466 landscape, phone
-    /// idiom, not the wide inner form. No slab iPhone
-    /// landscape window is this short-and-tall (slabs
-    /// are >=736 wide, <=430 tall; SE 667x375), and the
-    /// inner display is isWideScreen, so inner and
-    /// ordinary phones never narrow.
+    /// its icon spacing. Read officially
+    /// (AlohaOfficialForm.duoOuter: compact width +
+    /// verticalBarEdge) with compact height for
+    /// landscape; pre-27.1 keeps the old outer-panel
+    /// geometry fallback. Inner display and ordinary
+    /// phones never narrow.
     @Published private(set) var isDuoOuterLandscape = false
-    /// Duo inner display in portrait (Jack 2026-12-21):
-    /// regular/regular at inner width (>=600pt), not
-    /// landscape. The minimized tab bar's inline accessory
+    /// Wide portrait (Duo inner / iPad portrait):
+    /// regular/regular size classes, not landscape
+    /// (official read, Prepare your app for iPhone
+    /// Duo). The minimized tab bar's inline accessory
     /// has room for prev/next there, unlike a phone.
     @Published private(set) var isWidePortrait = false
+    /// Duo outer portrait vertical-rail form: portrait
+    /// window where the system places its bars on a
+    /// vertical edge (the native vertical navigation
+    /// bar), read from Apple's verticalBarEdge trait
+    /// (iOS 27.1+, Prepare your app for iPhone Duo).
+    /// The system
+    /// tab accessory anchors under that rail when the
+    /// bar minimises and the mini player is clipped
+    /// off the right edge (Jack 2026-12-26 17:24 HST
+    /// artist screenshot), so this form carries the
+    /// mini bar in the page inset instead of the
+    /// accessory slot. Straight iPhone / inner screen
+    /// report no vertical bar and keep the slot.
+    @Published private(set) var isRailPortrait = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
     private init() {
-        refresh()
         #if os(iOS)
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         let center = NotificationCenter.default
@@ -314,6 +379,19 @@ final class AlohaLandscapeState: ObservableObject {
             })
         }
         #endif
+        // Never refresh() synchronously here: refresh()
+        // reads window.safeAreaInsets, UIKit computing
+        // safe area re-enters the SwiftUI graph for
+        // status-bar visibility, the root body reads
+        // AlohaLandscapeState.shared again while this
+        // static-let initializer is still inside its
+        // swift_once, and the same-thread recursive
+        // once traps at launch (#634). Defer the first
+        // read to the next main-runloop turn, after
+        // the once has completed.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
     }
 
     /// Re-read the scene now. A visible surface calls
@@ -335,24 +413,69 @@ final class AlohaLandscapeState: ObservableObject {
         let landscape = bounds.width > bounds.height && bounds.width > 0
         if landscape != isLandscape { isLandscape = landscape }
         let traits = scene.traitCollection
+        // Official size-class read only (Prepare your
+        // app for iPhone Duo): regular/regular is the
+        // wide form (Duo inner / iPad); no width
+        // threshold guessing the device. A narrow
+        // split-view window reads compact and stays
+        // in the phone form, as Apple intends.
         let wide = landscape
             && traits.horizontalSizeClass == .regular
             && traits.verticalSizeClass == .regular
-            && bounds.width >= 700
         if wide != isWideScreen { isWideScreen = wide }
-        let duoOuter = landscape && !wide
-            && UIDevice.current.userInterfaceIdiom == .phone
-            && (640...710).contains(bounds.width)
-            && (430...500).contains(bounds.height)
+        let duoOuter: Bool
+        if let officialOuter = AlohaOfficialForm.duoOuter {
+            // Compact height = outer landscape;
+            // outer portrait is compact/regular.
+            duoOuter = officialOuter
+                && traits.verticalSizeClass == .compact
+        } else {
+            // Pre-27.1: no vertical-bar trait; old
+            // outer-panel geometry fallback unchanged.
+            duoOuter = landscape && !wide
+                && UIDevice.current.userInterfaceIdiom == .phone
+                && (640...710).contains(bounds.width)
+                && (430...500).contains(bounds.height)
+        }
         if duoOuter != isDuoOuterLandscape {
             isDuoOuterLandscape = duoOuter
         }
         let widePortrait = !landscape
             && traits.horizontalSizeClass == .regular
             && traits.verticalSizeClass == .regular
-            && bounds.width >= 600
         if widePortrait != isWidePortrait {
             isWidePortrait = widePortrait
+        }
+        // Apple's own vertical-bar read (Prepare your
+        // app for iPhone Duo; SwiftUI toolbarVerticalEdge
+        // / UIKit verticalBarEdge, iOS 27.1+): the trait
+        // reports the system's preferred vertical-bar
+        // edge, .unspecified where the system never
+        // places a vertical bar. Combined with the
+        // portrait posture above it replaces the old
+        // safe-area-inset threshold guess. Pre-27.1
+        // systems have no Duo vertical bar and keep the
+        // inset fallback, behaviour unchanged.
+        // Phone idiom only: iPad never takes the
+        // Duo rail form (its sidebar is a different
+        // system form), on either read.
+        let railPortrait: Bool
+        if #available(iOS 27.1, *) {
+            railPortrait = !landscape
+                && UIDevice.current.userInterfaceIdiom == .phone
+                && (window.map {
+                    $0.traitCollection.verticalBarEdge != .unspecified
+                } ?? false)
+        } else {
+            railPortrait = !landscape
+                && UIDevice.current.userInterfaceIdiom == .phone
+                && (window.map {
+                    $0.safeAreaInsets.left > 20
+                        || $0.safeAreaInsets.right > 20
+                } ?? false)
+        }
+        if railPortrait != isRailPortrait {
+            isRailPortrait = railPortrait
         }
         #endif
     }
@@ -674,6 +797,83 @@ final class AlohaTabBarInk: ObservableObject {
     var color: Color? { isLight.map { $0 ? .white : .black } }
 }
 
+/// Jack 2026-12-26 16:45 HST: 导航栏的深浅和迷你
+/// 播放条也跟随映匣点播系统的深浅. Yingxia's
+/// on-demand detail decides light/dark from the
+/// cover's sampled colour alone —
+/// `dark = paint?.isDark ?? true`
+/// (App/DiscoverDetailView.swift:67), `isDark` the
+/// 0.2126/0.7152/0.0722 luminance under 0.58
+/// (App/DiscoverArtwork.swift:18) — then foreground
+/// white/black, the environment scheme and
+/// `toolbarColorScheme(..., for: .navigationBar)`
+/// all take that one verdict
+/// (DiscoverDetailView.swift:313-323). Its hero
+/// pages do the same while the hero shows, and fall
+/// back to the app scheme without one
+/// (App/DiscoverView.swift:453,
+/// App/WatchNowPhone.swift:87); every other page
+/// takes the app's resolved scheme — custom theme
+/// first, then the appearance pick, then the system
+/// (App/ColorThemes.swift:425-428) — with the tab
+/// accent fixed by that scheme, never resolved by
+/// the glass over the page (App/RootView.swift:
+/// 999-1005 `TabBarTint`). Yingxia's on-demand side
+/// has no mini player; its music mini strip takes
+/// the app resolved scheme and primary ink, no sync
+/// of its own (App/MusicMiniPlayer.swift:45-91,
+/// 145-167). Mapping, stated: while an Aloha detail
+/// cover shows, its paint verdict is the one source
+/// for navigation bar (toolbarColorScheme, HZ) and
+/// mini player (this store, read by the ink sync
+/// and the drawn-glass mini forms); leaving the
+/// detail clears it and the page/theme verdict
+/// below decides again — switch-back by clearing,
+/// never by a stale override. The automatic
+/// switching itself stays (Jack 2026-12-26 15:20);
+/// only its decision source on detail pages is now
+/// Yingxia's. Colour theme stays selection-accent
+/// only there: the cover colour outranks the theme
+/// canvas on a detail page, the canvas decides
+/// everywhere else.
+@MainActor
+final class AlohaDetailSchemeVerdict: ObservableObject {
+    static let shared = AlohaDetailSchemeVerdict()
+    static let changed = Notification.Name(
+        "aloha.detailSchemeVerdict.changed")
+    /// Topmost showing detail's verdict; nil off
+    /// detail pages.
+    @Published private(set) var isDark: Bool?
+    /// Stacked details (album -> artist -> album):
+    /// each cover modifier owns a token, the last
+    /// showing one wins, popping restores the one
+    /// under it instead of clearing to the theme.
+    private var entries: [(token: UUID, isDark: Bool)] = []
+
+    func set(_ token: UUID, isDark: Bool) {
+        if let index = entries.firstIndex(
+            where: { $0.token == token }) {
+            entries[index].isDark = isDark
+        } else {
+            entries.append((token, isDark))
+        }
+        publish()
+    }
+
+    func clear(_ token: UUID) {
+        entries.removeAll { $0.token == token }
+        publish()
+    }
+
+    private func publish() {
+        let top = entries.last?.isDark
+        guard top != isDark else { return }
+        isDark = top
+        NotificationCenter.default.post(
+            name: Self.changed, object: nil)
+    }
+}
+
 /// Coda `TabAccessoryGlassSync` (IOSMainWindow.swift:
 /// 1690-1812), line for line: over dark content iOS
 /// gives the container holding both the tab bar and
@@ -698,19 +898,26 @@ final class AlohaTabBarInk: ObservableObject {
 /// this, in Coda's order, with Coda's guard, cache,
 /// trait registration, timer and glass override.
 ///
-/// Two forms Coda never meets, stated plainly:
-/// (1) Duo portrait sidebar form, where the tab bar
-/// is not the visible form at all (Coda's bar is
-/// always the bottom bar, titles always shown,
-/// IOSMainWindow.swift:1097,1111-1132): there is no
-/// title to copy, so the visible sidebar's own
-/// interface style stands in — its icons already
-/// follow that style in both reported screenshots.
-/// (2) Tab labels switched off in the bottom bar
-/// (Aloha setting; Coda has none): no plain title
-/// exists, so the bar's own interface style stands
-/// in rather than leaving the last page's colour.
-/// Neither form invents a colour from icon tints.
+/// Jack 2026-12-26 16:21 (Build #621: 完全没修复):
+/// 先适配好深浅，再上配色主题. Two layers, in order.
+/// Layer 1 is Coda's mechanism alone and decides
+/// wherever the system shows its hand: copy the
+/// unselected titles' colour (bottom bar, or the
+/// sidebar rail's own labels in the form Coda never
+/// meets — Coda's bar is always the bottom bar,
+/// IOSMainWindow.swift:1097,1111-1132) and override
+/// only the accessory's own glass. The override
+/// never lands on a container holding the tab bar:
+/// batchHU did that in the rail hierarchy, which
+/// froze the navigation bar itself at the theme
+/// canvas, killed its automatic light/dark switch
+/// over dark/light pages, and made the titles agree
+/// with our own style — nothing could switch back.
+/// Layer 2, the colour theme, only stands in where
+/// no title exists to copy (tab labels switched
+/// off, an icon-only rail): the canvas under the
+/// bottom bar, the sidebar region under the rail.
+/// It never outranks a title the system drew.
 @available(iOS 26.0, *)
 @MainActor
 private final class AlohaTabAccessoryGlassSync {
@@ -724,9 +931,70 @@ private final class AlohaTabAccessoryGlassSync {
     private var registration: (any UITraitChangeRegistration)?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
+    /// Layer 2 only: whether the colour theme's
+    /// canvas under the bottom bar (mixed/custom
+    /// canvas, else the page backdrop, in the
+    /// resolved scheme) is dark, and likewise the
+    /// sidebar region under the rail. Fed from
+    /// SwiftUI (`AlohaApp`), where the theme and
+    /// scheme live; consulted only where no title
+    /// exists to copy, never over one.
+    var themeChromeIsDark = false
+    var themeRailIsDark = false
+    /// Every view this sync has written an override
+    /// style to. An override left on a container the
+    /// hierarchy no longer uses — or on the shared
+    /// container after the form changes — is what
+    /// could not switch back (Jack 2026-12-26
+    /// 15:20): it kept the previous page's style and,
+    /// where it held the tab bar, poisoned the title
+    /// reading into agreeing with itself. Tracked
+    /// here and cleared the moment it is not the
+    /// current glass.
+    private var overridden: [WeakView] = []
+    /// Title labels found by the last tree walk (heat,
+    /// Jack 2026-12-26 整体发热): the 0.4 s tick used to
+    /// re-walk the whole tab bar — and, in the rail form,
+    /// the whole tab-controller view hunting the sidebar —
+    /// on every pass, forever, in the foreground. The
+    /// labels and the sidebar are cached and re-read in
+    /// place; a rebuild (labels out of the window, sidebar
+    /// off screen) falls back to the walk, so layer 1
+    /// still copies the titles the system actually drew.
+    private var cachedLabels: [WeakView] = []
+    private weak var cachedSidebar: UIView?
+
+    private final class WeakView {
+        weak var view: UIView?
+        init(_ view: UIView) { self.view = view }
+    }
+
+    /// Theme/scheme picked in Settings: re-decide at
+    /// once, not at the next 0.4s tick. A title-led
+    /// pass ignores both values, so a theme pick can
+    /// never disturb layer 1.
+    func updateThemeChromeIsDark(_ dark: Bool, railDark: Bool) {
+        guard themeChromeIsDark != dark
+            || themeRailIsDark != railDark else { return }
+        themeChromeIsDark = dark
+        themeRailIsDark = railDark
+        if locate != nil { refresh() }
+    }
 
     func start(locating locate: @escaping () -> UITabBarController?) {
+        // The probe's updateUIView calls this on every
+        // SwiftUI update of the root background — during
+        // playback that is the progress tick's cadence,
+        // and each call re-ran a full refresh (locate
+        // walk, title walk, sidebar walk) on top of the
+        // 0.4 s timer (heat, Jack 2026-12-26). Starting
+        // is once; theme picks re-decide through
+        // updateThemeChromeIsDark, foregrounding through
+        // the observer below, and the timer catches the
+        // rest exactly as Coda's does.
+        let alreadyStarted = self.locate != nil
         self.locate = locate
+        if alreadyStarted { return }
         if observers.isEmpty {
             let center = NotificationCenter.default
             observers = [
@@ -735,6 +1003,15 @@ private final class AlohaTabAccessoryGlassSync {
                 },
                 center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.resume() }
+                },
+                // A detail cover's paint verdict landed
+                // or cleared (Jack 2026-12-26 16:45):
+                // re-decide now, not at the next tick,
+                // so entering/leaving a detail switches
+                // the mini player with the navigation
+                // bar and switches back on leaving.
+                center.addObserver(forName: AlohaDetailSchemeVerdict.changed, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
                 },
             ]
         }
@@ -751,9 +1028,15 @@ private final class AlohaTabAccessoryGlassSync {
     /// silently, so a slow check finds the new ones.
     private func resume() {
         guard locate != nil else { return }
+        // Started while backgrounded (a root rebuild
+        // behind the lock screen): no timer until the
+        // foreground observer fires — refresh() also
+        // refuses to walk the tree back there.
+        guard UIApplication.shared.applicationState != .background
+        else { return }
         refresh()
         guard timer == nil else { return }
-        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] timer in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
             MainActor.assumeIsolated { self.refresh() }
         }
@@ -769,36 +1052,146 @@ private final class AlohaTabAccessoryGlassSync {
         timer = nil
     }
 
+    /// Page push/switch updates the probe; re-decide at
+    /// once and once more next runloop, when the
+    /// accessory has landed in the window after the
+    /// transition (628: only foreground return, which
+    /// rebuilds the hierarchy, made it normal).
+    func refreshNow() {
+        refresh()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    /// Sync switched off (经典 picked, probe left the
+    /// window): hand every glass back to the system.
+    /// Backgrounding only `stop()`s — the style stands
+    /// and `resume()` re-decides on return.
+    func teardown() {
+        // A later start() must run in full again.
+        locate = nil
+        stop()
+        for box in overridden {
+            box.view?.overrideUserInterfaceStyle = .unspecified
+        }
+        overridden = []
+    }
+
+    /// Clear overrides on views that are no longer
+    /// the accessory's glass (form changed, container
+    /// rebuilt): a stale override is what could not
+    /// switch back.
+    private func clearStaleOverrides(except target: UIView?) {
+        overridden = overridden.filter { box in
+            guard let view = box.view else { return false }
+            guard view !== target else { return true }
+            view.overrideUserInterfaceStyle = .unspecified
+            return false
+        }
+    }
+
     private func refresh() {
+        // Nobody can see the bar or the mini player in
+        // the background; the last colour stands and
+        // resume() re-decides on return (heat).
+        guard UIApplication.shared.applicationState != .background
+        else { return }
+        // Re-locate every pass: a style pick or fold
+        // rebuilds the TabView, and a cached controller
+        // from before it would keep deciding for a bar
+        // no longer on screen (the probe itself
+        // survives the rebuild in the background).
+        let found = locate?()
+        if found !== tabs {
+            tabs = found
+            label = nil
+            cachedLabels = []
+            cachedSidebar = nil
+            if let registered, let registration {
+                registered.unregisterForTraitChanges(registration)
+            }
+            registered = nil
+            registration = nil
+            clearStaleOverrides(except: nil)
+        }
         // Off screen (turned, or under a full-screen
-        // player) the last color stands — Coda's guard,
-        // with the sidebar form as the one addition:
-        // the bar hidden/not showing but a sidebar
-        // showing is not "off screen", it is the form.
-        if tabs == nil { tabs = locate?() }
+        // player) the last colour stands — Coda's
+        // guard, with the sidebar form as the one
+        // addition: the bar hidden/not showing but a
+        // sidebar showing is not "off screen", it is
+        // the form.
         guard let tabs, tabs.view.window != nil else { return }
         let barShowing = !tabs.isTabBarHidden
             && tabs.tabBar.window != nil
             && Self.isOnScreen(tabs.tabBar)
+        // Switch-back first: an override on a container
+        // this form no longer uses is cleared before
+        // any title is read.
+        clearStaleOverrides(except: accessoryGlass)
+        // Yingxia on-demand verdict first (Jack
+        // 2026-12-26 16:45): while a detail cover
+        // shows, its sampled colour decides the mini
+        // player's ink and accessory glass exactly as
+        // it decides the navigation bar
+        // (DiscoverDetailView.swift:67,313-323) — the
+        // copied titles and the theme canvas stand
+        // down, so a light cover over a dark theme
+        // (or the reverse) cannot split bar and mini
+        // player. Cleared on leaving, the layers
+        // below decide again: that is the switch-back.
+        if let detailDark = AlohaDetailSchemeVerdict.shared.isDark {
+            apply(isLight: detailDark)
+            return
+        }
         if barShowing {
             if label.map({ !Self.isPlainTitle($0) }) ?? true {
                 label = Self.plainTitle(in: tabs.tabBar)
             }
-            if let label, let white = Self.gray(of: label) {
-                register(on: label)
-                apply(isLight: white > 0.5)
+            // Layer 1: every plain title, majority
+            // side. The selected title is excluded by
+            // saturation (Coda), but a near-grey theme
+            // accent (Classic/Graphite) passes that
+            // test, and copying the one selected label
+            // when it happened to be first was an
+            // inaccuracy Coda never meets — it has no
+            // colour themes. Unselected titles are the
+            // majority in every bar Aloha builds. The
+            // titles are the system's own verdict over
+            // the page actually showing — dark hero,
+            // light theme page, pushed detail — so
+            // this switches both ways and back.
+            let grays = titleGrays(in: tabs.tabBar)
+            if !grays.isEmpty {
+                if let label { register(on: label) }
+                let light = grays.filter { $0 > 0.5 }.count
+                apply(isLight: light * 2 > grays.count)
                 return
             }
             // Labels off: no title Coda could copy.
+            // Layer 2 stands in — the theme canvas the
+            // bar floats over (light pink theme, light
+            // glass, black ink; a dark or custom-dark
+            // canvas, the reverse), exact in both
+            // directions where the window scheme alone
+            // missed custom/mixed canvases.
             register(on: tabs.tabBar)
-            apply(isLight: tabs.tabBar.traitCollection
-                .userInterfaceStyle == .dark)
+            apply(isLight: themeChromeIsDark)
             return
         }
-        if let sidebar = Self.visibleSidebar(in: tabs.view) {
+        if let sidebar = sidebarView(in: tabs.view) {
+            // Rail form (经典 on Duo): layer 1 reads
+            // the rail's own unselected labels the
+            // same way; an icon-only rail has none,
+            // so layer 2's sidebar region stands in.
+            let grays = titleGrays(in: sidebar)
             register(on: sidebar)
-            apply(isLight: sidebar.traitCollection
-                .userInterfaceStyle == .dark)
+            if !grays.isEmpty {
+                let light = grays.filter { $0 > 0.5 }.count
+                apply(isLight: light * 2 > grays.count)
+            } else {
+                apply(isLight: themeRailIsDark)
+            }
         }
         // Neither form showing: last colour stands.
     }
@@ -811,9 +1204,18 @@ private final class AlohaTabAccessoryGlassSync {
             withAnimation(.easeInOut(duration: 0.25)) { ink.isLight = isLight }
         }
         let style: UIUserInterfaceStyle = isLight ? .dark : .light
-        if let glass = accessoryGlass, glass.overrideUserInterfaceStyle != style {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                glass.overrideUserInterfaceStyle = style
+        // Never a container holding the tab bar: that
+        // is the navigation bar's own automatic
+        // light/dark switch, not ours to freeze.
+        if let glass = accessoryGlass,
+           let tabs, !tabs.tabBar.isDescendant(of: glass) {
+            if !overridden.contains(where: { $0.view === glass }) {
+                overridden.append(WeakView(glass))
+            }
+            if glass.overrideUserInterfaceStyle != style {
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    glass.overrideUserInterfaceStyle = style
+                }
             }
         }
     }
@@ -831,7 +1233,14 @@ private final class AlohaTabAccessoryGlassSync {
 
     /// The accessory's outermost own view, which its glass
     /// sits in: the last one on the way up that does not
-    /// hold the tab bar as well.
+    /// hold the tab bar as well (Coda verbatim,
+    /// IOSMainWindow.swift:1774-1783). In the rail
+    /// hierarchy the walk may stop at the content view
+    /// itself; the override then reaches the content
+    /// and the copied ink still matches the titles,
+    /// while the system glass keeps its own automatic
+    /// switch — stated gap, never "fixed" by styling
+    /// the shared container (batchHU, reverted).
     private var accessoryGlass: UIView? {
         guard let tabs, let content = tabs.bottomAccessory?.contentView, content.window != nil else { return nil }
         var view = content
@@ -851,6 +1260,56 @@ private final class AlohaTabAccessoryGlassSync {
         return nil
     }
 
+    /// Grays of every plain (unselected) title in
+    /// the bar; see the majority note in `refresh`.
+    /// Cached labels are re-read in place (heat); the
+    /// walk runs only when the cache no longer sits
+    /// in this bar — a rebuild, a form change. Every
+    /// text label is cached, selected included: its
+    /// accent reads nil today and a plain gray after
+    /// the next tab switch, which is exactly the
+    /// switch-back layer 1 must see.
+    private func titleGrays(in root: UIView) -> [CGFloat] {
+        let cached = cachedLabels.compactMap { $0.view as? UILabel }
+            .filter { $0.window != nil && !$0.isHidden
+                && $0.text?.isEmpty == false }
+        if !cached.isEmpty,
+           cached.allSatisfy({ $0.isDescendant(of: root) }) {
+            return cached.compactMap { Self.gray(of: $0) }
+        }
+        let labels = Self.allTitleLabels(in: root)
+        cachedLabels = labels.map { WeakView($0) }
+        return labels.compactMap { Self.gray(of: $0) }
+    }
+
+    private static func allTitleLabels(in view: UIView) -> [UILabel] {
+        var labels: [UILabel] = []
+        for child in view.subviews where !child.isHidden {
+            if let label = child as? UILabel,
+               label.window != nil,
+               label.text?.isEmpty == false {
+                labels.append(label)
+            }
+            labels += allTitleLabels(in: child)
+        }
+        return labels
+    }
+
+    /// The rail's sidebar, cached (heat): the hunt
+    /// walks the whole tab-controller view, page
+    /// included. A cached sidebar still on screen in
+    /// this controller is the same view the walk
+    /// would return; anything else re-walks.
+    private func sidebarView(in root: UIView) -> UIView? {
+        if let cachedSidebar, cachedSidebar.isDescendant(of: root),
+           Self.isOnScreen(cachedSidebar) {
+            return cachedSidebar
+        }
+        let found = Self.visibleSidebar(in: root)
+        cachedSidebar = found
+        return found
+    }
+
     private static func isPlainTitle(_ label: UILabel) -> Bool {
         label.window != nil && !label.isHidden && label.text?.isEmpty == false && gray(of: label) != nil
     }
@@ -861,6 +1320,7 @@ private final class AlohaTabAccessoryGlassSync {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard let color = label.textColor?.resolvedColor(with: label.traitCollection),
               color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              alpha > 0.9,
               max(red, green, blue) - min(red, green, blue) < 0.12 else { return nil }
         return (red + green + blue) / 3
     }
@@ -907,17 +1367,29 @@ private final class AlohaTabAccessoryGlassSync {
 /// 1639-1678): hide/show the system tab bar through its
 /// `UITabBarController`, so a turned phone's sidebar/tab
 /// bar gives way to `AlohaLandscapeChromeBar`. In 沉浸
-/// it also runs the accessory glass sync above (the app
-/// has a tab accessory now); 经典 never starts it.
+/// it also runs the accessory glass sync above in
+/// both mini-bar sets: 沉浸's bottom bar and 经典's
+/// Duo rail each carry the accessory, and gating the
+/// sync to 沉浸 left the rail form — the very form
+/// the stand-in was written for — never running it
+/// (Jack 2026-12-26 16:21, Build #621 完全没修复).
 struct AlohaNativeTabBarVisibility: UIViewRepresentable {
     let hidesBar: Bool
     var syncsAccessoryInk = false
+    /// Colour theme canvas/sidebar darkness, for
+    /// the ink sync's layer-2 stand-in only
+    /// (`AlohaApp` computes both from palette +
+    /// scheme).
+    var themeChromeIsDark = false
+    var themeRailIsDark = false
 
     func makeUIView(context: Context) -> Probe { Probe() }
 
     func updateUIView(_ probe: Probe, context: Context) {
         probe.hidesBar = hidesBar
         probe.syncsAccessoryInk = syncsAccessoryInk
+        probe.themeChromeIsDark = themeChromeIsDark
+        probe.themeRailIsDark = themeRailIsDark
         probe.apply()
     }
 
@@ -949,6 +1421,8 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         /// actually drifted (mode, selection, top page,
         /// bounds, a container frame, insets).
         var syncsAccessoryInk = false
+        var themeChromeIsDark = false
+        var themeRailIsDark = false
         private var inkSync: AnyObject?
         private var link: CADisplayLink?
         private weak var cachedTabs: UITabBarController?
@@ -980,6 +1454,11 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 let sync = (inkSync as? AlohaTabAccessoryGlassSync)
                     ?? AlohaTabAccessoryGlassSync()
                 inkSync = sync
+                sync.updateThemeChromeIsDark(themeChromeIsDark, railDark: themeRailIsDark)
+                // batchIS: refreshNow() call removed — most
+                // suspicious launch-path addition since 628
+                // (probe update -> refresh -> override during
+                // first layout); start()/resume() still refresh.
                 sync.start { [weak self] in
                     guard let self, let root = self.window?.rootViewController
                     else { return nil }
@@ -991,7 +1470,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         private func stopInkSync() {
             if #available(iOS 26.0, *),
                let sync = inkSync as? AlohaTabAccessoryGlassSync {
-                sync.stop()
+                sync.teardown()
             }
             inkSync = nil
         }
@@ -1097,12 +1576,15 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         private func startLink() {
             guard link == nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(tick))
-            // A safety net, not an animation driver: 30Hz
-            // bounds a drift correction to one extra frame
-            // or two without waking the main thread at
-            // display rate (120Hz) for all of landscape.
+            // A safety net, not an animation driver: 10Hz
+            // bounds a drift correction to a tenth of a
+            // second (layoutSubviews reclaims at once on
+            // any layout pass; this only catches drift
+            // with no layout) without waking the main
+            // thread 30x a second for all of landscape,
+            // playing or paused (heat, Jack 2026-12-27).
             link.preferredFrameRateRange = CAFrameRateRange(
-                minimum: 10, maximum: 30, preferred: 30)
+                minimum: 10, maximum: 10, preferred: 10)
             link.add(to: .main, forMode: .common)
             self.link = link
         }
@@ -1713,7 +2195,14 @@ struct AlohaCoverFlowRootOverlay: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .ignoresSafeArea()
-        .allowsHitTesting(displayed != nil && offset == 0 && leaving == nil)
+        // batchIR: only a landscape row actually up may
+        // take touches. A stale `displayed` in portrait
+        // drew nothing here yet this full-screen
+        // GeometryReader still hit-tested, so 探索/音乐
+        // covers under it were dead (Jack 2026-12-26).
+        .allowsHitTesting(miniBarStyle == .coda
+            && orientation.isLandscape
+            && displayed != nil && offset == 0 && leaving == nil)
         .onAppear { sync(); armCoverTimeout() }
         .onChange(of: entry?.owner) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: expected) { _, _ in sync(); armCoverTimeout() }
@@ -2261,7 +2750,7 @@ private struct AlohaCoverFlowScreen: View {
     @ViewBuilder
     private var emptyState: some View {
         if isLoading {
-            ProgressView().controlSize(.large).tint(.primary)
+            AlohaLoadingMark(size: 44, color: .primary)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "music.note.list")
@@ -2322,6 +2811,14 @@ struct AlohaLandscapeChromeBar: View {
     var trailingClearance: CGFloat = 0
     var solidBacking = false
     @Environment(\.colorScheme) private var barScheme
+    /// Detail cover verdict (Jack 2026-12-26 16:45):
+    /// the landscape chrome bar — navigation capsules
+    /// and centre mini player together — follows the
+    /// Yingxia on-demand scheme while a detail shows,
+    /// as the portrait bar/mini do; cleared, the app
+    /// scheme decides again.
+    @ObservedObject private var detailVerdict =
+        AlohaDetailSchemeVerdict.shared
 
     /// `LandscapeChromeBar.sideInset`
     /// (GlassTabBar.swift:416-426): 52 with a home
@@ -2340,6 +2837,11 @@ struct AlohaLandscapeChromeBar: View {
     @State private var chosen: AlohaCoverFlowShortcut?
     @State private var chosenTab: AlohaMainTab?
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
+    /// Picked section icons (Edit Tab Bar > Icons, #5525):
+    /// this bar draws symbols, so a Kubai pick shows the
+    /// symbol it stands for, as the tab bar does (Yingxia
+    /// RootView.swift:645-653).
+    @AppStorage(TabIconChoices.key) private var storedTabIcons = ""
     @StateObject private var leadingEngine = LiquidGlassTabBarEngine()
     @StateObject private var trailingEngine = LiquidGlassTabBarEngine()
     @State private var leadingGlassScheme: ColorScheme?
@@ -2368,7 +2870,7 @@ struct AlohaLandscapeChromeBar: View {
         (leadingTabs + [.more]).map { tab in
             AlohaChromeItem(
                 id: tab.rawValue,
-                icon: tab.symbol,
+                icon: tab.symbol(in: TabIconChoices(stored: storedTabIcons)),
                 title: tab.title)
         }
     }
@@ -2468,6 +2970,10 @@ struct AlohaLandscapeChromeBar: View {
         .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
         .padding(.trailing, trailingClearance)
         .padding(.bottom, 12 + bottomClearance)
+        .environment(\.colorScheme,
+                     detailVerdict.isDark.map {
+                         $0 ? ColorScheme.dark : .light
+                     } ?? barScheme)
         .onChange(of: current) { _ in chosen = nil }
         .onChange(of: currentTab) { _ in chosenTab = nil }
     }
@@ -2735,8 +3241,10 @@ struct AlohaWideTopChrome: View {
             .onChange(of: orientation.isLandscape) { _, _ in
                 scrollHidden = false
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: .topTrailing)
+            // batchIR: no full-screen frame — the root
+            // overlay's topTrailing alignment already
+            // places this pair; a max-size frame made
+            // the whole page its hit area in landscape.
         }
     }
 }
@@ -3852,6 +4360,20 @@ struct AlohaCoverFlowMiniPlayer: View {
         !presentation.isInline || showsInlineTransport
     }
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Detail cover verdict (Jack 2026-12-26 16:45):
+    /// the drawn-glass forms (portrait capsule,
+    /// landscape centre, plugin strip) take the
+    /// Yingxia on-demand scheme while a detail
+    /// shows, as the accessory form does through
+    /// the ink sync; nil off detail, scheme as
+    /// before.
+    @ObservedObject private var detailVerdict =
+        AlohaDetailSchemeVerdict.shared
+    @Environment(\.colorScheme) private var scheme
+    private var resolvedInk: Color? {
+        detailVerdict.isDark.map { $0 ? .white : .black }
+            ?? ink
+    }
     /// Duo outer landscape only (Jack 2026-12-21):
     /// the three transport buttons' spacing tightens
     /// 10 -> 4 and the title truncates; button targets
@@ -3887,7 +4409,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             }
             Group {
                 if player.isResolving, !player.isPlaying {
-                    ProgressView().tint(ink ?? .primary)
+                    ProgressView().tint(resolvedInk ?? .primary)
                         .frame(width: 36, height: 36)
                 } else {
                     transport(player.isPlaying ? "pause.fill" : "play.fill",
@@ -3923,6 +4445,10 @@ struct AlohaCoverFlowMiniPlayer: View {
                       player.currentTrack != nil else { return }
                 player.openNowPlaying()
             })
+        .environment(\.colorScheme,
+                     detailVerdict.isDark.map {
+                         $0 ? ColorScheme.dark : .light
+                     } ?? scheme)
     }
 
     private var trackSummary: some View {
@@ -3945,7 +4471,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(player.currentTrack?.title ?? L.string("coda.notPlaying"))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ink ?? .primary)
+                    .foregroundStyle(resolvedInk ?? .primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if !presentation.isInline {
@@ -3954,7 +4480,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     // Aloha — brand, not layout.
                     Text(player.currentTrack?.displayArtist ?? "Aloha")
                         .font(.caption)
-                        .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
+                        .foregroundStyle(resolvedInk.map { $0.opacity(0.6) } ?? .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -3978,12 +4504,12 @@ struct AlohaCoverFlowMiniPlayer: View {
             Image(systemName: icon)
                 .modifier(AlohaCodaSymbolTransition(symbol: icon))
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(ink ?? .primary)
+                .foregroundStyle(resolvedInk ?? .primary)
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(AlohaCodaTransportButtonStyle(
-            diameter: 36, tint: ink ?? .primary))
+            diameter: 36, tint: resolvedInk ?? .primary))
         .accessibilityLabel(label)
     }
 }
@@ -4495,3 +5021,270 @@ private struct AlohaCoverFlowPlayButton: View {
         .accessibilityIdentifier("coverFlowPlay")
     }
 }
+
+#if os(iOS)
+// MARK: - Scene scroll preservation (batchCQ)
+//
+// Jack 2026-12-24: every page slides up a little each
+// time the app returns from the background — the page
+// does not keep its place, and the drift accumulates.
+// Mechanism, per Coda's `ScenePreservingScrollView`
+// (Wow-CaiCai/Coda, Jack's designated source): UIKit
+// performs a snapshot layout as the scene resigns, and
+// that layout (changed safe-area / bar insets in the
+// snapshot) moves scroll offsets; nothing moves them
+// back on activation. Coda keeps the position with the
+// SwiftUI page instead of the UIKit scroll view
+// (`ScenePreservingScrollView.swift:3-5`): recording
+// suspends at `willResignActive`, before the snapshot
+// layout starts (`:464-470`, `:511-517`), the saved
+// offset is restored at `didBecomeActive` (`:519-523`)
+// and protected while the scene lays out again after
+// activation, settling after 0.3s (`:580-600`). The
+// saved x is measured from the leading content edge,
+// not the raw offset, because the left safe-area inset
+// changes with rotation and with the snapshot layout
+// (`:446-451`, `:537-543`); a page at the top restores
+// to the current top inset (`:576-578`).
+//
+// Aloha's pages are plain ScrollView/List/Form with no
+// per-page wrapper to hang Coda's probe on, so the same
+// mechanism runs once at each root (app root, plugin
+// root and plugin settings): at resign, every scroll
+// view under the root — presented sheets/covers
+// included — records its offset; at activation the
+// offsets are put back and re-asserted through the
+// settle window. Only small drift is corrected: a
+// scroll view that moved far while away (lyrics
+// following playback, a page repositioning itself on
+// foreground) is left where it went, and one the user
+// is touching or flicking is dropped from the restore
+// at once. In the plugin the walk stays inside Aloha's
+// own controller subtree and what it presents — the
+// host's pages are never touched; the player cover the
+// host presents is therefore not covered there.
+
+/// Mounted in the background of each root; registers
+/// the root's hosting controller with the guard.
+struct AlohaSceneScrollGuardProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        // A root-sized background probe must never take
+        // touches (the other root probes already opt out).
+        probe.isUserInteractionEnabled = false
+        probe.backgroundColor = .clear
+        return probe
+    }
+    func updateUIView(_ view: Probe, context: Context) { view.register() }
+    static func dismantleUIView(_ view: Probe, coordinator: Void) {
+        view.unregister()
+    }
+
+    final class Probe: UIView {
+        private weak var controller: UIViewController?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            register()
+        }
+
+        func register() {
+            guard window != nil else { return }
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let found = current as? UIViewController {
+                    guard found !== controller else { return }
+                    if let controller {
+                        AlohaSceneScrollGuard.shared.unregister(controller)
+                    }
+                    controller = found
+                    AlohaSceneScrollGuard.shared.register(found)
+                    return
+                }
+                responder = current.next
+            }
+        }
+
+        func unregister() {
+            if let controller {
+                AlohaSceneScrollGuard.shared.unregister(controller)
+            }
+            controller = nil
+        }
+    }
+}
+
+@MainActor
+private final class AlohaSceneScrollGuard: NSObject {
+    static let shared = AlohaSceneScrollGuard()
+
+    private struct Saved {
+        weak var scroll: UIScrollView?
+        /// x from the leading content edge (Coda
+        /// `recorded`, ScenePreservingScrollView.swift:
+        /// 537-539), y the raw offset.
+        var recorded: CGPoint
+        var atTop: Bool
+        var atLeading: Bool
+    }
+
+    private final class WeakController {
+        weak var controller: UIViewController?
+        init(_ controller: UIViewController) { self.controller = controller }
+    }
+
+    private var roots: [ObjectIdentifier: WeakController] = [:]
+    private var saved: [Saved] = []
+    private var observers: [NSObjectProtocol] = []
+    private var link: CADisplayLink?
+    private var settleUntil: CFTimeInterval = 0
+
+    /// Snapshot-layout drift is inset-sized. Anything
+    /// that moved further than this while away moved on
+    /// purpose and is not pulled back.
+    private static let driftLimit: CGFloat = 160
+
+    func register(_ controller: UIViewController) {
+        roots[ObjectIdentifier(controller)] = WeakController(controller)
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            // UIApplication resigns before the scene's
+            // snapshot layout starts (Coda :465-466):
+            // record here, never at didEnterBackground,
+            // when UIKit may already have laid the
+            // snapshot out (Coda :513-515).
+            center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.snapshot() }
+            },
+            center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restore() }
+            },
+        ]
+    }
+
+    func unregister(_ controller: UIViewController) {
+        roots.removeValue(forKey: ObjectIdentifier(controller))
+    }
+
+    private func snapshot() {
+        stopSettling()
+        saved = collectScrollViews().map { scroll in
+            let insets = scroll.adjustedContentInset
+            return Saved(
+                scroll: scroll,
+                recorded: CGPoint(
+                    x: scroll.contentOffset.x + insets.left,
+                    y: scroll.contentOffset.y),
+                atTop: abs(scroll.contentOffset.y + insets.top) < 0.5,
+                atLeading: abs(scroll.contentOffset.x + insets.left) < 0.5)
+        }
+    }
+
+    private func restore() {
+        guard !saved.isEmpty else { return }
+        apply()
+        // A scene can lay out more than once after
+        // activation; keep protecting the saved
+        // positions until those changes settle (Coda
+        // :580-600, 0.3s).
+        settleUntil = CACurrentMediaTime() + 0.35
+        guard link == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick() {
+        apply()
+        if CACurrentMediaTime() >= settleUntil || saved.isEmpty {
+            stopSettling()
+            saved = []
+        }
+    }
+
+    private func stopSettling() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func apply() {
+        saved = saved.filter { entry in
+            guard let scroll = entry.scroll, scroll.window != nil else {
+                // Not in a window (a tab not showing):
+                // keep it for the settle window in case
+                // it lands, drop it with the rest after.
+                return entry.scroll != nil
+            }
+            // The user's own scroll wins at once.
+            guard !scroll.isTracking, !scroll.isDragging,
+                  !scroll.isDecelerating else { return false }
+            let insets = scroll.adjustedContentInset
+            var target = CGPoint(
+                x: entry.atLeading
+                    ? -insets.left
+                    : max(entry.recorded.x, 0) - insets.left,
+                y: entry.atTop ? -insets.top : entry.recorded.y)
+            let minX = -insets.left
+            let maxX = max(minX, scroll.contentSize.width
+                + insets.right - scroll.bounds.width)
+            let minY = -insets.top
+            let maxY = max(minY, scroll.contentSize.height
+                + insets.bottom - scroll.bounds.height)
+            target.x = min(max(target.x, minX), maxX)
+            target.y = min(max(target.y, minY), maxY)
+            // Moved far while away: on purpose, leave it.
+            guard abs(scroll.contentOffset.x - target.x) <= Self.driftLimit,
+                  abs(scroll.contentOffset.y - target.y) <= Self.driftLimit
+            else { return false }
+            if scroll.contentOffset != target {
+                UIView.performWithoutAnimation {
+                    scroll.setContentOffset(target, animated: false)
+                }
+            }
+            return true
+        }
+    }
+
+    /// Every scroll view under the registered roots,
+    /// including sheets/covers presented from anywhere
+    /// in the subtree. Text views are not pages.
+    private func collectScrollViews() -> [UIScrollView] {
+        roots = roots.filter { $0.value.controller != nil }
+        var queue: [UIView] = []
+        var seenControllers: Set<ObjectIdentifier> = []
+        for root in roots.values {
+            guard let controller = root.controller,
+                  seenControllers.insert(ObjectIdentifier(controller)).inserted
+            else { continue }
+            queue.append(controller.view)
+        }
+        var found: [UIScrollView] = []
+        var seenScrolls: Set<ObjectIdentifier> = []
+        while let view = queue.popLast() {
+            if let scroll = view as? UIScrollView,
+               !(scroll is UITextView), scroll.isScrollEnabled,
+               scroll.bounds.width > 0, scroll.bounds.height > 0,
+               seenScrolls.insert(ObjectIdentifier(scroll)).inserted {
+                found.append(scroll)
+            }
+            // A sheet/cover presented from inside the
+            // subtree is its own hierarchy; walk it too.
+            if let controller = view.next as? UIViewController,
+               let presented = controller.presentedViewController,
+               !presented.isBeingDismissed,
+               seenControllers.insert(ObjectIdentifier(presented)).inserted {
+                queue.append(presented.view)
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return found
+    }
+}
+#endif

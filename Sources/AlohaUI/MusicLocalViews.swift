@@ -67,7 +67,7 @@ struct MusicLocalView: View {
                 if let songs {
                     content(songs)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+                    AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 60)
                 }
             }
             .padding(16)
@@ -75,7 +75,8 @@ struct MusicLocalView: View {
             .frame(maxWidth: .infinity)
         }
         .musicOwnSearch(text: $query, prompt: L.string("own.searchLocal"))
-        .navigationTitle(Self.title)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .musicPickerBar(picker, tracks: section == .songs ? songs ?? [] : [], viewModel: viewModel, player: viewModel.player)
@@ -111,7 +112,7 @@ struct MusicLocalView: View {
             Group {
                 if let scan = own.scan {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
+                        AlohaLoadingMark(size: 18)
                         Text(scan.toRead > 0
                              ? String(format: L.string("own.reading"), scan.read, scan.toRead)
                              : String(format: L.string("own.indexing"), scan.found))
@@ -314,7 +315,8 @@ struct MusicLocalArtistView: View {
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
         }
-        .navigationTitle(title)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .musicPickerBar(picker, tracks: tracks ?? [], viewModel: viewModel, player: viewModel.player)

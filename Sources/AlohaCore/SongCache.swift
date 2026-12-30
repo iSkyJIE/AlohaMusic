@@ -140,6 +140,12 @@ public enum SongCacheQuality {
     public static func tier(forClaim claim: String?) -> String? {
         guard let claim else { return nil }
         let text = claim.lowercased()
+        if text.contains("sky") || text.contains("spatial")
+            || text.contains("atmos") || text.contains("dolby")
+            || text.contains("全景") { return "sky" }
+        if text.contains("jyeffect") || text.contains("臻音") {
+            return "jyeffect"
+        }
         if text.contains("master") || text.contains("母带") { return "jymaster" }
         if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return "hires" }
         if text.contains("lossless") || text.contains("flac") || text.contains("alac")
@@ -164,8 +170,18 @@ public enum SongCacheQuality {
     /// "hires" meant the cache never served a 母带 ask
     /// and the local row capped at Hi-Res.
     public static func tier(format: MusicAudioFormat?, claim: String?) -> String? {
-        if tier(forClaim: claim) == "jymaster" { return "jymaster" }
-        return tier(forFormat: format) ?? tier(forClaim: claim)
+        let claimed = tier(forClaim: claim)
+        // A top-tier claim stands only on a lossless
+        // file (Coda labelled, CustomAudioSource
+        // .swift:501-513): an LX token claim names the
+        // token asked, and a lossy file served for it
+        // must not be cached as master/sky/effect.
+        if claimed == "jymaster" || claimed == "sky"
+            || claimed == "jyeffect",
+           format == nil || format?.isLossless == true {
+            return claimed
+        }
+        return tier(forFormat: format) ?? claimed
     }
 
     public static func tier(forFormat format: MusicAudioFormat?) -> String? {
@@ -177,9 +193,11 @@ public enum SongCacheQuality {
             return "lossless"
         }
         guard let bitrate = format.bitrate else { return nil }
-        if bitrate >= 250 { return "exhigh" }
-        if bitrate >= 160 { return "higher" }
-        return "standard"
+        // AudioQualityCheck.lossyTier: <=128k standard,
+        // <=192k higher, above exhigh.
+        if bitrate <= 128 { return "standard" }
+        if bitrate <= 192 { return "higher" }
+        return "exhigh"
     }
 }
 

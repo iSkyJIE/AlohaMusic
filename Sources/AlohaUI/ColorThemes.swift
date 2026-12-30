@@ -41,6 +41,12 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     // strip) and four colours for icons.
     case sunshineBeach = "SunshineBeach", watermelon = "Watermelon", tropical = "Tropical", sunsetSky = "SunsetSky"
     case mintLemonade = "MintLemonade", peachSoda = "PeachSoda", neonNight = "NeonNight", aurora = "Aurora"
+    // Holidays: mixed themes with decorations of their own (FestivalOrnaments), worn by themselves while the holiday
+    // lasts in Yingxia (Festivals), and there to pick any time (App/ColorThemes.swift:24-26).
+    // Aloha ports the palettes and the background ornaments (Jack 2026-12-24: the Christmas
+    // theme in Yingxia has snowflakes over the background, ours had none); the auto-wear
+    // system and the launch celebration fall are not ported.
+    case christmas = "Christmas", newYear = "NewYear", springFestival = "SpringFestival"
     case custom = "Custom"
 
     static let standard = ColorTheme.classic
@@ -69,6 +75,9 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
         case .peachSoda: L.string("Peach Soda")
         case .neonNight: L.string("Neon Night")
         case .aurora: L.string("Aurora")
+        case .christmas: L.string("Christmas")
+        case .newYear: L.string("New Year")
+        case .springFestival: L.string("Spring Festival")
         case .custom: L.string("Custom")
         }
     }
@@ -79,6 +88,33 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     /// renders a tile for every theme including Custom, so this must never be nil (1.0.34: tapping
     /// Settings › Color Theme crashed here on the Custom tile's force unwrap).
     var palette: ThemePalette { self == .custom ? ThemePalette.custom([:]) : ThemePalette.all[self]! }
+
+    /// The holiday whose decorations the theme draws over page backgrounds; nil for the everyday themes
+    /// (Yingxia App/ColorThemes.swift:71-79, where the style is `FestivalFeed.Style`,
+    /// Sources/TVCore/FestivalFeed.swift:66-67).
+    var festival: FestivalStyle? {
+        switch self {
+        case .christmas: .christmas
+        case .newYear: .newYear
+        case .springFestival: .springFestival
+        default: nil
+        }
+    }
+}
+
+/// A holiday theme's ornament style (Yingxia `FestivalFeed.Style`,
+/// Sources/TVCore/FestivalFeed.swift:66-67; raw values verbatim, they seed the scatter).
+enum FestivalStyle: String, Sendable {
+    case christmas, newYear, springFestival
+
+    /// The theme wearing this style (Yingxia `ColorTheme.init(_:)`, App/ColorThemes.swift:81-88).
+    var theme: ColorTheme {
+        switch self {
+        case .christmas: .christmas
+        case .newYear: .newYear
+        case .springFestival: .springFestival
+        }
+    }
 }
 
 /// One theme's colours, light and dark (Yingxia `ThemePalette`,
@@ -249,6 +285,21 @@ struct ThemePalette: Sendable {
                        onStatus: Color(white: 0.06),
                        decor: [rgb(0.36, 0.90, 0.62), rgb(0.66, 0.52, 1.0), rgb(0.22, 0.80, 0.86), rgb(1.0, 0.52, 0.76)],
                        light: rgb(0.10, 0.55, 0.45), dark: rgb(0.45, 0.95, 0.70)),
+        // Pine and holly with gold: a green canvas warming to berry red, a red title bar, a gold strip.
+        .christmas: mixed(canvas: [152, 140, 354], sidebar: [150, 140], title: 354, status: Color(red: 0.95, green: 0.74, blue: 0.28),
+                          onStatus: Color(white: 0.06),
+                          decor: [rgb(0.94, 0.26, 0.30), rgb(0.24, 0.74, 0.46), rgb(1.0, 0.80, 0.32), rgb(0.62, 0.86, 1.0)],
+                          light: rgb(0.75, 0.12, 0.17), dark: rgb(1.0, 0.47, 0.47)),
+        // Midnight into violet, lit with champagne gold.
+        .newYear: mixed(canvas: [232, 255, 285], sidebar: [235, 250], title: 228, status: Color(red: 1.0, green: 0.80, blue: 0.36),
+                        onStatus: Color(white: 0.06),
+                        decor: [rgb(1.0, 0.80, 0.32), rgb(1.0, 0.46, 0.70), rgb(0.66, 0.54, 1.0), rgb(0.36, 0.84, 1.0)],
+                        light: rgb(0.70, 0.46, 0.0), dark: rgb(1.0, 0.82, 0.40)),
+        // Lantern red to amber, with gold.
+        .springFestival: mixed(canvas: [356, 8, 30], sidebar: [355, 5], title: 0, status: Color(red: 1.0, green: 0.78, blue: 0.26),
+                               onStatus: Color(white: 0.06),
+                               decor: [rgb(0.96, 0.24, 0.24), rgb(1.0, 0.78, 0.26), rgb(1.0, 0.52, 0.24), rgb(1.0, 0.50, 0.60)],
+                               light: rgb(0.78, 0.10, 0.12), dark: rgb(1.0, 0.78, 0.32)),
         // Neutral greys with no tint, and a near-black canvas.
         .graphite: ThemePalette(accentLight: Color(white: 0.12), accentDark: Color(white: 0.92), onAccentLight: .white, onAccentDark: Color(white: 0.06),
                                 backdropLight: Color(white: 0.965), backdropDark: Color(white: 0.02),
@@ -492,9 +543,119 @@ struct AlohaResolvedColorScheme: ViewModifier {
     }
 }
 
+
+/// iPhone Duo layout spec (Jack 2026-12-25): page
+/// content and detail lists live in the safe-area
+/// interface, clear of the auxiliary rail; a
+/// full-screen cover extends under the rail, and
+/// horizontal-scrolling content may fill the whole
+/// screen. Applied to a horizontal shelf, this
+/// expands its viewport to both window edges (under
+/// the rail, whichever side rotation puts it on)
+/// while scroll-content margins equal to the window
+/// side insets keep the first card clear of the rail
+/// at rest and let the last card scroll clear of it.
+/// Synchronous system safe-area handling only: no
+/// self-measured width is stored, so nothing feeds
+/// back into the page column width (the cover/column
+/// growth Jack reported 2026-12-25 came from that).
+struct AlohaDuoFullBleedHorizontal: ViewModifier {
+    func body(content: Content) -> some View {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .max { $0.bounds.width < $1.bounds.width }
+        let leading = window?.safeAreaInsets.left ?? 0
+        let trailing = window?.safeAreaInsets.right ?? 0
+        content
+            .ignoresSafeArea(.container, edges: .horizontal)
+            .contentMargins(.leading, leading, for: .scrollContent)
+            .contentMargins(.trailing, trailing, for: .scrollContent)
+    }
+}
+
 extension View {
+    func alohaDuoFullBleedHorizontal() -> some View {
+        modifier(AlohaDuoFullBleedHorizontal())
+    }
+
     func alohaResolvedColorScheme(settingsStore: PluginSettingsStore) -> some View {
         modifier(AlohaResolvedColorScheme(settingsStore: settingsStore))
+    }
+
+    /// No navigation-bar background strip (Jack
+    /// 2026-12-24: every page's top bar, the artist
+    /// page's translucent title strip in his
+    /// screenshot, should go; back button and title
+    /// stay). Coda's recipe verbatim in shape
+    /// (`compatHiddenToolbarBackground`,
+    /// DesignSystem/Theme.swift:229-242):
+    /// `toolbarBackgroundVisibility` is iOS 18+, so
+    /// iOS 17 falls back to `toolbarBackground`.
+    /// Coda scopes it `.automatic` on its FM page
+    /// (Features/Pages/FMView.swift:23); Aloha scopes
+    /// `.navigationBar` so the tab bar keeps its
+    /// ground. Applied on every page that sets a
+    /// navigation title (Jack 2026-12-25, build 574:
+    /// the strip was still on every page — the root
+    /// appearance probe in `AlohaWindowGround` does
+    /// not reach SwiftUI's bar on iOS 26+, and a
+    /// toolbar-background preference only reaches
+    /// the bar from the page currently showing, so
+    /// root-applied it never reaches pushed pages).
+    /// On iOS 26 the scroll-edge effect is hidden
+    /// too: it paints its own material strip under
+    /// the bar even with the toolbar background
+    /// hidden. The bar's title text is gone too
+    /// (Jack 2026-12-25, build 576: remove the top
+    /// title entirely, not only its background) —
+    /// every page sets an empty navigation title,
+    /// so only the back button and toolbar items
+    /// remain in the bar. That is only the
+    /// collapsing bar title: a page's own large
+    /// title stays in its content
+    /// (`AlohaPageLargeTitle`, Jack 2026-12-25
+    /// correction — DR had emptied the five
+    /// large-title pages along with the bar).
+    @ViewBuilder
+    func alohaHiddenNavigationBarBackground() -> some View {
+        if #available(iOS 26.0, *) {
+            toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+                .scrollEdgeEffectHidden(true, for: .top)
+        } else if #available(iOS 18.0, *) {
+            toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        } else {
+            toolbarBackground(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+/// A page's in-content large title (Jack 2026-12-25:
+/// only the collapsing title bar goes, the page's
+/// large title does not). Coda's own form is
+/// `AppTabRootTitleHeader`
+/// (Features/Shared/AppNavigationBarBackground.swift:
+/// 75-101): first in the scrolling content,
+/// `.largeTitle.bold()` (DesignSystem/Theme.swift:74),
+/// one line, minimumScaleFactor 0.6, header trait,
+/// 12pt gap below (:86), hit testing off. The one
+/// difference is Jack's: Coda's bar then shows the
+/// inline title once the large one scrolls away
+/// (:77-78) — that collapsing bar title is what he
+/// removed, so these pages keep an empty navigation
+/// title and this header simply scrolls away with
+/// the content. Callers pad it to their own inset
+/// and fold their stack spacing into the 12pt gap.
+struct AlohaPageLargeTitle: View {
+    let title: String
+    var body: some View {
+        Text(title)
+            .font(.largeTitle.bold())
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
     }
 }
 
@@ -600,7 +761,8 @@ struct ColorThemeSettingsView: View {
         // including Classic — switching theme here recolours the
         // page live through the settings environment.
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(L.string("Color Theme"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -609,13 +771,122 @@ struct ColorThemeSettingsView: View {
 struct ThemeCanvas: View {
     let palette: ThemePalette
     let dark: Bool
+    /// A holiday theme's ornaments over the canvas (Yingxia `Backdrop`, App/GlassKit.swift:743-750:
+    /// the canvas with `FestivalOrnaments` overlaid when the theme has a festival). Nil — the
+    /// picker swatches, which Yingxia draws plain (`ColorThemeSwatch`, App/ColorThemes.swift:644) —
+    /// draws the canvas alone. In Yingxia a feed can turn a worn holiday's ornaments off
+    /// (`Festivals.drawsOrnaments`, App/Festivals.swift:117-120); Aloha has no festival feed and
+    /// the theme is the one the user picked, which Yingxia always draws (`guard ... else { return true }`).
+    var festival: FestivalStyle? = nil
     var body: some View {
-        if let regions = palette.regions {
-            LinearGradient(colors: dark ? regions.canvasDark : regions.canvasLight, startPoint: .topLeading, endPoint: .bottomTrailing)
-        } else {
-            dark ? palette.backdropDark : palette.backdropLight
+        Group {
+            if let regions = palette.regions {
+                LinearGradient(colors: dark ? regions.canvasDark : regions.canvasLight, startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else {
+                dark ? palette.backdropDark : palette.backdropLight
+            }
+        }
+        .overlay {
+            if let festival {
+                FestivalOrnaments(style: festival, dark: dark)
+            }
         }
     }
+}
+
+/// A holiday theme's ornaments over a page background: a glow or two and scattered flakes, sparkles or diamonds,
+/// faint enough to read over. Still; the same picture each time for a given size.
+/// (Yingxia `FestivalOrnaments`, App/FestivalDecor.swift:8-78, verbatim; only the style type is
+/// Aloha's `FestivalStyle` for `FestivalFeed.Style` and `ColorTheme(style)` is `style.theme`.)
+struct FestivalOrnaments: View {
+    let style: FestivalStyle
+    let dark: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            var random = SeededRandom(seed: style.rawValue.stableHash)
+            let palette = style.theme.palette
+            let decor = palette.regions?.decorDark ?? ThemeRegions.standardDecor
+            // Glows: soft light pooled in two corners.
+            for glow in glows(decor) {
+                let center = CGPoint(x: glow.x * size.width, y: glow.y * size.height)
+                let radius = max(size.width, size.height) * glow.radius
+                context.fill(Path(CGRect(origin: .zero, size: size)),
+                             with: .radialGradient(Gradient(colors: [glow.color.opacity(dark ? 0.26 : 0.14), .clear]),
+                                                   center: center, startRadius: 0, endRadius: radius))
+            }
+            let ink = ink(decor)
+            let symbols = ink.map { color -> GraphicsContext.ResolvedImage in
+                var image = context.resolve(Image(systemName: style == .christmas ? "snowflake" : "sparkle"))
+                image.shading = .color(color)
+                return image
+            }
+            let count = min(80, max(14, Int(size.width * size.height / 16_000)))
+            for _ in 0..<count {
+                let point = CGPoint(x: random.unit() * size.width, y: random.unit() * size.height)
+                let tone = Int(random.unit() * Double(ink.count)) % ink.count
+                context.opacity = (dark ? 0.08 : 0.14) + random.unit() * (dark ? 0.2 : 0.22)
+                switch random.unit() {
+                case ..<0.3:
+                    let side = 9 + random.unit() * 16
+                    context.draw(symbols[tone], in: CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side))
+                case ..<0.45 where style == .springFestival:
+                    // A diamond, as a 福 card hangs.
+                    let side = 5 + random.unit() * 7
+                    var diamond = context
+                    diamond.translateBy(x: point.x, y: point.y)
+                    diamond.rotate(by: .degrees(45))
+                    diamond.fill(Path(CGRect(x: -side / 2, y: -side / 2, width: side, height: side)), with: .color(ink[tone]))
+                default:
+                    let radius = 1.2 + random.unit() * 2.4
+                    context.fill(Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
+                                 with: .color(ink[tone]))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func glows(_ decor: [Color]) -> [(x: Double, y: Double, radius: Double, color: Color)] {
+        switch style {
+        case .christmas: [(1, 0, 0.55, decor[0]), (0, 1, 0.5, decor[2])]
+        case .newYear: [(0.5, 0, 0.6, decor[0]), (1, 1, 0.5, decor[2])]
+        case .springFestival: [(1, 0, 0.55, decor[1]), (0, 1, 0.5, decor[2])]
+        }
+    }
+
+    /// The ornaments' colours: snow is white on dark pages and a winter blue on light ones; the others take the
+    /// theme's golds and reds.
+    private func ink(_ decor: [Color]) -> [Color] {
+        switch style {
+        case .christmas: dark ? [.white, Color(red: 0.86, green: 0.94, blue: 1)] : [Color(red: 0.45, green: 0.62, blue: 0.80), decor[0]]
+        case .newYear: [decor[0], decor[1], decor[3]]
+        case .springFestival: [decor[1], decor[0]]
+        }
+    }
+}
+
+/// A repeatable sequence (SplitMix64), so the ornaments land in the same places every time a page draws.
+/// (Yingxia App/FestivalDecor.swift:211-229, verbatim.)
+struct SeededRandom {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    /// A number in 0..<1.
+    mutating func unit() -> Double {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        z ^= z >> 31
+        return Double(z >> 11) / Double(1 << 53)
+    }
+}
+
+private extension String {
+    /// The same number on every launch, unlike `hashValue`.
+    var stableHash: UInt64 { unicodeScalars.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1.value) } }
 }
 
 /// The theme canvas behind one page (Yingxia `Backdrop` /
@@ -632,7 +903,7 @@ struct ThemeBackdrop: View {
     let settings: PluginSettings
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
+        ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark, festival: settings.theme.festival)
             .ignoresSafeArea()
     }
 }
@@ -690,8 +961,210 @@ struct AlohaWindowGround: ViewModifier {
     @ObservedObject var settingsStore: PluginSettingsStore
     func body(content: Content) -> some View {
         content
+            // Theme accent at the root itself (Jack
+            // 2026-12-26: 配色主题乱七八糟): this modifier
+            // is observed, so a theme picked in Settings
+            // retints every control, sheet and presenter
+            // at once. Tint only inside the navigation
+            // (the old form) left root sheets, the player
+            // presenter and the disclaimer/update prompts
+            // on the system accent, and a stale accent
+            // captured when the root first rendered.
+            .tint(settingsStore.settings.themeAccent)
             .background { ThemeBackdrop(settings: settingsStore.settings) }
             .background(WindowGroundProbe(palette: settingsStore.settings.themePalette))
+            .background(NavigationBarBackgroundProbe())
+    }
+
+    /// Every navigation bar in the window loses its
+    /// background strip (Jack 2026-12-24), title and
+    /// back button untouched. The mechanism is
+    /// Coda's: style the existing bar through its
+    /// appearances from a probe inside the stack,
+    /// UIKit keeping layout, titles, buttons and
+    /// the back gesture
+    /// (`LegacyPhoneNavigationGlass` /
+    /// `NavigationGlassController.applyAppearance`,
+    /// Features/Shared/AppNavigationBarBackground.swift:285-340,
+    /// applied per stack at Features/Navigation.swift:214,385).
+    /// Coda paints a glass material there and only
+    /// below iOS 26 (`PhoneNavigationGlass`,
+    /// :269-282); Jack asked for no strip at all, so
+    /// every appearance — standard, scroll-edge and
+    /// both compact forms, as Coda sets all four
+    /// (:332-335) — is transparent with a clear
+    /// shadow, on every release. One probe at the
+    /// root (this modifier already sits on the app
+    /// root and the plugin root) walks the window's
+    /// controllers, presented ones included, the
+    /// way `WindowGroundProbe` paints containers;
+    /// each bar's own appearances are saved and
+    /// restored when the root leaves the window, so
+    /// the Gnoix host is never left stripped.
+    private struct NavigationBarBackgroundProbe: UIViewRepresentable {
+        func makeUIView(context: Context) -> ProbeView {
+            let view = ProbeView()
+            view.isUserInteractionEnabled = false
+            view.backgroundColor = .clear
+            return view
+        }
+        func updateUIView(_ view: ProbeView, context: Context) {
+            // Root updates arrive constantly (player
+            // progress ticks); scheduling the 0/0.45s
+            // reapply on every one kept the main runloop
+            // walking the controller tree forever, which
+            // the settings page felt as 卡卡的 (Jack
+            // 2026-12-26). New stacks still arrive through
+            // didMoveToWindow / layout / trait changes,
+            // which schedule unconditionally.
+            if view.apply() { view.scheduleReapply() }
+        }
+        static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.restore() }
+
+        final class ProbeView: UIView {
+            private final class Stripped {
+                weak var bar: UINavigationBar?
+                /// The transparent appearance we installed;
+                /// while the bar still carries it, apply()
+                /// leaves the bar alone — reassigning all
+                /// four appearances on every root update
+                /// (player progress ticks included) rebuilt
+                /// the bar under the user's finger, so the
+                /// auxiliary … menu sometimes needed a
+                /// second tap (Jack 2026-12-25).
+                var installed: UINavigationBarAppearance?
+                let standard: UINavigationBarAppearance
+                let scrollEdge: UINavigationBarAppearance?
+                let compact: UINavigationBarAppearance?
+                let compactScrollEdge: UINavigationBarAppearance?
+                init(bar: UINavigationBar) {
+                    self.bar = bar
+                    standard = bar.standardAppearance
+                    scrollEdge = bar.scrollEdgeAppearance
+                    compact = bar.compactAppearance
+                    compactScrollEdge = bar.compactScrollEdgeAppearance
+                }
+            }
+
+            private var stripped: [Stripped] = []
+            private var lastBarCount = -1
+            private var lastSize: CGSize = .zero
+            private var reapplyGeneration = 0
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                if window == nil { restore() } else { apply(); scheduleReapply() }
+            }
+
+            override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+                super.traitCollectionDidChange(previousTraitCollection)
+                guard window != nil else { return }
+                apply()
+                scheduleReapply()
+            }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                guard bounds.size != lastSize else { return }
+                lastSize = bounds.size
+                apply()
+                scheduleReapply()
+            }
+
+            /// True when a bar was newly stripped.
+            @discardableResult
+            func apply() -> Bool {
+                guard let window, let root = window.rootViewController else { return false }
+                var changed = false
+                var bars: [UINavigationBar] = []
+                collect(root, into: &bars)
+                for bar in bars {
+                    if !stripped.contains(where: { $0.bar === bar }) {
+                        stripped.append(Stripped(bar: bar))
+                    }
+                    guard let entry = stripped.first(where: { $0.bar === bar }),
+                          entry.installed == nil
+                            || bar.standardAppearance !== entry.installed
+                    else { continue }
+                    // Strip only the background: keep the
+                    // bar's own button / back / done
+                    // appearances and title attributes, so
+                    // the theme tint SwiftUI put on the
+                    // auxiliary … menu survives the
+                    // scroll-edge → standard appearance
+                    // switch instead of flipping to the
+                    // system label colour once the page
+                    // scrolls (Jack 2026-12-25: 在上面时
+                    // 显示配色主题，滑下来又变白色).
+                    let previous = bar.standardAppearance
+                    let appearance = UINavigationBarAppearance()
+                    appearance.configureWithTransparentBackground()
+                    appearance.shadowColor = .clear
+                    appearance.buttonAppearance = previous.buttonAppearance
+                    appearance.doneButtonAppearance = previous.doneButtonAppearance
+                    appearance.backButtonAppearance = previous.backButtonAppearance
+                    appearance.titleTextAttributes = previous.titleTextAttributes
+                    appearance.largeTitleTextAttributes = previous.largeTitleTextAttributes
+                    bar.standardAppearance = appearance
+                    bar.scrollEdgeAppearance = appearance
+                    bar.compactAppearance = appearance
+                    bar.compactScrollEdgeAppearance = appearance
+                    entry.installed = appearance
+                    changed = true
+                }
+                stripped.removeAll { $0.bar == nil }
+                // A stack mounted since the last update
+                // (a sheet landing) changes the bar count
+                // even when this pass stripped nothing new:
+                // keep the scheduled reapply for it.
+                if bars.count != lastBarCount { changed = true }
+                lastBarCount = bars.count
+                return changed
+            }
+
+            /// Stacks mounted after this update (a
+            /// fold's tab-count change, a sheet's own
+            /// stack landing with the presentation)
+            /// are stripped on the next runloop turn
+            /// and again after the turn would have
+            /// finished, as `WindowGroundProbe`
+            /// repaints; a newer schedule supersedes
+            /// the pending one.
+            func scheduleReapply() {
+                guard window != nil else { return }
+                reapplyGeneration += 1
+                let generation = reapplyGeneration
+                for delay in [0.0, 0.45] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.reapplyGeneration == generation else { return }
+                        self.apply()
+                    }
+                }
+            }
+
+            private func collect(_ controller: UIViewController,
+                                 into bars: inout [UINavigationBar]) {
+                if let navigation = controller as? UINavigationController {
+                    bars.append(navigation.navigationBar)
+                }
+                for child in controller.children { collect(child, into: &bars) }
+                if let presented = controller.presentedViewController {
+                    collect(presented, into: &bars)
+                }
+            }
+
+            func restore() {
+                for entry in stripped {
+                    guard let bar = entry.bar else { continue }
+                    bar.standardAppearance = entry.standard
+                    bar.scrollEdgeAppearance = entry.scrollEdge
+                    bar.compactAppearance = entry.compact
+                    bar.compactScrollEdgeAppearance = entry.compactScrollEdge
+                    entry.installed = nil
+                }
+                stripped = []
+            }
+        }
     }
 
     private struct WindowGroundProbe: UIViewRepresentable {
@@ -716,6 +1189,8 @@ struct AlohaWindowGround: ViewModifier {
             }
 
             private var ground: UIColor?
+            private var lastLight: UIColor?
+            private var lastDark: UIColor?
             private var painted: [Painted] = []
             private var lastSize: CGSize = .zero
             private var repaintGeneration = 0
@@ -751,6 +1226,23 @@ struct AlohaWindowGround: ViewModifier {
             func apply(_ palette: ThemePalette) {
                 let light = UIColor(palette.backdropLight)
                 let dark = UIColor(palette.backdropDark)
+                // updateUIView runs on every root update
+                // (player progress ticks included). A fresh
+                // dynamic UIColor each time defeated
+                // paint()'s identity guard, so every update
+                // reassigned backgroundColor on the window
+                // and every container and scheduled two
+                // more paints — constant layer invalidation
+                // under whatever page was showing, the
+                // settings page included (Jack 2026-12-26:
+                // 项目设置页面卡卡的). Same backdrop
+                // colours: nothing to repaint. New
+                // containers still arrive through
+                // didMoveToWindow / layout / trait changes.
+                if ground != nil, lastLight?.isEqual(light) == true,
+                   lastDark?.isEqual(dark) == true { return }
+                lastLight = light
+                lastDark = dark
                 ground = UIColor { traits in
                     traits.userInterfaceStyle == .dark ? dark : light
                 }

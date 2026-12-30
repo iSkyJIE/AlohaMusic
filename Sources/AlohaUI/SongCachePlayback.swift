@@ -48,6 +48,12 @@ import UniformTypeIdentifiers
 final class SongCachePlaybackHandle {
     private let lock = NSLock()
     private var cancelAction: (() -> Void)?
+    /// For an HLS playback: where its already-fetched parts
+    /// can be read for fluid-backdrop analysis
+    /// (`AlohaHLSFluidFeeder`). Nil for progressive streams
+    /// (those tap normally) and when no cache candidate is
+    /// claimed the closures simply yield nothing.
+    var hlsAnalysisSource: AlohaHLSAnalysisSource?
 
     init(_ cancelAction: @escaping () -> Void) {
         self.cancelAction = cancelAction
@@ -86,7 +92,9 @@ enum SongCachePlayback {
             guard let proxyURL = SongCacheHLSProxyServer.shared.register(session)
             else { return nil }
             let asset = AVURLAsset(url: proxyURL)
-            return (asset, SongCachePlaybackHandle { session.cancel() })
+            let handle = SongCachePlaybackHandle { session.cancel() }
+            handle.hlsAnalysisSource = session.analysisSource
+            return (asset, handle)
         }
         guard SongCacheEligibility.shouldCache(url: url),
               let loader = SongCacheResourceLoader(
@@ -1038,6 +1046,12 @@ private final class SongCacheHLSSession: @unchecked Sendable {
     private var candidateID: String?
     private var candidateText: String?
     private var writeSession: SongCacheWriteSession?
+    /// The candidate's folders for fluid analysis: parts
+    /// land in the partial folder and move to the final
+    /// folder whole when the copy commits, so the feeder
+    /// resolves the folder per segment.
+    private var analysisPartialFolder: URL?
+    private var analysisFinalFolder: URL?
     private var limitBytes: Int64 = 0
     private var fetchedParts: Set<Int> = []
     private var fetchedBytes: Int64 = 0
@@ -1064,6 +1078,24 @@ private final class SongCacheHLSSession: @unchecked Sendable {
         self.servedBitrate = servedBitrate
         self.store = store
         self.settings = settings
+    }
+
+    /// Fluid-backdrop analysis over the parts this session
+    /// already fetched for playback; no extra fetch.
+    var analysisSource: AlohaHLSAnalysisSource {
+        AlohaHLSAnalysisSource(
+            playlistText: { [weak self] in
+                guard let self else { return nil }
+                lock.lock()
+                defer { lock.unlock() }
+                return candidateText
+            },
+            folder: { [weak self] in
+                guard let self else { return nil }
+                lock.lock()
+                defer { lock.unlock() }
+                return committed ? analysisFinalFolder : analysisPartialFolder
+            })
     }
 
     func cancel() {
@@ -1227,6 +1259,8 @@ private final class SongCacheHLSSession: @unchecked Sendable {
         candidateID = playlistID
         candidateText = text
         writeSession = session
+        analysisPartialFolder = session.partialFileURL
+        analysisFinalFolder = session.finalFileURL
         limitBytes = Int64(limitMB) * 1_000_000
         lock.unlock()
     }
@@ -1388,6 +1422,8 @@ private final class SongCacheHLSSession: @unchecked Sendable {
         writeSession = nil
         candidateID = nil
         candidateText = nil
+        analysisPartialFolder = nil
+        analysisFinalFolder = nil
         fetchedParts.removeAll()
         fetchedBytes = 0
         lock.unlock()

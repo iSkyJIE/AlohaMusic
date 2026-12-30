@@ -709,3 +709,213 @@ public enum SourcedSearch {
         MusicMatching.merge(lists, query: query)
     }
 }
+
+// MARK: - Similar Songs & instrumental (Yingxia MusicRadio.swift / MusicInstrumental.swift, latest)
+
+public enum MusicInstrumental {
+    public static let choices = 4
+    public static func canLook(_ track: PlaylistTrack) -> Bool {
+        !track.tags.contains(.instrumental) && !plainTitle(track.title).isEmpty
+            && !MusicMatching.artistNames(track).isEmpty
+    }
+    public static func plainTitle(_ title: String) -> String {
+        let plain = MusicVersionTag.stripVersion(from: title)
+        return plain.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : plain
+    }
+    public static func queries(for track: PlaylistTrack) -> [String] {
+        let title = plainTitle(track.title)
+        let artist = MusicMatching.artistNames(track).first ?? ""
+        return ["伴奏", "instrumental"].map { [title, artist, $0].filter { !$0.isEmpty }.joined(separator: " ") }
+    }
+    public static func names(_ title: String, accompanimentOf original: String) -> Bool {
+        let base = MusicMatching.baseTitle(original)
+        guard !base.isEmpty else { return false }
+        if MusicVersionTag.displayKinds(in: title).contains(.instrumental),
+           MusicMatching.baseTitle(title) == base { return true }
+        let whole = MusicMatching.foldedAlphanumerics(title)
+        guard whole.count > base.count, whole.hasPrefix(base) else { return false }
+        var rest = String(whole.dropFirst(base.count))
+        for ending in ["version", "ver", "版"] where rest.count > ending.count && rest.hasSuffix(ending) {
+            rest.removeLast(ending.count); break
+        }
+        return suffixes.contains(rest)
+    }
+    static let suffixes: Set<String> = Set(
+        (MusicVersionTagKind.keywords.first { $0.0 == .instrumental }?.1 ?? [])
+            .map(MusicMatching.foldedAlphanumerics).filter { !$0.isEmpty })
+    public static func matches(_ candidates: [PlaylistTrack], for original: PlaylistTrack) -> [PlaylistTrack] {
+        let artists = Set(MusicMatching.artistNames(original).map(MusicMatching.foldedAlphanumerics)).subtracting([""])
+        guard canLook(original), !artists.isEmpty else { return [] }
+        let versions = Set(original.tags).subtracting([.alternate])
+        var scored: [(track: PlaylistTrack, score: Double)] = []
+        for candidate in candidates {
+            guard !candidate.allSongIDs.isEmpty,
+                  !candidate.allSongIDs.contains(where: { original.allSongIDs[$0.key] == $0.value }),
+                  names(candidate.title, accompanimentOf: original.title),
+                  Set(candidate.tags).subtracting([.instrumental, .alternate]) == versions else { continue }
+            let theirs = Set(MusicMatching.artistNames(candidate).map(MusicMatching.foldedAlphanumerics)).subtracting([""])
+            guard !theirs.isDisjoint(with: artists) else { continue }
+            var score = theirs == artists ? 10.0 : 5.0
+            if let length = original.durationSeconds, let other = candidate.durationSeconds {
+                let gap = abs(length - other)
+                guard gap <= max(20, length * 0.15) else { continue }
+                score += 5 * (1 - gap / max(20, length * 0.15))
+            }
+            score += Double(candidate.allSongIDs.count - 1)
+            scored.append((candidate, score))
+        }
+        let ranked = scored.enumerated().sorted {
+            $0.element.score == $1.element.score ? $0.offset < $1.offset : $0.element.score > $1.element.score
+        }.map(\.element.track)
+        var kept: [PlaylistTrack] = []
+        for track in ranked where !kept.contains(where: { sameRelease($0, track) }) {
+            kept.append(track)
+            if kept.count == choices { break }
+        }
+        return kept
+    }
+    static func sameRelease(_ a: PlaylistTrack, _ b: PlaylistTrack) -> Bool {
+        let sameTitle = MusicMatching.foldedAlphanumerics(a.title) == MusicMatching.foldedAlphanumerics(b.title)
+        guard sameTitle || MusicMatching.baseTitle(a.title) == MusicMatching.baseTitle(b.title) && Set(a.tags) == Set(b.tags) else { return false }
+        guard let left = a.durationSeconds, let right = b.durationSeconds else { return sameTitle }
+        return abs(left - right) <= MusicMatching.durationTolerance(max(left, right))
+    }
+}
+
+public actor MusicInstrumentalFinder {
+    public static let shared = MusicInstrumentalFinder()
+    private let catalogs: [any MusicCatalogSource]
+    private var answers: [String: (found: [PlaylistTrack], date: Date)] = [:]
+    public init(catalogs: [any MusicCatalogSource]? = nil) {
+        self.catalogs = catalogs ?? MusicPlaylistMatcher.defaultCatalogs()
+    }
+    public func versions(of track: PlaylistTrack) async -> [PlaylistTrack] {
+        guard MusicInstrumental.canLook(track) else { return [] }
+        if let answer = answers[track.id], Date().timeIntervalSince(answer.date) < 3600 { return answer.found }
+        let catalogs = catalogs
+        let queries = MusicInstrumental.queries(for: track)
+        let lists = await withTaskGroup(of: (Int, [PlaylistTrack]).self) { group in
+            for (q, query) in queries.enumerated() {
+                for (c, catalog) in catalogs.enumerated() {
+                    group.addTask { (q * catalogs.count + c, (try? await catalog.search(query, page: 1)) ?? []) }
+                }
+            }
+            var lists = [[PlaylistTrack]](repeating: [], count: queries.count * catalogs.count)
+            for await (index, list) in group { lists[index] = list }
+            return lists
+        }
+        guard !Task.isCancelled else { return [] }
+        let found = MusicInstrumental.matches(MusicMatching.merge(lists), for: track)
+        answers[track.id] = (found, Date())
+        if answers.count > 100, let oldest = answers.min(by: { $0.value.date < $1.value.date })?.key { answers[oldest] = nil }
+        return found
+    }
+}
+
+/// Similar Songs queue filler (Yingxia `MusicRadio`): artist's most played
+/// (half a batch at most) + same genre/language. Yingxia first asks the
+/// catalogs' similar lists through the recommended script; Aloha's host
+/// has no script runtime (parsing lives in plugins), so the fallback is
+/// the path here — stated gap, not a silent substitute.
+public struct MusicRadio: Sendable {
+    public static let batch = 10
+    public static let lowWater = 3
+    public static let recentWindow: TimeInterval = 6 * 3600
+    let catalogs: [any MusicCatalogSource]
+    public init(catalogs: [any MusicCatalogSource] = [QQMusicCatalog(), NeteaseMusicCatalog()]) {
+        self.catalogs = catalogs
+    }
+    public func more(seeds: [PlaylistTrack], avoiding: [PlaylistTrack], count: Int = batch) async -> [PlaylistTrack] {
+        guard let lead = seeds.first else { return [] }
+        var found: [PlaylistTrack] = []
+        func add(_ candidates: [PlaylistTrack], limit: Int = .max) {
+            let fresh = Self.fresh(candidates, seed: lead, avoiding: avoiding + found)
+            found += fresh.prefix(max(0, min(limit, count - found.count)))
+        }
+        let byArtist = await artistSongs(lead)
+        add(byArtist, limit: max(1, (count - found.count) / 2))
+        add(await styleSongs(lead))
+        add(byArtist)
+        return Self.spread(found)
+    }
+    func artistSongs(_ seed: PlaylistTrack) async -> [PlaylistTrack] {
+        guard let artist = MusicMatching.artistNames(seed).first else { return [] }
+        return MusicMatching.byArtist(await search(artist), query: artist)
+    }
+    func styleSongs(_ seed: PlaylistTrack) async -> [PlaylistTrack] {
+        guard let genre = seed.genre else { return [] }
+        let found = await search(Self.styleQuery(genre), page: Int.random(in: 1...3))
+        return found.filter { $0.genre == genre && (seed.language == nil || $0.language == nil || $0.language == seed.language) }
+    }
+    static func styleQuery(_ genre: MusicGenre) -> String {
+        switch genre {
+        case .pop: "流行"
+        case .rock: "摇滚"
+        case .hipHop: "说唱"
+        case .rnb: "R&B"
+        case .electronic: "电子"
+        case .folk: "民谣"
+        case .jazz: "爵士"
+        case .blues: "蓝调"
+        case .classical: "古典"
+        case .country: "乡村"
+        case .latin: "拉丁"
+        case .metal: "金属"
+        case .reggae: "雷鬼"
+        case .soundtrack: "影视原声"
+        case .newAge: "轻音乐"
+        }
+    }
+    private func search(_ query: String, page: Int = 1) async -> [PlaylistTrack] {
+        let catalogs = catalogs
+        return await withTaskGroup(of: (Int, [PlaylistTrack]).self) { group in
+            for (index, catalog) in catalogs.enumerated() {
+                group.addTask { (index, (try? await catalog.search(query, page: page)) ?? []) }
+            }
+            var lists = [[PlaylistTrack]](repeating: [], count: catalogs.count)
+            for await (index, list) in group { lists[index] = list }
+            return MusicMatching.merge(lists)
+        }
+    }
+    public static func fresh(_ candidates: [PlaylistTrack], seed: PlaylistTrack, avoiding: [PlaylistTrack]) -> [PlaylistTrack] {
+        var taken = [Key(seed)] + avoiding.map(Key.init)
+        var kept: [PlaylistTrack] = []
+        for track in candidates {
+            guard !track.allSongIDs.isEmpty,
+                  track.allSongIDs.keys.allSatisfy(catalogPlatforms.contains),
+                  Set(track.tags).isSubset(of: Set(seed.tags)),
+                  (track.durationSeconds ?? 60) >= 60 else { continue }
+            let key = Key(track)
+            guard !taken.contains(where: { $0.same(as: key) }) else { continue }
+            taken.append(key); kept.append(track)
+        }
+        return kept
+    }
+    static let catalogPlatforms: Set<MusicPlatform> = [.qq, .netease, .migu, .kuwo]
+    private struct Key {
+        let ids: [MusicPlatform: String]
+        let title: String
+        let artists: Set<String>
+        init(_ track: PlaylistTrack) {
+            ids = track.allSongIDs
+            title = MusicMatching.baseTitle(track.title)
+            artists = Set(MusicMatching.artistNames(track).map(MusicMatching.foldedAlphanumerics)).subtracting([""])
+        }
+        func same(as other: Key) -> Bool {
+            if ids.contains(where: { other.ids[$0.key] == $0.value }) { return true }
+            return title == other.title && !artists.isDisjoint(with: other.artists)
+        }
+    }
+    public static func spread(_ tracks: [PlaylistTrack]) -> [PlaylistTrack] {
+        func lead(_ track: PlaylistTrack) -> String {
+            MusicMatching.artistNames(track).first.map(MusicMatching.foldedAlphanumerics) ?? ""
+        }
+        var left = tracks, spread: [PlaylistTrack] = []
+        while !left.isEmpty {
+            let last = spread.last.map(lead)
+            let next = left.firstIndex { lead($0) != last } ?? 0
+            spread.append(left.remove(at: next))
+        }
+        return spread
+    }
+}

@@ -163,11 +163,14 @@ private struct DuoCameraFill<Content: View>: View {
         UIApplication.shared.appWindowScene?.keyWindow?.bounds.size ?? .zero
     }
 
-    /// Outer (466x678 either orientation) or inner
-    /// (short side over 520, long side over 680), phone
-    /// idiom only — ordinary phones and iPads keep their
-    /// safe area untouched.
+    /// Either Duo display, read officially
+    /// (AlohaOfficialForm: size classes +
+    /// verticalBarEdge, Prepare your app for iPhone
+    /// Duo) — ordinary phones and iPads keep their
+    /// safe area untouched. Pre-27.1 keeps the old
+    /// geometry fallback, behaviour unchanged.
     private func isDuo(_ size: CGSize) -> Bool {
+        if let official = AlohaOfficialForm.duo { return official }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
         let short = min(size.width, size.height)
         let long = max(size.width, size.height)
@@ -255,6 +258,19 @@ struct NowPlayingView: View {
     }
 
     @State private var panel: Panel = .none
+    /// Music Settings › Auto-Hide Controls in Lyrics (#8165, Yingxia
+    /// `MusicNowPlayingScreen.swift:19-20`): off unless switched on.
+    @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    @AppStorage("aloha.musicLyricsAutoHideSeconds") private var lyricsAutoHideSeconds = 3
+    /// Full-height lyrics: the title's and controls' measured heights, and the safe area the lines run into
+    /// (Yingxia :21-23).
+    @State private var lyricsHeader: CGFloat = 0
+    @State private var lyricsControls: CGFloat = 0
+    @State private var lyricsInsets = EdgeInsets()
+    /// With the lyrics open and the song playing, the title, the scrubber and the buttons fade after a few
+    /// seconds untouched, leaving the lines alone (#8165); a tap anywhere brings them back (Yingxia :39-40).
+    @State private var lyricsAlone = false
+    @State private var lyricsIdle: Task<Void, Never>?
     /// Whether the lyrics' timing bar is up over the panel (Yingxia `showsTiming`, `MusicNowPlayingScreen.swift:28`).
     @State private var showsTiming = false
     /// The cover shrunk to 48px for the standard backdrop's two turning layers (Yingxia `MusicArtworkBackdrop.thumbnail`).
@@ -288,6 +304,47 @@ struct NowPlayingView: View {
 
     private var sideways: Bool { verticalSizeClass == .compact }
 
+    /// The panel actually shown: landscape always carries lyrics unless Up Next is chosen.
+    private var effectivePanel: Panel { sideways && panel == .none ? .lyrics : panel }
+    /// Upright lyrics whose controls hide by themselves take the whole height; with the controls always up,
+    /// the lines stay between the title and them (Yingxia :216).
+    private var fullLyrics: Bool { lyricsAutoHide && !sideways && panel == .lyrics }
+    /// How far the title reaches down, and the controls up, over full-height lyrics (Yingxia
+    /// `MusicNowPlayingScreen.swift:229-232`: panelTop 56 / bottom 6).
+    private var lyricsTop: CGFloat { lyricsInsets.top + 56 + lyricsHeader }
+    private var lyricsBottom: CGFloat { lyricsInsets.bottom + 6 + lyricsControls }
+
+    /// Full-height lyrics fade out behind the title and controls while those show (Yingxia :224-235).
+    private var lyricsMask: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                LinearGradient(stops: [.init(color: .clear, location: 0.8), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: lyricsTop)
+                Color.black
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.12)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: lyricsBottom)
+            }
+            Color.black.opacity(lyricsAlone ? 1 : 0)
+        }
+    }
+
+    /// Shows the controls again and, with the lyrics open and the song playing, fades them after three seconds
+    /// untouched (#8165, Yingxia :312-322). Only with lines to read; never with VoiceOver, nor while the
+    /// timing bar is up. Guard uses the effective panel so landscape lyrics hide too.
+    private func wakeLyrics() {
+        lyricsIdle?.cancel()
+        if lyricsAlone { withAnimation(.smooth(duration: 0.3)) { lyricsAlone = false } }
+        guard lyricsAutoHide, effectivePanel == .lyrics, player.isPlaying,
+              player.lyricsStore?.lyrics?.lines.isEmpty == false, !showsTiming,
+              !UIAccessibility.isVoiceOverRunning else { return }
+        lyricsIdle = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(min(60, max(1, lyricsAutoHideSeconds))))
+            guard !Task.isCancelled, lyricsAutoHide, effectivePanel == .lyrics, player.isPlaying,
+                  player.lyricsStore?.lyrics?.lines.isEmpty == false, !showsTiming else { return }
+            withAnimation(.smooth(duration: 0.6)) { lyricsAlone = true }
+        }
+    }
+
     // Duo landscape fill lives in DuoCameraFill below:
     // the full width is used and only the camera's
     // occlusion region is kept clear (Jack 2026-12-21).
@@ -318,7 +375,18 @@ struct NowPlayingView: View {
         // lyrics editor, lyrics timing, channels) live on
         // this view as `menuSheet`, as on Yingxia's screen.
         DuoCameraFill { corner in content(corner: corner) }
+        // Studio colour isolation (Jack 2026-12-23): the
+        // skin scheme/foreground belong to the player page
+        // only, applied BEFORE the sheet. After the sheet
+        // they wrapped the menu pages too — Studio light
+        // scheme + white foreground made every … menu page
+        // white-on-white.
+        .preferredColorScheme(player.presentedStyle == .studio
+            ? StudioAppearance.resolved(settings: viewModel.settingsStore.settings)
+            : .dark)
+        .foregroundStyle(player.presentedStyle == .studio ? Color.primary : Color.white)
         .sheet(item: $menuSheet) { sheet in
+            Group {
             switch sheet {
             case .songInfo:
                 SongInfoSheet(player: player)
@@ -332,7 +400,7 @@ struct NowPlayingView: View {
                 }
             case .lyricsAppearance:
                 NavigationStack {
-                    LyricsAppearanceView()
+                    LyricsAppearanceView(settingsStore: viewModel.settingsStore)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button(L.string("settings.done")) { menuSheet = nil }
@@ -345,8 +413,10 @@ struct NowPlayingView: View {
                 AlohaSourcePickerSheet(player: player)
             case .sound:
                 NavigationStack {
-                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
-                        .navigationTitle(L.string("sound.title"))
+                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
+                                   settingsStore: viewModel.settingsStore)
+                        .navigationTitle("")
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
@@ -355,16 +425,32 @@ struct NowPlayingView: View {
                         }
                 }
             }
+            }
+            // Menu pages follow the app appearance, never
+            // the skin's (Studio isolation above).
+            .preferredColorScheme(StudioAppearance.resolved(settings: viewModel.settingsStore.settings))
+            .foregroundStyle(.primary)
         }
-        // Studio follows the appearance (Yingxia 1.8.52,
-        // `MusicNowPlayingScreen.swift:39-42`: the forced
-        // `.light` is gone); the other skins stay dark.
-        // Explicit, not nil: nil left the cover's traits
-        // dark after a style switch (Jack 2026-12-20).
-        .preferredColorScheme(player.presentedStyle == .studio
-            ? StudioAppearance.resolved(settings: viewModel.settingsStore.settings)
-            : .dark)
-        .foregroundStyle(.white)
+        // Instrumental versions to pick from (Yingxia
+        // `MusicInstrumentalChoiceHost`, `MusicRadioViews.swift:66-94`).
+        .confirmationDialog(L.string("nowplaying.instrumental.title"),
+                            isPresented: Binding(get: { player.instrumentalChoice != nil },
+                                                 set: { if !$0 { player.instrumentalChoice = nil } }),
+                            titleVisibility: .visible) {
+            if let choice = player.instrumentalChoice {
+                ForEach(choice.versions) { version in
+                    Button(Self.instrumentalLabel(version)) {
+                        player.instrumentalChoice = nil
+                        player.playNow(version)
+                    }
+                }
+            }
+            Button(L.string("lyrics.cancel"), role: .cancel) {}
+        } message: {
+            if let choice = player.instrumentalChoice {
+                Text(verbatim: choice.original.title + " · " + (choice.original.displayArtist ?? ""))
+            }
+        }
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
             averageColor.load(url: player.currentCoverURL)
@@ -430,10 +516,10 @@ struct NowPlayingView: View {
     /// Yingxia's `standard(music)`, verbatim in structure
     /// and numbers: the portrait/landscape stack in a Group,
     /// the artwork drawn ONCE in a Group-level overlay BEFORE
-    /// padding, minimal-skin layout padding (portrait
-    /// top 34 / bottom 8, inset solved in
-    /// portraitContent; landscape split geometry solved
-    /// in landscapeContent), white foreground
+    /// padding, Yingxia's portrait padding (horizontal 28
+    /// in portraitContent, top 30 / panel 56, bottom 6;
+    /// landscape split geometry solved in
+    /// landscapeContent), white foreground
     /// and tint, the close chevron + grabber in a top overlay
     /// (only when coversScreen — always true here), the
     /// blurred-cover background ignoring the safe area,
@@ -449,22 +535,30 @@ struct NowPlayingView: View {
                 portraitContent(corner: corner)
             }
         }
-        .overlay { artworkOverlay }
+        .overlay { artworkOverlay.opacity(lyricsAlone ? 0 : 1) }
+        // Any touch on the page wakes the faded controls, the buttons under it still taking theirs
+        // (Yingxia :166-174).
+        .simultaneousGesture(TapGesture().onEnded { wakeLyrics() })
+        .onChange(of: panel) { _, _ in wakeLyrics() }
+        .onChange(of: player.isPlaying) { _, _ in wakeLyrics() }
+        .onChange(of: showsTiming) { _, _ in wakeLyrics() }
+        .onChange(of: player.lyricsStore?.lyrics?.lines.count) { _, _ in wakeLyrics() }
+        .onChange(of: lyricsAutoHide) { _, _ in wakeLyrics() }
+        .onChange(of: lyricsAutoHideSeconds) { _, _ in wakeLyrics() }
+        .onDisappear { lyricsIdle?.cancel() }
         // The full-screen close button sits in the top overlay
         // (8pt + 40pt). A sideways cover, or the small cover
         // beside the title with a panel open, starts at the
         // very top of the content, so both must clear that row:
         // otherwise the button lands on the artwork (#4532).
-        // Layout follows the minimal skin (Jack
-        // 2026-12-21: the two players are near enough
-        // the same player, so the standard page takes
-        // the minimal layout): portrait inset/top/bottom
-        // are the minimal portrait's (inset solved in
-        // portraitContent, top 34, bottom 8); landscape
-        // solves the minimal split geometry itself in
+        // Portrait heights/spacings are Yingxia's
+        // (`MusicNowPlayingScreen.swift:186-188`): top 30,
+        // 56 with a panel open, bottom 6. Landscape solves
+        // the minimal split geometry itself in
         // landscapeContent, so no page padding there.
-        .padding(.top, sideways ? 0 : 34)
-        .padding(.bottom, sideways ? 0 : 8)
+        // Full-height lyrics carry that padding on their title and controls instead (Yingxia :181-182).
+        .padding(.top, sideways || fullLyrics ? 0 : panel != .none ? 56 : 30)
+        .padding(.bottom, sideways || fullLyrics ? 0 : 6)
         .foregroundStyle(.white)
         .tint(.white)
         .overlay(alignment: .top) {
@@ -511,26 +605,51 @@ struct NowPlayingView: View {
     /// then the controls. Panel open — the compact header
     /// first, then the panel in the cover's place.
     private func portraitContent(corner: DuoCornerAvoidance) -> some View {
-        // Minimal portrait geometry (AlohaCodaPlayerSkin
-        // portrait(size:)): inset 24 narrow, min(32,
-        // width * 0.04) wide, content capped at 960 and
-        // centred; header, cover, panel and controls all
-        // share that one width.
+        // Yingxia portrait geometry
+        // (`MusicNowPlayingScreen.swift:186`): horizontal
+        // 28; header, cover, panel and controls all share
+        // that one width. DuoCameraFill still fills the
+        // Duo width and only the camera corner is avoided.
         GeometryReader { proxy in
-            let inset: CGFloat = proxy.size.width < 600
-                ? 24 : min(32, proxy.size.width * 0.04)
-            let width = max(0, min(proxy.size.width - inset * 2, 960))
-            VStack(spacing: 0) {
-                if panel != .none {
-                    header(compact: true, corner: corner)
-                    panelView
+            let inset: CGFloat = 28
+            let width = max(0, proxy.size.width - inset * 2)
+            Group {
+                if fullLyrics {
+                    // The lines run the whole height and the title and controls float over them, as in Music
+                    // (Yingxia :131-150): over the lines they come and go without the panel changing height,
+                    // so the line being sung stays put.
+                    ZStack {
+                        panelView
+                            .mask { lyricsMask }
+                            .ignoresSafeArea(.container, edges: .vertical)
+                        VStack(spacing: 0) {
+                            header(compact: true, corner: corner)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsHeader = $0 }
+                                .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                            Spacer(minLength: 0)
+                            VStack(spacing: 0) { controls(corner: corner) }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsControls = $0 }
+                                .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                        }
+                        .padding(.top, 56).padding(.bottom, 6)
+                    }
+                    .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { lyricsInsets = $0 }
                 } else {
-                    Spacer(minLength: 12)
-                    coverPlaceholder
-                    Spacer(minLength: 12)
-                    header(compact: false, corner: corner)
+                    VStack(spacing: 0) {
+                        if panel != .none {
+                            header(compact: true, corner: corner)
+                                .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                            panelView
+                        } else {
+                            Spacer(minLength: 12)
+                            coverPlaceholder
+                            Spacer(minLength: 12)
+                            header(compact: false, corner: corner)
+                        }
+                        VStack(spacing: 0) { controls(corner: corner) }
+                            .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                    }
                 }
-                controls(corner: corner)
             }
             .frame(width: width, height: proxy.size.height)
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -578,10 +697,12 @@ struct NowPlayingView: View {
             let contentHeight = max(0, proxy.size.height - top - 4)
             // Fixed stack under the cover: header (title3
             // title + artist + format badge) and the
-            // compact controls (seek 2+40, status 28,
+            // compact controls (seek 2+42, status 28,
             // transport 64, bottom bar 2+50).
-            let headerHeight: CGFloat = 72
-            let controlsHeight: CGFloat = 186
+            // With lyrics up the format badge moves under the scrubber (Yingxia d5239f46e): the header
+            // loses its badge line, the controls gain the reserved 22pt row.
+            let headerHeight: CGFloat = effectivePanel == .lyrics ? 52 : 72
+            let controlsHeight: CGFloat = effectivePanel == .lyrics ? 210 : 188
             let artworkGap: CGFloat = 8
             let coverSide = max(0, min(controlsWidth,
                 contentHeight - headerHeight - controlsHeight - artworkGap))
@@ -601,8 +722,10 @@ struct NowPlayingView: View {
                     Color.clear.frame(height: artworkGap)
                     header(compact: false, corner: corner)
                         .frame(width: controlsWidth)
+                        .modifier(AlohaChromeFade(hidden: lyricsAlone))
                     controls(corner: corner, compact: true)
                         .frame(width: controlsWidth)
+                        .modifier(AlohaChromeFade(hidden: lyricsAlone))
                     Color.clear.frame(height: surplus / 2)
                 }
                 .padding(.leading, 24)
@@ -615,6 +738,23 @@ struct NowPlayingView: View {
                     // matches the outer margins.
                     .padding(.leading, 24)
                     .frame(width: panelWidth, height: contentHeight)
+                    // Jack 2026-12-23: landscape translation
+                    // button at the lyrics' bottom-trailing
+                    // corner, referencing the immersive
+                    // player's landscape placement
+                    // (AlohaCodaPlayerSkin.swift:1055,1104
+                    // bottomTrailing overlay on the lyrics
+                    // panel; Coda NowPlayingView.swift:476-488).
+                    // This replaces the header-row placement,
+                    // which crowded the title. Only while
+                    // lyrics show; the button itself hides
+                    // when the lyrics carry no translation.
+                    .overlay(alignment: .bottomTrailing) {
+                        if effectivePanel == .lyrics {
+                            LyricsTranslationButton(player: player, ink: .white, frame: 38)
+                                .padding(.trailing, corner.bottomTrailingInset)
+                        }
+                    }
                     .padding(.trailing, 24)
             }
             .frame(width: proxy.size.width, height: contentHeight,
@@ -646,8 +786,40 @@ struct NowPlayingView: View {
         // keeps usable height on the short Duo outer
         // landscape; portrait keeps the roomier stack.
         Group {
-            SeekBar(player: player)
+            SeekBar(player: player, timeSpacing: 6)
                 .padding(.top, compact ? 2 : 16)
+                // Jack 2026-12-23: in the standard lyrics
+                // panel the translation button sits above
+                // the scrubber's trailing end, like the
+                // immersive player's annotation button over
+                // its controls, not in the bottom bar.
+                .overlay(alignment: .topTrailing) {
+                    // Landscape: the header row sits directly
+                    // above the scrubber, so this overlay landed
+                    // on the "..." menu (Jack 2026-12-23
+                    // screenshot); sideways the button sits at
+                    // the lyrics' bottom-trailing corner, as
+                    // the immersive player does in landscape
+                    // (Jack 2026-12-23, see landscapeContent).
+                    if effectivePanel == .lyrics && !compact {
+                        LyricsTranslationButton(player: player, ink: .white, frame: 38)
+                            .offset(y: -44)
+                    }
+                }
+            if effectivePanel == .lyrics {
+                // The format badge under the scrubber while lyrics are up, its row reserved while the
+                // format is unavailable so the controls stay put (Yingxia :291-303, d5239f46e).
+                ZStack {
+                    if let format = player.currentQualityFormat, format.codec != .unknown {
+                        Text(format.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75).truncationMode(.middle)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(.white.opacity(0.14), in: Capsule())
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 22)
+            }
             statusRow
             transportRow(compact: compact)
             bottomBar(corner: corner).padding(.top, compact ? 2 : 18)
@@ -668,15 +840,16 @@ struct NowPlayingView: View {
                 EmptyView()
             case .lyrics:
                 if let store = player.lyricsStore, player.currentTrack != nil {
-                    LyricsPanelView(store: store, player: player, fontSize: 28)
+                    LyricsPanelView(store: store, player: player, fontSize: 28,
+                                    topRoom: fullLyrics ? lyricsTop : 0)
                         // The timing over the lines only when asked for in the menu: a tap on the lines or a
                         // scroll puts it away (Yingxia `MusicNowPlayingScreen.panelView`).
                         .simultaneousGesture(TapGesture().onEnded { hideTiming() })
-                        .onUserScroll { hideTiming() }
+                        .onUserScroll { hideTiming(); wakeLyrics() }
                         .overlay(alignment: .bottom) {
                             if showsTiming, store.lyrics?.synced == true {
                                 LyricsTimingBar(store: store, isPresented: $showsTiming)
-                                    .padding(.bottom, 4)
+                                    .padding(.bottom, fullLyrics ? lyricsBottom : 4)
                                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                             }
                         }
@@ -792,7 +965,11 @@ struct NowPlayingView: View {
                     endPoint: .bottom
                 )
                 if let thumbnail = backdropThumbnail {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !player.isPlaying)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 15, paused: reduceMotion || !player.isPlaying)) { timeline in
+                        // Heat (Jack 2026-12-27): the backdrop
+                        // turns once per 80 s; 15 fps over two
+                        // full-screen blurred layers is
+                        // indistinguishable from 30.
                         let turn = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 80) / 80 * 360
                         ZStack {
                             backdropLayer(thumbnail.image, side: side)
@@ -848,34 +1025,30 @@ struct NowPlayingView: View {
 
     // MARK: - Title row
 
-    /// Yingxia's `header`: title + artist on the left, heart
-    /// + "..." menu on the right. Compact (portrait panel
-    /// open): the artwork in an explicit 72x72 frame holds
-    /// the cover's small slot (the minimal header's size),
-    /// heart 22pt, menu glyph 20pt, and 8pt bottom
-    /// padding. Full: heart 24pt, menu glyph 22pt. Title
-    /// `.title3` semibold and artist `.title3` in both,
-    /// as the minimal track-info row.
+    /// Yingxia's `header` (`MusicNowPlayingScreen.swift:389-425`):
+    /// title + artist on the left, heart + "..." menu on
+    /// the right, HStack spacing 14. Compact (portrait
+    /// panel open): the artwork in an explicit 64x64 frame
+    /// holds the cover's small slot, headline/subheadline,
+    /// heart 22pt, menu glyph 20pt, and 14pt bottom
+    /// padding. Full: title3 bold / title3, heart 24pt,
+    /// menu glyph 22pt.
     /// The "..." button is a 40pt circle (white 0.16) in both.
     /// 1.0.26: the small slot is an EMPTY clear frame
     /// holding the matched-geometry source (Yingxia verbatim)
     /// — the artwork overlay lands here while a panel is open.
     private func header(compact: Bool, corner: DuoCornerAvoidance) -> some View {
-        // Spacing 12 (was 14): the menu label is a 44pt hit
-        // frame now (Jack 2026-12-20), circle still 40pt.
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             if compact {
-                // 72pt slot, the minimal header's artwork
-                // size (header(width:artworkSize: 72)).
-                Color.clear.frame(width: 72, height: 72)
+                Color.clear.frame(width: 64, height: 64)
                     .matchedGeometryEffect(id: "cover", in: cover)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
-                    .font(.title3.weight(.semibold))
+                    .font(compact ? .headline : .title3.weight(.bold))
                     .lineLimit(1)
                 Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                    .font(.title3)
+                    .font(compact ? .subheadline : .title3)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 // What the channel is sending (Yingxia 1.8.52,
@@ -884,7 +1057,8 @@ struct NowPlayingView: View {
                 // under the title. Aloha's format is the probed
                 // one (`currentQualityFormat`); unknown codec
                 // prints nothing, as the quality menu treats it.
-                if let format = player.currentQualityFormat, format.codec != .unknown {
+                // With lyrics up the badge sits under the scrubber instead (Yingxia :388, d5239f46e).
+                if effectivePanel != .lyrics, let format = player.currentQualityFormat, format.codec != .unknown {
                     Text(format.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(.white.opacity(0.14), in: Capsule())
@@ -938,7 +1112,7 @@ struct NowPlayingView: View {
         // camera in landscapeContent.
         .padding(.trailing, compact && !sideways && corner.topTrailingInset > 0
                  ? corner.topTrailingInset + 8 : 0)
-        .padding(.bottom, compact ? 8 : 0)
+        .padding(.bottom, compact ? 14 : 0)
     }
 
     /// Build the "..." menu for a skin: Yingxia's `moreMenu`
@@ -1007,9 +1181,7 @@ struct NowPlayingView: View {
                         player.retryCurrentTrack()
                     }
                 } else if player.isResolving && !player.isPlaying {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(.white)
+                    AlohaLoadingMark(size: 44, color: .white)
                         .frame(width: compact ? 56 : 72, height: compact ? 56 : 72)
                 } else {
                     transportControl(player.isPlaying ? "pause.fill" : "play.fill", size: 44, frame: compact ? 56 : 72, label: L.string(player.isPlaying ? "player.pause" : "player.play")) {
@@ -1236,15 +1408,23 @@ struct NowPlayingOpening: View {
     /// (Standard) layout needs no initialization — no 3D
     /// deck to build — so it shows at once with no centered
     /// loading (Yingxia 1.8.52, `MusicNowPlayingScreen
-    /// .swift:746-790`, #6177). The other styles keep the
-    /// wait; 简约 keeps its own opening unchanged. This only
+    /// .swift:746-790`, #6177). 简约 (.coda) likewise shows
+    /// at once: Jack 2026-12-26 ordered the immersive
+    /// opening loading animation removed, and Coda itself
+    /// presents the player directly with no wait layer
+    /// (`IOSMainWindow.swift:1551`, fullScreenCover straight
+    /// to the cover). This deviates from Main 1.26.1222,
+    /// whose gate waited for every non-Standard style.
+    /// Glass/Turntable/Studio keep the wait. This only
     /// gates what is visible: the phase machine still runs
     /// to `.open`, so switching style later cannot strand
     /// the player on the wait screen. (Yingxia also skips
     /// sideways Glass/Studio, which show the standard layout
     /// there; Aloha's skins stay themselves sideways, so
     /// they keep the wait.)
-    private var needsWait: Bool { player.presentedStyle != .standard }
+    private var needsWait: Bool {
+        player.presentedStyle != .standard && player.presentedStyle != .coda
+    }
 
     var body: some View {
         ZStack {
@@ -1747,6 +1927,10 @@ struct SeekBar: View {
     /// (1.0.35); that was wrong, and every caller now takes
     /// the default.
     var fill: Color = .white
+    /// Bar-to-time spacing: Yingxia's scrubber is 6
+    /// (`MusicPlayerViews.swift:1427`); skins that took
+    /// the tighter 4 keep it unless they ask.
+    var timeSpacing: CGFloat = 4
     @State private var dragging: Double?
     @State private var origin: (fraction: Double, x: CGFloat)?
 
@@ -1754,7 +1938,7 @@ struct SeekBar: View {
         let total = max(player.duration, 0)
         let position = dragging.map { $0 * total } ?? min(player.currentTime, total)
         let fraction = total > 0 ? min(1, max(0, position / total)) : 0
-        VStack(spacing: 4) {
+        VStack(spacing: timeSpacing) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
@@ -1836,6 +2020,16 @@ struct UpNextPanelView: View {
     // environment value is live here.
     @Environment(\.duoCorner) private var duoCorner
 
+    /// Right edge shared by the header's shuffle / repeat
+    /// capsules and each row's duration (Jack 2026-12-24:
+    /// the durations sat flush to the edge, right of the
+    /// two buttons — move them left to align with the
+    /// buttons' right edge). One value for both, so they
+    /// cannot drift apart again.
+    private var trailingInset: CGFloat {
+        duoCorner.topTrailingInset > 0 ? duoCorner.topTrailingInset + 8 : 0
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -1869,8 +2063,7 @@ struct UpNextPanelView: View {
             }
             .padding(.top, 12)
             .padding(.bottom, 6)
-            .padding(.trailing, duoCorner.topTrailingInset > 0
-                     ? duoCorner.topTrailingInset + 8 : 0)
+            .padding(.trailing, trailingInset)
             if player.upNextTracks.isEmpty {
                 // Yingxia `MusicUpNext` (`MusicNowPlayingPanels.swift:86-88`):
                 // no queue is an `EmptyResults` filling the panel.
@@ -1965,6 +2158,9 @@ struct UpNextPanelView: View {
                 }
             }
             .padding(.vertical, 6)
+            // Duration's right edge aligns with the header
+            // capsules' right edge (see `trailingInset`).
+            .padding(.trailing, trailingInset)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -1980,52 +2176,247 @@ struct UpNextPanelView: View {
 
 // MARK: - Song info sheet
 
-/// The "歌曲信息" sheet from the "..." menu: title / artist /
-/// album / duration / source / audio quality, read-only.
+/// The "歌曲信息" sheet from the "..." menu, whole page
+/// redone on Yingxia's layout (Jack 2026-12-24: 歌曲信息页
+/// 没有按映匣的布局): cover header card, audio-spec tile
+/// grid + status tiles, track-details and source sections
+/// (`MusicSongInfoView.swift:12-176`). Card fills are the
+/// theme glass veil over the theme canvas instead of
+/// Yingxia's `.quaternary` (Jack 2026-12-24, menu pages
+/// use the colour theme); every dimension, spacing, font
+/// and symbol is Yingxia's.
 struct SongInfoSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
 
+    private let columns = [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)]
+
     var body: some View {
+        let track = player.currentTrack
+        let probe = player.songInfoProbe
+        let format = probe?.format
+
         NavigationStack {
-            List {
-                if let track = player.currentTrack {
-                    infoRow(L.string("nowplaying.info.title"), value: track.title)
-                    if let artist = track.displayArtist {
-                        infoRow(L.string("nowplaying.info.artist"), value: artist)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    trackHeader(track)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionHeading("nowplaying.info.audioDetails", symbol: "waveform")
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            specTile("nowplaying.info.audioFormat", value: format?.codec.name, symbol: "waveform")
+                            specTile("nowplaying.info.fileSize", value: fileSize(probe?.byteLength), symbol: "externaldrive")
+                            specTile("nowplaying.info.sampleRate", value: sampleRate(format?.sampleRate), symbol: "waveform")
+                            if format?.isLossless == true {
+                                specTile("nowplaying.info.bitDepth", value: format?.bitDepth.map { "\($0)-bit" }, symbol: "number")
+                            } else {
+                                specTile("nowplaying.info.bitrate", value: format?.bitrate.map { "\($0) kbps" }, symbol: "number")
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            statusTile("nowplaying.info.completeness", value: completeness(probe?.completeness), symbol: "checkmark.seal")
+                            statusTile("nowplaying.info.lossyFallback",
+                                       value: player.songInfoHasSelection
+                                           ? L.string(player.currentDegraded ? "nowplaying.info.yes" : "nowplaying.info.no")
+                                           : nil,
+                                       symbol: "waveform")
+                        }
                     }
-                    if let album = track.album {
-                        infoRow(L.string("nowplaying.info.album"), value: album)
+
+                    detailSection("nowplaying.info.trackDetails", symbol: "music.note.list") {
+                        detailRow("nowplaying.info.album", value: track?.album, symbol: "square.stack")
+                        Divider().padding(.leading, 32)
+                        detailRow("nowplaying.info.duration", value: duration(track: track, probe: probe), symbol: "clock")
                     }
-                    if let duration = track.durationSeconds {
-                        infoRow(L.string("nowplaying.info.duration"), value: formatTime(duration))
-                    }
-                    infoRow(L.string("nowplaying.info.source"), value: sourceCredit)
-                    if let quality = player.audioSourceLabel {
-                        infoRow(L.string("nowplaying.info.quality"), value: quality)
+
+                    detailSection("nowplaying.info.source", symbol: "antenna.radiowaves.left.and.right") {
+                        detailRow("nowplaying.info.source", value: player.songInfoSourceName ?? sourceCredit, symbol: "antenna.radiowaves.left.and.right")
+                        if let credit = player.currentChannelCredit {
+                            Divider().padding(.leading, 32)
+                            detailRow("nowplaying.info.sourceCredit", value: credit, symbol: "quote.bubble")
+                        }
                     }
                 }
+                .padding(20)
+                .frame(maxWidth: 620, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle(L.string("nowplaying.menu.songInfo"))
-            .navigationBarTitleDisplayMode(.inline)
+            .scrollIndicators(.hidden)
+            // Whole page in the colour theme (Jack
+            // 2026-12-24): theme canvas + glow under the
+            // Yingxia layout, as the settings pages.
+            .settingsGlassPage(store: player.themeSettingsStore)
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L.string("lyrics.cancel")) { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(L.string("nowplaying.info.close"))
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
-    private func infoRow(_ label: String, value: String) -> some View {
-        HStack {
-            Text(label)
+    private func trackHeader(_ track: PlaylistTrack?) -> some View {
+        HStack(spacing: 15) {
+            // Yingxia `MusicArtwork(url:size: 72)`
+            // (`MusicSongInfoView.swift:79`): square box,
+            // radius size * 0.12 (`MusicMiniPlayer.swift:33`).
+            Group {
+                if let cover = track?.coverURL {
+                    SavedCoverImage(remote: cover, local: player.currentLocalCoverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                } else {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.secondary.opacity(0.2))
+                }
+            }
+            .frame(width: 72, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 72 * 0.12, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(display(track?.title))
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(display(track?.displayArtist))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background { SettingsGlassRowView(onGlow: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func sectionHeading(_ title: String, symbol: String) -> some View {
+        Label(L.string(title), systemImage: symbol)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 2)
+    }
+
+    private func specTile(_ title: String, value: String?, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .multilineTextAlignment(.trailing)
+            Text(L.string(title))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(display(value))
+                .font(.body.weight(.semibold))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+        .padding(12)
+        .background { SettingsGlassRowView(onGlow: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func statusTile(_ title: String, value: String?, symbol: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.string(title))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(display(value))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .padding(.horizontal, 12)
+        .background { SettingsGlassRowView(onGlow: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func detailSection<Content: View>(
+        _ title: String,
+        symbol: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeading(title, symbol: symbol)
+            VStack(spacing: 0, content: content)
+                .padding(.horizontal, 13)
+                .background { SettingsGlassRowView(onGlow: true) }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
+    private func detailRow(_ title: String, value: String?, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            Text(L.string(title))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 12)
+            Text(display(value))
+                .font(.callout.weight(.medium))
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.vertical, 9)
+    }
+
+    private func display(_ value: String?) -> String {
+        value.flatMap { $0.isEmpty ? nil : $0 } ?? L.string("nowplaying.info.unavailable")
+    }
+
+    private func fileSize(_ bytes: Int?) -> String? {
+        guard let bytes, bytes > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func sampleRate(_ rate: Int?) -> String? {
+        guard let rate, rate > 0 else { return nil }
+        let khz = Double(rate) / 1000
+        return khz.formatted(.number.precision(.fractionLength(0...2))) + " kHz"
+    }
+
+    private func duration(track: PlaylistTrack?, probe: MusicProbeResult?) -> String? {
+        guard let seconds = probe?.duration ?? track?.durationSeconds,
+              seconds.isFinite, seconds > 0 else { return nil }
+        return formatTime(seconds)
+    }
+
+    private func completeness(_ value: MusicCompleteness?) -> String? {
+        guard let value else { return nil }
+        return switch value {
+        case .complete: L.string("nowplaying.info.complete")
+        case .preview: L.string("nowplaying.info.preview")
+        case .unknown: L.string("nowplaying.info.unknown")
+        }
+    }
+
+    /// Aloha has no candidate name for YouTube / plugin
+    /// playback (Yingxia `selection.candidate.name`,
+    /// `MusicSongInfoView.swift:48`): the upstream label
+    /// (`songInfoSourceName`) stands in when there is one,
+    /// else the platform the track came from.
     private var sourceCredit: String {
         guard let track = player.currentTrack else { return "YouTube" }
         switch track.effectiveSource {
@@ -2361,7 +2752,7 @@ struct NowPlayingMoreMenu: View, Equatable {
         case standard(compact: Bool)
         /// Glass: 17pt (the skin frames it 34pt).
         case glass
-        /// Studio: 15pt (the skin frames it 36pt).
+        /// Studio: 17pt in a 44pt knob, 56pt tap frame.
         case studio
         /// Turntable: 17pt (the skin frames it 40pt).
         case turntable
@@ -2377,21 +2768,283 @@ struct NowPlayingMoreMenu: View, Equatable {
     private var isCodaStyle: Bool { labelStyle == .coda || labelStyle == .codaBar }
 
     var body: some View {
-        Menu {
-            content
-        } label: {
-            label
+        if labelStyle == .glass {
+            // Jack 2026-12-25: the glass skin's "…" still lagged
+            // and still showed a translucent circle behind the
+            // dots. Both are the SwiftUI Menu itself: on iOS 26
+            // its morph draws a system highlight over the
+            // label's content shape (black block 2026-12-24,
+            // black circle, now translucent circle — no button
+            // style removes it, DO's stated next step was
+            // UIKit), and the morph snapshots the label inside
+            // the liquid-glass slab. So glass alone presents a
+            // UIKit UIMenu from a transparent button laid over
+            // the SwiftUI dots: the dots keep the skin's ink,
+            // the button draws nothing in any state, and the
+            // menu anchors to the small button, not the slab.
+            // Items mirror `yingxiaContent(coda: false)` below
+            // item for item (`glassUIMenu`); every other skin
+            // keeps Yingxia's plain SwiftUI Menu untouched.
+            ZStack {
+                label.allowsHitTesting(false)
+                GlassMenuButton(menu: glassUIMenu)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(L.string("player.more"))
+        } else {
+            Menu {
+                content
+            } label: {
+                label
+            }
+            // Coda's menu chrome (NowPlayingView.swift:1641-1653)
+            // for 简约 only; other skins keep the system menu
+            // behaviour and their own accessibility label.
+            .modifier(AlohaCodaMenuStyle(enabled: isCodaStyle, onDark: labelStyle == .coda))
+            // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
+            // the menu keeps its written order.
+            .menuOrder(.fixed)
+            .accessibilityLabel(isCodaStyle
+                                ? L.string("coda.moreActions")
+                                : L.string("player.more"))
         }
-        // Coda's menu chrome (NowPlayingView.swift:1641-1653)
-        // for 简约 only; other skins keep the system menu
-        // behaviour and their own accessibility label.
-        .modifier(AlohaCodaMenuStyle(enabled: isCodaStyle, onDark: labelStyle == .coda))
-        // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
-        // the menu keeps its written order.
-        .menuOrder(.fixed)
-        .accessibilityLabel(isCodaStyle
-                            ? L.string("coda.moreActions")
-                            : L.string("player.more"))
+    }
+
+    /// The glass skin's menu as a UIMenu: the same items, in
+    /// the same order, with the same conditions and actions
+    /// as `yingxiaContent(coda: false)` — like, song info,
+    /// add to playlist, artist, album, MV, similar,
+    /// instrumental, lyrics, divider, video/channels, source
+    /// picker, sound, download, repeat, style, sleep, stop.
+    /// Icons go through `MenuIcon.uiImage`, the UIKit twin
+    /// of the SwiftUI labels' `menuIcon`. Built when the
+    /// body runs; the equatable snapshot gate at the skin
+    /// placement keeps it from rebuilding on playback ticks,
+    /// exactly as it protected the SwiftUI menu.
+    private var glassUIMenu: UIMenu {
+        let player = player
+        let viewModel = viewModel
+        let sheet = $menuSheet
+        let showTiming = onShowLyricsTiming
+        func action(_ title: String, _ symbol: String,
+                    subtitle: String? = nil,
+                    attributes: UIMenuElement.Attributes = [],
+                    state: UIMenuElement.State = .off,
+                    handler: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, subtitle: subtitle,
+                     image: MenuIcon.uiImage(symbol),
+                     attributes: attributes, state: state) { _ in handler() }
+        }
+        var groups: [[UIMenuElement]] = []
+        var items: [UIMenuElement] = []
+        if let track = player.currentTrack {
+            items.append(action(
+                L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
+                player.isCurrentTrackLiked ? "heart.slash" : "heart") {
+                player.toggleLikeCurrentTrack()
+            })
+            items.append(action(L.string("nowplaying.menu.songInfo"), "info.circle") {
+                sheet.wrappedValue = .songInfo
+            })
+            // Add to Playlist (`MusicPlaylistMenu`): New
+            // Playlist… closes the player first, then each
+            // playlist adds the track.
+            var playlistItems: [UIMenuElement] = [
+                action(L.string("search.newPlaylist"), "plus") {
+                    player.nowPlayingPresented = false
+                    viewModel.playlistPrompt = MusicPlaylistPrompt(.create([track], moveFrom: nil))
+                }
+            ]
+            for playlist in viewModel.playlists {
+                playlistItems.append(action(playlist.displayTitle, "music.note.list") {
+                    Task { _ = await viewModel.addTrack(track, to: playlist) }
+                })
+            }
+            items.append(UIMenu(title: L.string("search.addToPlaylist"),
+                                image: MenuIcon.uiImage("text.badge.plus"),
+                                children: playlistItems))
+            // Go to Artist (`artistItems`): one item, or a
+            // submenu naming each singer.
+            let artists = MusicMatching.artistNames(track).reduce(into: [String]()) { names, name in
+                if !names.contains(name) { names.append(name) }
+            }
+            if let viewArtist = player.onViewArtist, let first = artists.first {
+                if artists.count == 1 {
+                    items.append(action(L.string("nowplaying.menu.viewArtist"), "music.mic") {
+                        viewArtist(first)
+                    })
+                } else {
+                    items.append(UIMenu(
+                        title: L.string("nowplaying.menu.viewArtist"),
+                        image: MenuIcon.uiImage("music.mic"),
+                        children: artists.map { artist in
+                            action(artist, "music.mic") { viewArtist(artist) }
+                        }))
+                }
+            }
+            if let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
+                items.append(action(L.string("nowplaying.menu.viewAlbum"), "square.stack") {
+                    viewAlbum(track)
+                })
+            }
+            if player.foundMusicVideoTrackId == track.videoId {
+                items.append(action(L.string("nowplaying.playMV"), "music.note.tv") {
+                    player.openMusicVideo()
+                })
+            }
+            items.append(action(L.string("nowplaying.menu.similar"),
+                                "dot.radiowaves.left.and.right") {
+                player.startRadio(from: track)
+            })
+            if MusicInstrumental.canLook(track) {
+                items.append(action(L.string("nowplaying.menu.instrumental"), "mic.slash") {
+                    player.findInstrumental(for: track)
+                })
+            }
+            if player.lyricsStore != nil {
+                items.append(action(L.string("lyrics.choose"), "text.magnifyingglass") {
+                    sheet.wrappedValue = .lyricsPicker
+                })
+                items.append(action(L.string("lyrics.editorTitle"), "text.quote") {
+                    sheet.wrappedValue = .lyricsEditor
+                })
+                if player.lyricsStore?.hasSyncedLyrics == true {
+                    items.append(action(L.string("nowplaying.lyricsTime"), "timer") {
+                        showTiming()
+                    })
+                }
+                if player.lyricsStore?.lyricsContainChinese == true,
+                   let store = player.lyricsStore {
+                    items.append(UIMenu(
+                        title: L.string("nowplaying.convertScript"),
+                        image: MenuIcon.uiImage("character"),
+                        children: LyricsScript.allCases.map { script in
+                            action(script.label, "character",
+                                   state: store.script == script ? .on : .off) {
+                                store.script = script
+                            }
+                        }))
+                }
+                items.append(action(L.string("lyrics.settings"), "paintpalette") {
+                    sheet.wrappedValue = .lyricsAppearance
+                })
+            }
+            // Yingxia's Divider: the track actions end here.
+            groups.append(items)
+            items = []
+        }
+        if showsVideoAction {
+            items.append(action(L.string("nowplaying.menu.openInVideoPlayer"),
+                                "play.rectangle",
+                                attributes: player.isResolving ? .disabled : []) {
+                player.openVideoPlayer()
+            })
+        } else {
+            items.append(action(L.string("nowplaying.menu.channels"),
+                                "antenna.radiowaves.left.and.right") {
+                sheet.wrappedValue = .channels
+            })
+        }
+        items.append(action(
+            L.string("coda.sourcePicker.title"),
+            player.changingQuality ? "hourglass" : "waveform",
+            subtitle: player.currentQualityLevel?.title ?? L.string("play.quality.title"),
+            attributes: player.changingQuality ? .disabled : []) {
+            sheet.wrappedValue = .sourcePicker
+        })
+        items.append(action(L.string("sound.menu"), "slider.vertical.3",
+                            subtitle: MusicSoundController.shared.summary) {
+            sheet.wrappedValue = .sound
+        })
+        // Download / remove (`downloadItems`, snapshot state).
+        if let track = player.currentTrack {
+            if snapshot.downloadSaved && snapshot.downloadPending == nil {
+                items.append(action(L.string("downloads.removeFromCache"), "trash",
+                                    attributes: .destructive) {
+                    removeDownload(track)
+                })
+            } else if snapshot.downloadSaved || snapshot.downloadPending != nil {
+                items.append(action(L.string("downloads.cancelCaching"), "trash",
+                                    attributes: .destructive) {
+                    removeDownload(track)
+                })
+            } else if !snapshot.downloadLocal {
+                items.append(action(L.string("search.download"), "arrow.down.circle") {
+                    Task { await player.download(track: track) }
+                })
+            }
+        }
+        // Repeat picker, as a submenu with the mode in force
+        // checked (`MusicRepeatPicker`).
+        let repeatMode = player.queue?.repeatMode ?? .off
+        items.append(UIMenu(
+            title: L.string("nowplaying.menu.repeat"),
+            image: MenuIcon.uiImage(repeatMode == .one ? "repeat.1" : "repeat"),
+            children: [
+                action(L.string("nowplaying.repeat.off"), "repeat",
+                       state: repeatMode == .off ? .on : .off) {
+                    player.setRepeatMode(.off)
+                },
+                action(L.string("nowplaying.repeat.all"), "repeat",
+                       state: repeatMode == .all ? .on : .off) {
+                    player.setRepeatMode(.all)
+                },
+                action(L.string("nowplaying.repeat.one"), "repeat.1",
+                       state: repeatMode == .one ? .on : .off) {
+                    player.setRepeatMode(.one)
+                },
+            ]))
+        // Player style picker, current style checked.
+        items.append(UIMenu(
+            title: L.string("nowplaying.menu.playerStyle"),
+            image: MenuIcon.uiImage("paintpalette"),
+            children: PlayerStyle.offeredNow.map { style in
+                action(playerStyleName(style), "paintpalette",
+                       state: player.presentedStyle == style ? .on : .off) {
+                    player.setPlayerStyle(style)
+                }
+            }))
+        // Sleep timer (`SleepTimerMenu`): status subtitle
+        // while armed, the choice in force checked.
+        let sleepOn = player.sleepEndsWithItem || player.sleepTimerDeadline != nil
+        let sleepStatus: String? = sleepOn
+            ? (player.sleepEndsWithItem
+               ? L.string("nowplaying.sleep.endOfSong")
+               : String(format: L.string("nowplaying.sleep.until"),
+                        (player.sleepTimerDeadline ?? Date())
+                            .formatted(date: .omitted, time: .shortened)))
+            : nil
+        func sleepAction(_ title: String, minutes: Int?) -> UIAction {
+            action(title, "moon.zzz",
+                   state: !player.sleepEndsWithItem
+                       && player.sleepTimerMinutes == minutes ? .on : .off) {
+                player.setSleepTimer(minutes: minutes)
+            }
+        }
+        items.append(UIMenu(
+            title: L.string("nowplaying.menu.sleepTimer"),
+            subtitle: sleepStatus,
+            image: MenuIcon.uiImage(sleepOn ? "moon.zzz.fill" : "moon.zzz"),
+            children: [
+                sleepAction(L.string("nowplaying.sleep.offChoice"), minutes: nil),
+                sleepAction(L.string("nowplaying.sleep.15"), minutes: 15),
+                sleepAction(L.string("nowplaying.sleep.30"), minutes: 30),
+                sleepAction(L.string("nowplaying.sleep.45"), minutes: 45),
+                sleepAction(L.string("nowplaying.sleep.60"), minutes: 60),
+                sleepAction(L.string("nowplaying.sleep.90"), minutes: 90),
+                action(L.string("nowplaying.sleep.endOfSong"), "music.note",
+                       state: player.sleepEndsWithItem ? .on : .off) {
+                    player.setSleepTimerEndOfSong()
+                },
+            ]))
+        items.append(action(L.string("player.stop"), "xmark",
+                            attributes: .destructive) {
+            player.stop()
+        })
+        groups.append(items)
+        return UIMenu(children: groups.map {
+            UIMenu(options: .displayInline, children: $0)
+        })
     }
 
     /// The skin's own "..." button look (Yingxia's sizes).
@@ -2419,14 +3072,18 @@ struct NowPlayingMoreMenu: View, Equatable {
         case .glass:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 34, height: 34)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+                // Circular hit shape, not the rectangle whose
+                // pressed fill showed as a black block over
+                // the glass pane (Jack 2026-12-24); the 44pt
+                // tap area stays.
+                .frame(width: 44, height: 44).contentShape(Circle())
         case .studio:
-            // 52pt tap area (Jack 2026-12-21: studio's
-            // top-right row was still hard to tap); the
-            // skin's knob stays 36pt.
+            // Original size (Jack 2026-12-23: enlarged top
+            // row too big); whole 44pt frame still answers,
+            // not just the dots.
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
                 .frame(width: 36, height: 36)
-                .frame(width: 52, height: 52).contentShape(Rectangle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40)
@@ -2517,6 +3174,25 @@ struct NowPlayingMoreMenu: View, Equatable {
                 } label: {
                     Label(L.string("nowplaying.playMV"), menuIcon: "music.note.tv")
                 }
+            }
+            // Play Similar Songs + Find Instrumental Version,
+            // together after Play MV (Yingxia
+            // `MusicSongFindMenuItems`, `MusicRadioViews.swift:22-44`;
+            // Jack 2026-12-24). Instrumental left out for a song
+            // that already is one.
+            Button {
+                player.startRadio(from: track)
+            } label: {
+                Label(L.string("nowplaying.menu.similar"), menuIcon: "dot.radiowaves.left.and.right")
+            }
+            .accessibilityIdentifier("music.row.similar")
+            if MusicInstrumental.canLook(track) {
+                Button {
+                    player.findInstrumental(for: track)
+                } label: {
+                    Label(L.string("nowplaying.menu.instrumental"), menuIcon: "mic.slash")
+                }
+                .accessibilityIdentifier("music.row.instrumental")
             }
             if player.lyricsStore != nil {
                 // (1.0.102) "Choose Lyrics…" is Yingxia's candidate
@@ -2644,7 +3320,7 @@ struct NowPlayingMoreMenu: View, Equatable {
             get: { player.presentedStyle },
             set: { player.setPlayerStyle($0) }
         )) {
-            ForEach(PlayerStyle.allCases, id: \.self) { style in
+            ForEach(PlayerStyle.offeredNow, id: \.self) { style in
                 Text(playerStyleName(style)).tag(style)
             }
         } label: {
@@ -3060,16 +3736,21 @@ private struct CodaLyricsSourceMenu: View {
     let store: LyricsStore
     let track: PlaylistTrack
 
-    /// Platforms with a real Aloha lyric fetcher, in the
-    /// loader's catalog order.
-    private var candidates: [MusicLyricsCandidate] {
-        [MusicPlatform.qq, .netease, .kuwo].compactMap {
-            MusicLyricsCandidate(track, platform: $0)
+    /// Coda `menuSources` (`AlternativeLyricsAPI.swift:69-76`):
+    /// automatic, AMLL (when enabled), every active lyrics
+    /// plugin, LRCLIB, plus the picked provider when it is no
+    /// longer active.
+    private var providers: [String] {
+        var list = store.menuLyricProviders()
+        if let picked = store.pickedProvider, !list.contains(picked) {
+            list.append(picked)
         }
+        return list
     }
 
     private var isAutomatic: Bool {
-        store.pickedCandidate == nil && !store.hasImportedLyrics
+        store.pickedCandidate == nil && store.pickedProvider == nil
+            && !store.hasImportedLyrics
     }
 
     /// NowPlayingView.swift:2067-2074.
@@ -3084,10 +3765,6 @@ private struct CodaLyricsSourceMenu: View {
                       sourceName(source))
     }
 
-    /// The store's source labels for the catalogs
-    /// (MusicLyrics.swift:668,713,743) in the app's language;
-    /// any other label (AMLL TTML DB, a plugin, a file) is
-    /// shown as it stands.
     private func sourceName(_ label: String) -> String {
         switch label {
         case "QQ": return L.platformName(.qq)
@@ -3108,17 +3785,18 @@ private struct CodaLyricsSourceMenu: View {
                     Text(L.string("coda.menu.autoBest"))
                 }
             }
-            ForEach(candidates) { candidate in
+            ForEach(providers, id: \.self) { provider in
                 Button {
-                    Task { _ = await store.useLyrics(candidate, for: track) }
+                    Task { await store.useLyricProvider(provider, for: track) }
                 } label: {
-                    if store.pickedCandidate?.id == candidate.id {
-                        Label(L.platformName(candidate.platform),
+                    if store.pickedProvider == provider {
+                        Label(LyricsStore.lyricProviderName(provider),
                               menuIcon: "checkmark")
                     } else {
-                        Text(L.platformName(candidate.platform))
+                        Text(LyricsStore.lyricProviderName(provider))
                     }
                 }
+                .disabled(store.sourcesWithoutLyrics.contains(provider))
             }
             if !selectedSourceTitle.isEmpty {
                 Divider()
@@ -3158,6 +3836,33 @@ private struct AlohaCodaMenuStyle: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The glass skin's "…" presenter (Jack 2026-12-25): a
+/// transparent UIKit button showing a UIMenu as its primary
+/// action, laid over the SwiftUI dots. No image, no
+/// background in any state — the translucent circle the
+/// SwiftUI Menu's morph drew behind the dots has no source
+/// here, and the menu anchors to this 44pt button instead
+/// of morphing out of the liquid-glass slab (the lag).
+/// The menu value is rebuilt only when the equatable
+/// snapshot at the placement changes, so an open menu is
+/// never rebuilt under the finger.
+private struct GlassMenuButton: UIViewRepresentable {
+    let menu: UIMenu
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.backgroundColor = .clear
+        button.tintColor = .clear
+        button.showsMenuAsPrimaryAction = true
+        button.menu = menu
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.menu = menu
     }
 }
 
@@ -3262,6 +3967,7 @@ struct ChannelsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 if player.channelAttempts.isEmpty {
                     Text(L.string("nowplaying.channels.empty"))
                         .foregroundStyle(.secondary)
@@ -3285,7 +3991,9 @@ struct ChannelsSheet: View {
                             return false
                         }()
                         Button {
-                            player.chooseChannel(provider: attempt.provider)
+                            player.chooseChannel(provider: attempt.provider,
+                                                 platform: attempt.platform,
+                                                 songID: attempt.songID)
                             dismiss()
                         } label: {
                             HStack(spacing: 12) {
@@ -3311,9 +4019,16 @@ struct ChannelsSheet: View {
                         .disabled(isCurrent)
                     }
                 }
+                }
+                .settingsGlassRows(store: player.themeSettingsStore)
             }
-            .navigationTitle(L.string("nowplaying.menu.channels"))
+            // Whole page in the colour theme (Jack
+            // 2026-12-24), as SongInfoSheet above.
+            .settingsGlassPage(store: player.themeSettingsStore)
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
+            .task { await player.loadChannelAttemptsIfNeeded() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L.string("settings.done")) { dismiss() }
@@ -3362,5 +4077,24 @@ struct ChannelsSheet: View {
         case .notTried:
             return L.string("nowplaying.channels.notTried")
         }
+    }
+}
+
+
+/// The title, scrubber and buttons beside the lyrics, faded while the lines are left alone (#8165,
+/// Yingxia `MusicChromeFade`, `MusicNowPlayingScreen.swift:1096-1100`): they keep their places, so the
+/// lines don't jump, and take no touches while hidden.
+private struct AlohaChromeFade: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        content.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
+    }
+}
+
+extension NowPlayingView {
+    /// "晴天 (伴奏) · 叶惠美 · 4:29" (Yingxia `MusicRadioViews.swift:90-94`).
+    static func instrumentalLabel(_ version: PlaylistTrack) -> String {
+        [version.title, version.album, version.durationSeconds.map { String(format: "%d:%02d", Int($0) / 60, Int($0) % 60) }]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

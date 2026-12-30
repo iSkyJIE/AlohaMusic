@@ -189,7 +189,7 @@ struct MusicServerEditor: View {
                     } label: {
                         HStack {
                             Text(draft.editing == nil ? L.string("own.connect") : L.string("own.save"))
-                            if draft.busy { Spacer(); ProgressView().controlSize(.small) }
+                            if draft.busy { Spacer(); AlohaLoadingMark(size: 18) }
                         }
                     }
                     .disabled(!draft.canSave)
@@ -207,7 +207,8 @@ struct MusicServerEditor: View {
             // (1.0.118) Glass cards on the theme canvas (theme
             // arrives in the environment from Settings).
             .settingsGlassPage(store: settingsStore)
-            .navigationTitle(draft.editing == nil ? L.string("own.addServerTitle") : draft.editing?.displayName ?? "")
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

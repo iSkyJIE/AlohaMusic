@@ -118,7 +118,8 @@ struct MusicPlaylistImportView: View {
             .padding(.horizontal, 16)
         }
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("music.import.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .navigationDestination(isPresented: Binding(
@@ -262,7 +263,7 @@ struct MusicPlaylistImportView: View {
 
     private var reading: some View {
         VStack(spacing: 18) {
-            ProgressView()
+            AlohaLoadingMark(size: 28)
             Text(L.string("music.import.reading")).font(.headline)
             Button { session.cancel() } label: {
                 Text(L.string("home.renameCancel")).padding(.horizontal, 8)
@@ -365,7 +366,7 @@ struct MusicPlaylistImportView: View {
                     }
                     .buttonStyle(GlassButtonStyle())
                 }
-                if saving { ProgressView() }
+                if saving { AlohaLoadingMark(size: 28) }
             }
             .lineLimit(1)
         }
@@ -621,7 +622,7 @@ struct MusicPlaylistImportView: View {
             }
             Button { Task { await addOwn() } } label: {
                 if viewModel.isAdding {
-                    ProgressView(L.string("home.adding"))
+                    HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("home.adding")) }
                 } else {
                     Text(L.string("home.add"))
                         .frame(maxWidth: .infinity)
@@ -755,7 +756,7 @@ private struct MusicImportRow: View {
             Group {
                 if item.match.state == .pending {
                     if matching {
-                        ProgressView().controlSize(.small)
+                        AlohaLoadingMark(size: 18)
                     } else {
                         Image(systemName: Self.symbol(.pending))
                     }
@@ -881,7 +882,8 @@ struct MusicImportChoiceView: View {
             }
             .padding(.horizontal, 16)
         }
-        .navigationTitle(session.items.indices.contains(id) ? session.items[id].song.title : "")
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 

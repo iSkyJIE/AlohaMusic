@@ -39,6 +39,59 @@ struct MusicArtistView: View {
     @State private var isLoading = false
     @State private var loaded = false
     @State private var loadFailed = false
+    /// 沉浸 resolved onto a platform plugin's artist page
+    /// (Coda ArtistDetailView is single-platform by id,
+    /// ArtistDetailView.swift:3-8, load :137-200): the
+    /// name-only entries (player artist tap, liked
+    /// artists, host search) resolve here first, and the
+    /// whole page is then AlohaPluginArtistView — its
+    /// 热门单曲 is the plugin's getArtistDetail songs in
+    /// returned order (ScriptPlatform+Capabilities.swift:
+    /// 352-367 hotSongs), not a name search merged across
+    /// catalogs, whose relevance order is the old songs
+    /// Jack saw (2026-12-24). No exact platform match:
+    /// the host page below stays as the fallback.
+    @State private var pluginArtist: AlohaPluginArtist?
+    @State private var pluginPlatform: AlohaScriptPlatform?
+    @State private var codaResolutionTried = false
+    /// 相似歌手 on the host fallback page
+    /// (ArtistDetailView.swift:111-124): fetched from a
+    /// browsing platform that supports getSimilarArtists
+    /// when no platform artist page resolved, so the
+    /// shelf Jack saw in Coda is not missing here.
+    @State private var similarArtists: [AlohaPluginArtist] = []
+    @State private var similarPlatform: AlohaScriptPlatform?
+    /// Measured scroll viewport width (ScrollView frame
+    /// minus its safe-area insets). The content column is
+    /// pinned to it: frame(maxWidth: .infinity) inside a
+    /// ScrollView took the WINDOW width on Duo, so the
+    /// column centred in the narrower viewport, shifted
+    /// left with an empty strip on the right (Jack
+    /// 2026-12-25 artist page). The hero cover bleeds
+    /// past this width to the window edges by offset
+    /// only, never by layout width.
+    @State private var pageWidth: CGFloat = 393
+
+    @State private var pageWidthRefreshToken = 0
+
+    /// Rotation/fold settle re-read (Jack 2026-12-25
+    /// 22:24 HST: 旋转后变样、切页才正常): geometry
+    /// fires while window bounds/insets may still be
+    /// the old orientation's and nothing re-reads them
+    /// once settled, so the stored width stuck. Same
+    /// shape as AlohaLandscapeState.refreshSoon.
+    private func refreshPageWidthSoon() {
+        pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+        pageWidthRefreshToken += 1
+        let token = pageWidthRefreshToken
+        for delay in [0.05, 0.45, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard pageWidthRefreshToken == token else { return }
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
+    }
+    @Environment(\.scenePhase) private var scenePhase
 
     init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
@@ -74,12 +127,15 @@ struct MusicArtistView: View {
     // to the section page (:41-49, ArtistSectionView
     // :313-418) over the horizontal 7-row panel
     // (:126-131 MusicTrackPanel scrollsHorizontally),
-    // 专辑 shelf of 178 cards with publish-year subtitle
+    // 专辑 shelf of 148 cards (music-page shelf size, Jack 2026-12-27) with publish-year subtitle
     // (:92-105, :258-268), loading skeleton (:52-65) and
     // error + retry (:66-76). Host gaps, no fake items:
     // no EP 与单曲 split (host album search carries no
-    // release type), no 相似歌手 (no host similar-artist
-    // catalog), Apple albums keep their own shelf below
+    // release type); 相似歌手 comes from a browsing
+    // platform's getSimilarArtists (below) — a resolved
+    // platform artist takes AlohaPluginArtistView whole
+    // (EP 与单曲 / 相似歌手 / 切换平台 included) —
+    // Apple albums keep their own shelf below
     // 专辑 (host content Coda has no section for), follow
     // is the local liked-artist store (no platform
     // account behind the host page). 经典 below is
@@ -124,7 +180,13 @@ struct MusicArtistView: View {
                             playSongs(from: 0)
                         }
                     },
-                    accent: .primary
+                    motionQuery: AlohaDetailMotionQuery(
+                        kind: .artist, title: name),
+                    accent: .primary,
+                    pageWidth: pageWidth,
+                    yingxiaCover: true
+                    // Jack 2026-12-26 17:31 HST: artist
+                    // page too, every immersive page.
                 ) {
                     Button {
                         for track in songs {
@@ -139,17 +201,52 @@ struct MusicArtistView: View {
                 .padding(.bottom, 8)
                 codaContent
             }
+            .frame(width: AlohaDetailPageWidth.clamped(pageWidth),
+                   alignment: .leading)
+            // Leading-aligned wrapper: the column is
+            // exactly the safe-area viewport wide and
+            // starts at its leading edge (Jack
+            // 2026-12-25: content shifted right with an
+            // empty strip on the left).
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .refreshable {
-            loaded = false
-            loadFailed = false
-            await load()
+        .scrollClipDisabled()
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
+        .onGeometryChange(for: CGFloat.self) {
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0; refreshPageWidthSoon() }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            refreshPageWidthSoon()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                refreshPageWidthSoon()
+            }
+        }
+        // No pull-to-refresh on the artist detail page
+        // (Jack 2026-12-27): pull-down stretches the
+        // cover; Yingxia's detail page has none either.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(AlohaDetailArtworkBackground(artworkURL: photoURL, enabled: true))
+        // Yingxia Discover cover form, every
+        // immersive page (Jack 2026-12-26 17:31 HST).
+        .alohaYingxiaDetailCover(
+            coverURL: photoURL,
+            motionQuery: AlohaDetailMotionQuery(
+                kind: .artist, title: name),
+            pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
+            enabled: true)
         .tint(accent)
-        .navigationTitle(name)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .task { await load() }
@@ -219,6 +316,7 @@ struct MusicArtistView: View {
             if !songs.isEmpty { hotSongsSection }
             if !albums.isEmpty { albumsSection }
             if !appleAlbums.isEmpty { appleAlbumsSection }
+            similarArtistsSection
             if loaded, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Text(L.string("coda.noContentShort"))
                     .foregroundStyle(.secondary)
@@ -257,8 +355,9 @@ struct MusicArtistView: View {
                 AlohaHostArtistSongsPage(
                     name: name, songs: songs, viewModel: viewModel,
                     play: { playSongs(from: $0) },
-                    rowMenu: { track, index in
-                        AnyView(codaRowMenu(track: track, index: index))
+                    rowSpec: { track, index in
+                        AlohaHostSongMenu(track: track, viewModel: viewModel,
+                                          play: { playSongs(from: index) }).spec
                     })
             }
             GeometryReader { geometry in
@@ -283,7 +382,12 @@ struct MusicArtistView: View {
                     }
                     .padding(.horizontal, 8)
                 }
+                // Horizontal-scrolling content does not stay
+                // in the safe area (Jack 2026-12-25): the
+                // hot-songs panel bleeds under the Duo rail
+                // like the album/similar shelves below.
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
             .frame(height: CGFloat(min(7, songs.count)) * 64
                    + CGFloat(max(0, min(7, songs.count) - 1)))
@@ -296,16 +400,7 @@ struct MusicArtistView: View {
                           codaDetail: true)
         }
         .buttonStyle(.plain)
-        .contextMenu { codaRowMenu(track: songs[index], index: index) }
-    }
-
-    /// 沉浸 artist rows take the shared Coda song menu
-    /// (TrackList.swift:545-622), as 专辑/歌单 detail rows
-    /// do; this used to be the Yingxia icon menu under a
-    /// Coda name (Jack 2026-12-22).
-    private func codaRowMenu(track: PlaylistTrack, index: Int) -> some View {
-        AlohaHostSongMenu(track: track, viewModel: viewModel,
-                          play: { playSongs(from: index) })
+        .alohaSongMenu(spec: AlohaHostSongMenu(track: songs[index], viewModel: viewModel, play: { playSongs(from: index) }).spec) { playSongs(from: index) }
     }
 
     private var albumsSection: some View {
@@ -323,7 +418,7 @@ struct MusicArtistView: View {
                         } label: {
                             AlohaArtistAlbumCard(
                                 title: album.title, subtitle: album.year,
-                                coverURL: album.artworkURL, width: 178)
+                                coverURL: album.artworkURL, width: 148)
                         }
                         .buttonStyle(.plain)
                     }
@@ -331,6 +426,7 @@ struct MusicArtistView: View {
                 .padding(.horizontal, 20)
             }
             .scrollClipDisabled()
+            .alohaDuoFullBleedHorizontal()
         }
     }
 
@@ -350,7 +446,7 @@ struct MusicArtistView: View {
                             AlohaArtistAlbumCard(
                                 title: album.title,
                                 subtitle: album.releaseDate.map { String($0.prefix(4)) },
-                                coverURL: album.artworkURL, width: 178)
+                                coverURL: album.artworkURL, width: 148)
                         }
                         .buttonStyle(.plain)
                     }
@@ -358,12 +454,85 @@ struct MusicArtistView: View {
                 .padding(.horizontal, 20)
             }
             .scrollClipDisabled()
+            .alohaDuoFullBleedHorizontal()
+        }
+    }
+
+    /// 相似歌手 (ArtistDetailView.swift:111-124): header
+    /// with chevron to the section page, then the artist
+    /// card shelf — cover 80 phone / 100 regular, avatar
+    /// circle per Jack 2026-12-25 相似歌手, name headline
+    /// one line, spacing 8, shelf
+    /// spacing 16, inset 20 (ProfileDetailLayout.swift:
+    /// 74-94, as AlohaPluginBrowse's shelf). Only when a
+    /// platform returned artists; empty takes no height.
+    @ViewBuilder
+    private var similarArtistsSection: some View {
+        if !similarArtists.isEmpty, let similarPlatform {
+            let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
+            VStack(alignment: .leading, spacing: 16) {
+                sectionHeader(L.string("coda.artist.similarArtists")) {
+                    AlohaPluginArtistSectionPage(
+                        title: L.string("coda.artist.similarArtists"),
+                        artists: similarArtists, platform: similarPlatform,
+                        viewModel: viewModel)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(similarArtists) { similar in
+                            NavigationLink {
+                                AlohaPluginArtistView(
+                                    artist: similar, platform: similarPlatform,
+                                    viewModel: viewModel)
+                            } label: {
+                                VStack(spacing: 8) {
+                                    Group {
+                                        if let cover = similar.coverURL {
+                                            CachedCoverImage(url: cover) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: {
+                                                accent.opacity(0.16)
+                                            }
+                                        } else {
+                                            ZStack {
+                                                accent.opacity(0.16)
+                                                Image(systemName: "music.note")
+                                                    .font(.system(size: 20, weight: .medium))
+                                                    .foregroundStyle(.quaternary)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: side, height: side)
+                                    .clipped()
+                                    .clipShape(Circle())
+                                    Text(AlohaContentText.display(similar.name))
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: side)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
+            }
         }
     }
 
     var body: some View {
         if immersive {
-            codaPage
+            if let pluginArtist, let pluginPlatform {
+                AlohaPluginArtistView(artist: pluginArtist,
+                                      platform: pluginPlatform,
+                                      viewModel: viewModel)
+            } else {
+                codaPage
+            }
         } else {
             classicBody
         }
@@ -456,13 +625,13 @@ struct MusicArtistView: View {
 
             // Yingxia `MusicArtistView` (`MusicView.swift:785-793`):
             // while the search runs and nothing is in yet, a bare
-            // spinner, full width, 60 above and below; when it
+            // spinner (Aloha: the Settings loading mark), full width, 60 above and below; when it
             // fails, an error state with retry; when it ends
             // empty, "No Matching Songs" under the `music.mic`
             // symbol. The retry re-runs the whole load.
             if isLoading, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Section {
-                    ProgressView()
+                    AlohaLoadingMark(size: 28)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 60)
                         .listRowBackground(Color.clear)
@@ -652,6 +821,7 @@ struct MusicArtistView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(name)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -663,7 +833,33 @@ struct MusicArtistView: View {
     // MARK: Load
 
     private func load() async {
-        guard !loaded, !isLoading else { return }
+        guard !isLoading else { return }
+        // 沉浸 first resolves onto a platform plugin's
+        // artist page (above); only no exact match falls
+        // through to the host search below. 默认 never
+        // resolves — its page is Yingxia's. Resolution
+        // runs once per load even when the classic page
+        // already loaded its search songs (style switch
+        // on this page), and the classic page reloads
+        // its own songs after a plugin-page visit.
+        if immersive, pluginArtist == nil, !codaResolutionTried {
+            codaResolutionTried = true
+            isLoading = true
+            if await resolveCodaArtist() {
+                isLoading = false
+                loaded = true
+                return
+            }
+            isLoading = false
+        }
+        if immersive, pluginArtist == nil, similarArtists.isEmpty {
+            await loadSimilarArtists()
+        }
+        if !immersive, pluginArtist != nil, songs.isEmpty,
+           albums.isEmpty, appleAlbums.isEmpty {
+            loaded = false
+        }
+        guard !loaded else { return }
         // Artist discovery through the channel/global plugins
         // in use, or the host Yingxia catalog behind the added
         // tvbox official source (Jack 2026-12-14 15:44 HST);
@@ -740,6 +936,104 @@ struct MusicArtistView: View {
         if let photoURL {
             await viewModel.setArtistArtwork(photoURL, forArtist: name)
         }
+    }
+
+    /// 相似歌手 for the host fallback page: browsing
+    /// platforms that support getSimilarArtists
+    /// (ArtistDetailView.swift:189-195 capability), exact
+    /// name/alias match as resolveCodaArtist, signed-in
+    /// platforms first (Coda's logged-in gate), earliest
+    /// non-empty answer wins. No sign-in requirement: a
+    /// plugin that needs login returns empty.
+    private func loadSimilarArtists() async {
+        let platforms = AlohaPluginManager.shared.browsingPlatforms.filter {
+            !$0.provider.hasPrefix("aloha-")
+                && $0.has("search@1", "searchArtists")
+                && $0.descriptor.supports("similarArtists")
+        }.sorted { $0.isSignedIn && !$1.isSignedIn }
+        let wanted = MusicMatching.normalize(name)
+        guard !platforms.isEmpty, !wanted.isEmpty else { return }
+        let query = name
+        let answers = await withTaskGroup(
+            of: (Int, [AlohaPluginArtist]).self
+        ) { group in
+            for (index, platform) in platforms.enumerated() {
+                group.addTask { @MainActor in
+                    let found = (try? await platform.searchArtists(
+                        keyword: query, limit: 20)) ?? []
+                    guard let match = found.first(where: {
+                        MusicMatching.normalize($0.name) == wanted
+                            || $0.alias.contains {
+                                MusicMatching.normalize($0) == wanted
+                            }
+                    }) else { return (index, []) }
+                    let similar = (try? await platform.similarArtists(match)) ?? []
+                    return (index, similar)
+                }
+            }
+            var collected: [(Int, [AlohaPluginArtist])] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        guard let hit = answers.first(where: { !$0.1.isEmpty }) else { return }
+        similarArtists = hit.1
+        similarPlatform = platforms[hit.0]
+    }
+
+    /// Resolve the name onto one browsing platform's
+    /// artist (Coda's page is by platform artist id,
+    /// ArtistDetailView.swift:3-8; the platform is the
+    /// one the artist belongs to, :126). Platforms are
+    /// asked in the user's browsing order
+    /// (AggregateMode.browsingProviders), in parallel,
+    /// and the earliest platform with an exact name or
+    /// alias match wins — the same exact-match rule as
+    /// 切换平台 lookup (lookupArtistPlatform); a
+    /// namesake with a different spelling never opens.
+    /// A page opened with a host record asks that
+    /// record's platform first. aloha- channel sources
+    /// stay out, as on 探索 (explorePlatforms): they are
+    /// channel sources, not Coda platform plugins.
+    private func resolveCodaArtist() async -> Bool {
+        if pluginArtist != nil { return true }
+        var platforms = AlohaPluginManager.shared.browsingPlatforms.filter {
+            !$0.provider.hasPrefix("aloha-")
+                && $0.has("search@1", "searchArtists")
+                && $0.has("catalog@1", "getArtistDetail")
+        }
+        if let preferred = artist?.platform?.rawValue,
+           let index = platforms.firstIndex(where: { $0.provider == preferred }) {
+            platforms.insert(platforms.remove(at: index), at: 0)
+        }
+        guard !platforms.isEmpty else { return false }
+        let wanted = MusicMatching.normalize(name)
+        guard !wanted.isEmpty else { return false }
+        let query = name
+        let matches = await withTaskGroup(
+            of: (Int, AlohaPluginArtist?).self
+        ) { group in
+            for (index, platform) in platforms.enumerated() {
+                group.addTask { @MainActor in
+                    let found = (try? await platform.searchArtists(
+                        keyword: query, limit: 20)) ?? []
+                    let match = found.first {
+                        MusicMatching.normalize($0.name) == wanted
+                            || $0.alias.contains {
+                                MusicMatching.normalize($0) == wanted
+                            }
+                    }
+                    return (index, match)
+                }
+            }
+            var collected: [(Int, AlohaPluginArtist?)] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        guard let hit = matches.first(where: { $0.1 != nil }),
+              let match = hit.1 else { return false }
+        pluginArtist = match
+        pluginPlatform = platforms[hit.0]
+        return true
     }
 
     /// Apple's artist record for this name: from the record the
@@ -872,15 +1166,15 @@ struct AppleAlbumCard: View {
 
 // MARK: - Coda artist section pages (ArtistSectionView,
 // ArtistDetailView.swift:313-418) and album card
-// (CoverCardBody, HomeView.swift:299-368: 178 cover
-// r22 hairline, title body-medium 2 lines, subtitle
+// (CoverCardBody, HomeView.swift:299-368: 148 cover
+// (music-page shelf size, Jack 2026-12-27) r22 hairline, title body-medium 2 lines, subtitle
 // footnote secondary).
 
 struct AlohaArtistAlbumCard: View {
     let title: String
     let subtitle: String?
     let coverURL: URL?
-    var width: CGFloat? = 178
+    var width: CGFloat? = 148
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -904,8 +1198,8 @@ struct AlohaArtistAlbumCard: View {
             .frame(width: width, height: width)
             .frame(maxWidth: width == nil ? .infinity : nil)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: min(22, (width ?? 178) * 22 / 178), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: min(22, (width ?? 178) * 22 / 178), style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 2) {
                 Text(AlohaContentText.display(title))
                     .font(.body.weight(.medium))
@@ -931,7 +1225,7 @@ struct AlohaHostArtistSongsPage: View {
     let songs: [PlaylistTrack]
     @ObservedObject var viewModel: AlohaViewModel
     let play: (Int) -> Void
-    let rowMenu: (PlaylistTrack, Int) -> AnyView
+    let rowSpec: (PlaylistTrack, Int) -> AlohaSongMenuSpec
 
     var body: some View {
         ScrollView {
@@ -943,7 +1237,7 @@ struct AlohaHostArtistSongsPage: View {
                             .frame(height: 64)
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { rowMenu(track, index) }
+                    .alohaSongMenu(spec: rowSpec(track, index)) { play(index) }
                 }
             }
             .padding(.horizontal, 8)
@@ -951,7 +1245,8 @@ struct AlohaHostArtistSongsPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("coda.artist.hotSongs"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }
@@ -966,7 +1261,7 @@ struct AlohaHostArtistAlbumsPage: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35),
                                           spacing: 16)],
                       spacing: 24) {
                 ForEach(albums) { album in
@@ -985,7 +1280,8 @@ struct AlohaHostArtistAlbumsPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(title)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }
@@ -998,7 +1294,7 @@ struct AlohaHostArtistAppleAlbumsPage: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35),
                                           spacing: 16)],
                       spacing: 24) {
                 ForEach(albums) { album in
@@ -1018,7 +1314,8 @@ struct AlohaHostArtistAppleAlbumsPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(title)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }

@@ -333,7 +333,7 @@ final class PodcastStore {
                     }
                     continue
                 }
-                try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 10))
+                try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 60))
                 self?.samplePlayer()
             }
         }
@@ -1022,6 +1022,11 @@ struct AlohaPodcastsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                if immersive { AlohaYingxiaCoverPlaceholder() }
+                // In-page large title (Jack 2026-12-25);
+                // rowSpacing 2 + 10 = the 12pt gap.
+                AlohaPageLargeTitle(title: L.string("podcast.title"))
+                    .padding(.bottom, 10)
                 if trimmedQuery.isEmpty {
                     home
                 } else {
@@ -1038,12 +1043,13 @@ struct AlohaPodcastsView: View {
         }
         // 沉浸:Coda artwork 背景,取首个节目封面(同
         // HistoryAllView AlohaHomeView.swift:3549-3550)。
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: store.shows.first?.artworkURLString.flatMap(URL.init(string:)),
-            enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: store.shows.first?.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive)
         .tint(accent)
-        .navigationTitle(L.string("podcast.title"))
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
         // Yingxia PodcastsView.swift:141 catalogSearchable
         // (App/GlassKit.swift:11-25: drawer always shown,
         // prompt「搜索播客，或粘贴订阅源链接」) — the plain
@@ -1122,7 +1128,7 @@ struct AlohaPodcastsView: View {
             HStack {
                 sectionTitle(L.string("podcast.myShows"))
                 Spacer()
-                if !store.refreshing.isEmpty { ProgressView().controlSize(.small) }
+                if !store.refreshing.isEmpty { AlohaLoadingMark(size: 18) }
             }
             PodcastRail {
                 ForEach(store.shows) { show in
@@ -1252,7 +1258,7 @@ struct AlohaPodcastsView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if opening { ProgressView().controlSize(.small) }
+                    if opening { AlohaLoadingMark(size: 18) }
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -1265,7 +1271,7 @@ struct AlohaPodcastsView: View {
             }
         } else {
             if searching && results.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+                AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 40)
             } else if let searchError {
                 PodcastEmptyResults(symbol: "exclamationmark.triangle",
                                     title: L.string("podcast.couldntSearch"),
@@ -1514,7 +1520,7 @@ private struct PodcastPlayPill: View {
         HStack(spacing: 7) {
             Group {
                 if current && player.isResolving {
-                    ProgressView().controlSize(.small).tint(ink)
+                    AlohaLoadingMark(size: 18, color: ink)
                 } else {
                     Image(systemName: playing ? "waveform" : "play.fill")
                         .symbolEffect(.variableColor.iterative, isActive: playing)
@@ -1654,7 +1660,7 @@ private struct PodcastPlayMark: View {
                     .padding(size * 0.035)
             }
             if current && player.isResolving {
-                ProgressView().controlSize(.small)
+                AlohaLoadingMark(size: 18)
             } else {
                 Image(systemName: playing ? "waveform" : finished ? "checkmark" : "play.fill")
                     .font(.system(size: size * 0.36, weight: .bold))
@@ -1743,7 +1749,8 @@ private struct PodcastNotesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
-            .navigationTitle(L.string("podcast.episodeNotes"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1773,6 +1780,11 @@ private struct PodcastAllNewView: View {
         let fresh = store.freshEpisodes
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                if immersive { AlohaYingxiaCoverPlaceholder() }
+                // In-page large title (Jack 2026-12-25);
+                // rowSpacing 2 + 10 = the 12pt gap.
+                AlohaPageLargeTitle(title: L.string("podcast.newEpisodes"))
+                    .padding(.bottom, 10)
                 if fresh.isEmpty {
                     PodcastEmptyResults(symbol: "checkmark.circle",
                                         title: L.string("podcast.allCaughtUp"),
@@ -1794,11 +1806,12 @@ private struct PodcastAllNewView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: fresh.first?.show.artworkURLString.flatMap(URL.init(string:)),
-            enabled: immersive))
-        .navigationTitle(L.string("podcast.newEpisodes"))
-        .navigationBarTitleDisplayMode(.large)
+        .alohaYingxiaDetailCover(
+            coverURL: fresh.first?.show.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await store.refreshAll() }
     }
@@ -1867,7 +1880,7 @@ struct PodcastShowView: View {
                 }
                 if episodes.isEmpty {
                     if loading || store.refreshing.contains(show.id) {
-                        ProgressView().frame(maxWidth: .infinity)
+                        AlohaLoadingMark(size: 28).frame(maxWidth: .infinity)
                             .padding(.vertical, 40)
                     } else if let error = store.feedErrors[show.id] {
                         PodcastEmptyResults(
@@ -1918,11 +1931,13 @@ struct PodcastShowView: View {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
         // 沉浸:Coda artwork 背景(同既有沉浸详情页)。
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: show.artworkURLString.flatMap(URL.init(string:)),
-            enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: show.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         .tint(accent)
-        .navigationTitle(immersive || titleInView ? "" : show.title)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await load(force: true) }
@@ -2177,7 +2192,8 @@ struct PodcastShowView: View {
                         playNext()
                     }
                 },
-                accent: .primary
+                accent: .primary,
+                yingxiaCover: true
             ) {
                 Button {
                     Task { await load(force: true) }

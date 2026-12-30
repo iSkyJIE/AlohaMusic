@@ -76,6 +76,7 @@ struct AlohaMusicVideosView: View {
         ScrollView {
             // rowSpacing 2 (MusicLayout, App/MusicView.swift:422)
             LazyVStack(alignment: .leading, spacing: 2) {
+                if immersive { AlohaYingxiaCoverPlaceholder() }
                 // MusicVideoViews.swift:140-150: the hint line
                 // over the list, 14 under it. The page title
                 // itself is the navigation title below
@@ -117,10 +118,11 @@ struct AlohaMusicVideosView: View {
         }
         // 沉浸: Coda artwork backdrop from the first listed
         // song (同 HistoryAllView / AlohaPodcastsView).
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: tracks.first?.coverURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: tracks.first?.coverURL, enabled: immersive)
         .tint(accent)
-        .navigationTitle(L.string("home.library.mv"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         // 暂时无法完成 / 没有找到这首歌的 MV。/ 好 — Yingxia's
@@ -168,7 +170,7 @@ struct AlohaMusicVideosView: View {
             }
             Spacer(minLength: 8)
             if lookingID == track.videoId {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             } else {
                 Image(systemName: "play.rectangle.fill")
                     .font(.title3).foregroundStyle(accent)
@@ -291,7 +293,7 @@ struct LatestMusicVideoShelf: View {
                     } placeholder: {
                         Image(systemName: "music.note.tv").foregroundStyle(.secondary)
                     }
-                    if lookingID == listing.id { ProgressView() }
+                    if lookingID == listing.id { AlohaLoadingMark(size: 28) }
                 }
                 .frame(width: width, height: width * 9 / 16)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

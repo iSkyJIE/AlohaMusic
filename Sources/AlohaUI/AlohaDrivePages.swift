@@ -68,6 +68,9 @@ struct AlohaDriveSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let ownModel: MusicOwnModel?
     let viewModel: AlohaViewModel?
+    /// Overview page form (Yingxia pageLibrary): the
+    /// navigation title names the section, no header row.
+    var showsHeader = true
 
     @State private var accounts = AlohaDriveAccounts()
     @State private var servers: [AlohaAListServer] = []
@@ -93,6 +96,7 @@ struct AlohaDriveSection: View {
         let shownDrives = hidesSignedOut
             ? providers.filter { $0.isSignedIn(accounts) } : providers
         VStack(alignment: .leading, spacing: 12) {
+            if showsHeader {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(L.string("drive.title")).font(.title3.weight(.bold)).foregroundStyle(accent)
                 if connected > 0 {
@@ -103,6 +107,7 @@ struct AlohaDriveSection: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12, alignment: .top)],
                       alignment: .leading, spacing: 12) {
                 ForEach(shownDrives) { provider in
@@ -394,7 +399,8 @@ struct AlohaDriveSignInSheet: View {
                       let drive = provider.qrDrive {
                 NavigationStack {
                     AlohaDriveQRSignIn(drive: drive, provider: provider, signedIn: signedIn)
-                        .navigationTitle(String(format: L.string("drive.signInTitle"), driveName(provider)))
+                        .navigationTitle("")
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
@@ -453,7 +459,8 @@ struct AlohaDriveWebSignInView: View {
                     page
                 }
             }
-            .navigationTitle(String(format: L.string("drive.signInTitle"), driveName(provider)))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -485,13 +492,13 @@ struct AlohaDriveWebSignInView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if saving {
-                        HStack(spacing: 10) { ProgressView(); Text(L.string("drive.signingIn")) }
+                        HStack(spacing: 10) { AlohaLoadingMark(size: 28); Text(L.string("drive.signingIn")) }
                             .padding(.horizontal, 18).padding(.vertical, 12)
                             .background(.regularMaterial, in: Capsule())
                     }
                 }
                 .overlay(alignment: .top) {
-                    if loading && !saving { ProgressView().padding(12) }
+                    if loading && !saving { AlohaLoadingMark(size: 28).padding(12) }
                 }
             if provider.qrDrive != nil {
                 Button { showsCode = true } label: {
@@ -732,7 +739,7 @@ struct AlohaDriveQRSignIn: View {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.largeTitle).foregroundStyle(.black.opacity(0.5))
                     } else {
-                        ProgressView().tint(.black)
+                        AlohaLoadingMark(size: 28, color: .black)
                     }
                 }
                 .accessibilityLabel(L.string("drive.signInCode"))
@@ -742,7 +749,7 @@ struct AlohaDriveQRSignIn: View {
                     .padding(28).opacity(expired ? 0.15 : 1)
                     .accessibilityLabel(L.string("drive.signInCode"))
             } else if error == nil {
-                ProgressView().tint(.black)
+                AlohaLoadingMark(size: 28, color: .black)
             }
             if expired {
                 Image(systemName: "arrow.clockwise")
@@ -761,7 +768,7 @@ struct AlohaDriveQRSignIn: View {
                 .foregroundStyle(.secondary)
         } else if login != nil {
             HStack(spacing: 12) {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                 Text(L.string("drive.waitingScan")).foregroundStyle(.secondary)
             }
         }
@@ -886,6 +893,7 @@ struct AlohaXunleiSignInView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     VStack(spacing: 10) {
                         GlyphTile(symbol: AlohaDriveProvider.xunlei.alohaKubai,
@@ -923,7 +931,7 @@ struct AlohaXunleiSignInView: View {
                         ZStack {
                             Text(challenge == nil ? L.string("drive.sendCode") : L.string("drive.signIn"))
                                 .opacity(busy ? 0 : 1)
-                            if busy { ProgressView() }
+                            if busy { AlohaLoadingMark(size: 28) }
                         }
                         .font(.headline).frame(maxWidth: .infinity)
                     }
@@ -941,7 +949,12 @@ struct AlohaXunleiSignInView: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+                }
+                .settingsGlassRows(store: settingsStore)
             }
+            // Theme canvas + glass rows (Jack
+            // 2026-12-26), not the system grouped ground.
+            .settingsGlassPage(store: settingsStore)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -996,6 +1009,7 @@ struct AlohaDriveManualSignIn: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     fields
                 } footer: {
@@ -1004,11 +1018,15 @@ struct AlohaDriveManualSignIn: View {
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
+                }
+                .settingsGlassRows(store: settingsStore)
             }
-            .navigationTitle(String(format: L.string("drive.signInTitle"), driveName(provider)))
+            .settingsGlassPage(store: settingsStore)
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1208,7 +1226,7 @@ struct AlohaDriveFolderView: View {
         .scrollContentBackground(.hidden)
         .overlay {
             if files == nil, failure == nil {
-                ProgressView().controlSize(.large)
+                AlohaLoadingMark(size: 44)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { kindTabs }
@@ -1218,7 +1236,8 @@ struct AlohaDriveFolderView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: Text(L.string("drive.search")))
         .refreshable { await load() }
-        .navigationTitle(name)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alert(L.string("drive.folderPassword"), isPresented: $askingPassword) {
             SecureField(L.string("drive.password"), text: $password)
@@ -1580,7 +1599,8 @@ struct AlohaAListServerForm: View {
         ScrollView {
             AlohaPlexLinkView(editing: isNew ? nil : server.id, finished: linked).padding(20)
         }
-        .navigationTitle(L.string("drive.plex.signIn"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -1598,6 +1618,7 @@ struct AlohaAListServerForm: View {
 
     private var form: some View {
             Form {
+                Group {
                 if offersPlexLink {
                     Section {
                         plexLinkButton
@@ -1682,12 +1703,16 @@ struct AlohaAListServerForm: View {
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                }
+                .settingsGlassRows(store: settingsStore)
             }
-            .navigationTitle(isNew ? L.string("drive.addServer") : L.string("drive.editServer"))
+            .settingsGlassPage(store: settingsStore)
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1695,7 +1720,7 @@ struct AlohaAListServerForm: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if checking {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                     } else {
                         Button(L.string("drive.save")) { Task { await save() } }
                             .disabled(!canSave)
@@ -1893,7 +1918,7 @@ private struct AlohaPlexLinkWaiting: View {
     let text: String
     var body: some View {
         HStack(spacing: 12) {
-            ProgressView()
+            AlohaLoadingMark(size: 28)
             Text(text).foregroundStyle(.secondary)
         }
         .padding(.vertical, 8)

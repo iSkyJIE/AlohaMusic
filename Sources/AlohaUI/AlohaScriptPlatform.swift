@@ -150,31 +150,35 @@ final class AlohaScriptPlatform: ObservableObject {
     /// `qualityOptions`): the plugin lists every tier
     /// this song has, master included, instead of the
     /// host probing tier by tier. No member: the
-    /// registration's declared `qualities`. Restricted
-    /// tiers are dropped so best never picks a locked
-    /// row. Raw Coda quality strings out, with the
-    /// plugin's own row title beside each (Coda
-    /// ScriptAudioSource.options, ScriptAudioSource
-    /// .swift:107-115: title verbatim, e.g. 无损 ·
-    /// FLAC 16-bit / 母带 · 24-bit; discarding it and
-    /// synthesising a spec title was why Aloha's rows
-    /// read differently from Coda's, Jack 2026-12-21).
-    /// A title naming a tier the file does not hold
-    /// (actual below quality) is dropped, never
-    /// relabelled onto the held tier.
+    /// registration's declared `qualities`.
+    ///
+    /// Each option keeps what Coda keeps
+    /// (ScriptAudioSource.options, ScriptAudioSource
+    /// .swift:107-115): the named quality, the plugin's
+    /// own row title verbatim (e.g. 无损 · FLAC 16-bit /
+    /// 母带 · 24-bit; discarding it and synthesising a
+    /// spec title was why Aloha's rows read differently
+    /// from Coda's, Jack 2026-12-21), the restriction
+    /// when the account may not play the tier, and the
+    /// actual tier when the file holds less than named.
+    /// A restricted tier is a locked row, never dropped:
+    /// dropping it hid the tier Coda shows with its
+    /// refusal (PlaybackSourcePicker.swift:255-271).
+    /// Collapsing actual into the named quality likewise
+    /// relabelled the row onto the held tier and lost
+    /// the 标称与实际不符 warning (Models.swift:750-785).
     func qualityOptionLevels(song: AlohaPluginSong)
-        async -> [(quality: String, title: String?)] {
+        async -> [(quality: String, title: String?,
+                   restriction: String?, actual: String?)] {
         func levels(_ items: [AlohaJSONValue])
-            -> [(quality: String, title: String?)] {
+            -> [(quality: String, title: String?,
+                 restriction: String?, actual: String?)] {
             items.compactMap { item in
-                if item["restriction"]?.string != nil { return nil }
-                guard let quality = item["actual"]?.string
-                    ?? item["quality"]?.string ?? item.string
-                else { return nil }
-                let named = item["quality"]?.string
-                let title = (named == nil || named == quality)
-                    ? item["title"]?.string : nil
-                return (quality, title)
+                guard let quality = item["quality"]?.string
+                    ?? item.string else { return nil }
+                return (quality, item["title"]?.string,
+                        item["restriction"]?.string,
+                        item["actual"]?.string)
             }
         }
         guard has("playback.audio@1", "qualityOptions") else {
@@ -185,7 +189,6 @@ final class AlohaScriptPlatform: ObservableObject {
         else { return [] }
         return levels(value.array ?? value["items"]?.array ?? value["options"]?.array ?? [])
     }
-
     // MARK: - Descriptor (ScriptPlatform.swift:121-233, Aloha-shaped)
 
     private static let features: [(capability: String, member: String, features: [String])] = [

@@ -277,7 +277,7 @@ struct SettingsActionLabel: View {
                               titleColor: titleColor)
                 .lineLimit(1).layoutPriority(1)
             Spacer(minLength: 0)
-            if busy { ProgressView().controlSize(.small) }
+            if busy { AlohaLoadingMark(size: 18) }
             else if let value { Text(value).lineLimit(1).foregroundStyle(.secondary) }
         }
         .contentShape(Rectangle())
@@ -361,7 +361,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
             // grey darkened, no longer near-white).
             .tint(theme.themePalette.accent)
             .background {
-                ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark)
+                ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark, festival: theme.theme.festival)
                     .ignoresSafeArea()
                 if glow { SettingsGlowView(settings: theme) }
             }
@@ -423,7 +423,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins, about
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins
 }
 
 /// Settings navigation carries VALUES in the stack path,
@@ -587,6 +587,15 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingSourcePicker = false
     @State private var isShowingLyricsServerEditor = false
+    /// Account card keychain reload runs once per settings
+    /// entry: the row re-appears on every scroll back to
+    /// the top, and each reload re-read every source's
+    /// keychain record on the main thread and republished
+    /// `accounts`, rebuilding the whole form mid-scroll
+    /// (Jack 2026-12-26: 项目设置页面卡卡的). In-app login
+    /// changes publish `accounts` themselves, so the card
+    /// still refreshes without a reload.
+    @State private var didReloadAccount = false
 
     init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true, navPath: Binding<NavigationPath>? = nil) {
         self.settingsStore = settingsStore
@@ -641,6 +650,12 @@ struct SettingsView: View {
         #endif
     }
 
+    private func reloadAccountOnce() {
+        guard !didReloadAccount else { return }
+        didReloadAccount = true
+        accountStore.reload()
+    }
+
     private func pushRoute(_ route: SettingsRoute) {
         if let navPath {
             navPath.wrappedValue.append(route)
@@ -664,7 +679,8 @@ struct SettingsView: View {
             .navigationDestination(item: $route) { route in
                 routeDestination(route)
             }
-            .navigationTitle(L.string("settings.title"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $isShowingTTMLMirrorEditor) {
                 TTMLMirrorEditorView(settingsStore: settingsStore)
@@ -692,7 +708,6 @@ struct SettingsView: View {
         case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
         case .accounts: AlohaAccountsView(settingsStore: settingsStore)
         case .plugins: AlohaPluginsView(settingsStore: settingsStore)
-        case .about: AlohaAboutView(settingsStore: settingsStore)
         }
     }
 
@@ -720,6 +735,11 @@ struct SettingsView: View {
             Group {
                 librarySection
                 advancedSection
+                // Yingxia About section sits on the settings
+                // page itself, last (App/SettingsView.swift:
+                // 1548-1596), not behind a row (Jack
+                // 2026-12-27).
+                AlohaAboutSection(settingsStore: settingsStore)
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
@@ -770,7 +790,7 @@ struct SettingsView: View {
             .settingsFormRowButton()
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityIdentifier("settings.account")
-            .onAppear { accountStore.reload() }
+            .onAppear { reloadAccountOnce() }
         }
     }
 
@@ -778,6 +798,7 @@ struct SettingsView: View {
         Section {
             NavigationLink(value: SettingsRoute.storage) {
                 AlohaStorageCard(dataDirectory: dataDirectory,
+                                 downloadsDirectory: viewModel?.downloadsStore.directory,
                                  accent: settingsStore.settings.themeAccent,
                                  cyan: settingsStore.settings.themeCyan)
             }
@@ -868,19 +889,6 @@ struct SettingsView: View {
             }
             .settingsFormRowButton()
             .navigationLinkIndicatorVisibility(.hidden)
-            // Coda SettingsView.swift:64-67: 运行日志 then
-            // 关于 (info.circle) in the same section
-            // (Jack 2026-12-15). Icon follows both icon
-            // styles: Kubai k-info-blue / system info.circle
-            // (Yingxia SettingsView.swift:669,1339 tint .blue;
-            // Jack 2026-12-16).
-            NavigationLink(value: SettingsRoute.about) {
-                settingsRow(symbol: "info.circle", tint: .blue,
-                            title: L.string("about.title"),
-                            value: AlohaAboutInfo.version)
-            }
-            .settingsFormRowButton()
-            .navigationLinkIndicatorVisibility(.hidden)
         } header: {
             Text(L.string("settings.advanced"))
         }
@@ -962,6 +970,7 @@ struct SettingsView: View {
                     channelsSection
                 }
                 music140LyricsAppearanceSection
+                lyricsAutoHideSection
                 lyricsInNowPlayingSection
                 music140TtmlSection
                 music140LyricsServerSection
@@ -978,7 +987,8 @@ struct SettingsView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .task { await subscription.loadPluginChannels() }
-        .navigationTitle(L.string("settings.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1040,7 +1050,7 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier("music.settings.accounts")
-            .onAppear { accountStore.reload() }
+            .onAppear { reloadAccountOnce() }
         }
     }
     #endif
@@ -1051,7 +1061,8 @@ struct SettingsView: View {
                     MusicSoundForm(accent: settingsStore.settings.themeAccent,
                                    amber: settingsStore.settings.themeAmber,
                                    settingsStore: settingsStore)
-                        .navigationTitle(L.string("sound.title"))
+                        .navigationTitle("")
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack {
@@ -1169,19 +1180,24 @@ struct SettingsView: View {
                 // 音源优选 -> AutoMix -> 声音 -> 播放器样式.
                 AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 music140SoundSection
+                // Jack 2026-12-24: Coda motion cover above
+                // player style in the playback card.
+                motionCoverSection
                 // Jack 2026-12-18: player style duplicated from
                 // music settings into the project settings
                 // General -> Playback card; same section, same
                 // storage key, both stay in sync.
                 playerStyleSection
                 lyricsAppearanceSection
+                lyricsAutoHideSection
                 lyricsInNowPlayingSection
                 ttmlSection
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.playback.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1231,7 +1247,8 @@ struct SettingsView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("lyrics.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1312,7 +1329,8 @@ struct SettingsView: View {
                 MusicSoundForm(accent: settingsStore.settings.themeAccent,
                                amber: settingsStore.settings.themeAmber,
                                settingsStore: settingsStore)
-                    .navigationTitle(L.string("sound.title"))
+                    .navigationTitle("")
+                    .alohaHiddenNavigationBarBackground()
                     .navigationBarTitleDisplayMode(.inline)
             } label: {
                 HStack(spacing: 8) {
@@ -1369,6 +1387,40 @@ struct SettingsView: View {
     /// car's Now Playing screen has no lyrics of its own, so the
     /// sung line takes the title's place on the Lock Screen /
     /// CarPlay when this is on. Off unless switched on.
+    /// Auto-Hide Controls in Lyrics (#8165, Yingxia
+    /// `MusicPlayerViews.swift:1194-1200`): the lyrics left alone
+    /// while a song plays. Off unless switched on; same storage
+    /// key the standard player reads.
+    @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    /// Jack 2026-12-22: selectable/custom seconds (default the
+    /// existing 3s, Yingxia MusicPlayerViews.swift:1194-1200 /
+    /// Coda NowPlayingView.swift:394-429), shared by the standard
+    /// and immersive (Coda) players.
+    @AppStorage("aloha.musicLyricsAutoHideSeconds") private var lyricsAutoHideSeconds = 3
+    private var lyricsAutoHideSection: some View {
+        Section {
+            Toggle(L.string("settings.lyricsAutoHide"), isOn: $lyricsAutoHide)
+                .accessibilityIdentifier("music.lyricsAutoHide")
+            if lyricsAutoHide {
+                Picker(L.string("settings.lyricsAutoHideSeconds"), selection: $lyricsAutoHideSeconds) {
+                    ForEach(Self.autoHideChoices(current: lyricsAutoHideSeconds), id: \.self) { seconds in
+                        Text(String(format: L.string("settings.lyricsAutoHideSecondsValue"), seconds)).tag(seconds)
+                    }
+                }
+                .accessibilityIdentifier("music.lyricsAutoHide.seconds")
+                Stepper(String(format: L.string("settings.lyricsAutoHideCustom"), lyricsAutoHideSeconds),
+                        value: $lyricsAutoHideSeconds, in: 1...60)
+                    .accessibilityIdentifier("music.lyricsAutoHide.custom")
+            }
+        } footer: {
+            Text(L.string("settings.lyricsAutoHideNote"))
+        }
+    }
+    private static func autoHideChoices(current: Int) -> [Int] {
+        let base = [2, 3, 5, 8, 10, 15, 30]
+        return base.contains(current) ? base : (base + [current]).sorted()
+    }
+
     private var lyricsInNowPlayingSection: some View {
         Section {
             Toggle(L.string("settings.lyricsInNowPlaying"), isOn: $settingsStore.settings.lyricsInNowPlaying)
@@ -1378,6 +1430,31 @@ struct SettingsView: View {
     }
 
     // MARK: - 2. Player style
+
+    @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = true
+
+    /// Coda SettingsView motion cover
+    /// (0.1.7): toggle + detail + footer, phone only in
+    /// Coda; Aloha keeps the row, video shows in the
+    /// immersive portrait large artwork.
+    private var motionCoverSection: some View {
+        Section {
+            // Single switch (Jack 2026-12-26): fold
+            // the old lock/detail keys in before the
+            // toggle reads the merged value.
+            let _ = AlohaMotionCoverSwitch.migrateIfNeeded()
+            Toggle(isOn: $motionCoverEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.string("settings.motionCover.title"))
+                    Text(L.string("settings.motionCover.detail"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("settings.motionCover")
+        } footer: {
+            Text(L.string("settings.motionCover.note"))
+        }
+    }
 
     private var playerStyleSection: some View {
         Section {
@@ -1389,7 +1466,7 @@ struct SettingsView: View {
                 get: { settingsStore.settings.playerStyle },
                 set: { if let player { player.setPlayerStyle($0) } else { settingsStore.settings.playerStyle = $0 } }
             )) {
-                ForEach(PlayerStyle.allCases, id: \.self) { style in
+                ForEach(PlayerStyle.offeredNow, id: \.self) { style in
                     Text(playerStyleLabel(style)).tag(style)
                 }
             }
@@ -1492,7 +1569,7 @@ struct SettingsView: View {
             }
             if subscription.displayListing.channels.isEmpty,
                subscription.pluginChannelsLoading {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             }
             // Yingxia `MusicSettingsView` (`MusicPlayerViews.swift:620-626`): the key fields are
             // separate rows after all the toggles, not one field under each toggle.
@@ -1726,7 +1803,8 @@ struct TTMLMirrorEditorView: View {
             // the theme accent on controls — see `settingsForm`
             // above.
             .settingsGlassPage(store: settingsStore)
-            .navigationTitle(L.string("settings.ttml.address"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1794,7 +1872,8 @@ struct LyricsServerEditorView: View {
                 .settingsGlassRows(store: settingsStore)
             }
             .settingsGlassPage(store: settingsStore)
-            .navigationTitle(L.string("lyrics.server"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1884,7 +1963,7 @@ struct AlohaStatusTile: View {
     var dotColor: Color? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlyphTile(symbol: artwork, tint: .primary, size: 46)
+            GlyphTile(symbol: artwork, tint: .primary, size: 46, observesPress: false)
             Spacer(minLength: 14)
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
@@ -1910,7 +1989,7 @@ struct AlohaShortcutTile: View {
     let title: String
     var body: some View {
         VStack(spacing: 10) {
-            GlyphTile(symbol: artwork, tint: .primary, size: 42)
+            GlyphTile(symbol: artwork, tint: .primary, size: 42, observesPress: false)
             Text(title).font(.footnote.weight(.medium)).lineLimit(1)
                 .minimumScaleFactor(0.75).foregroundStyle(.primary)
         }
@@ -1931,9 +2010,10 @@ struct AlohaStorageCard: View {
     let accent: Color
     let cyan: Color
     @StateObject private var model: AlohaStorageModel
-    init(dataDirectory: URL?, accent: Color, cyan: Color) {
+    init(dataDirectory: URL?, downloadsDirectory: URL? = nil, accent: Color, cyan: Color) {
         self.dataDirectory = dataDirectory; self.accent = accent; self.cyan = cyan
-        _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
+        _model = StateObject(wrappedValue: AlohaStorageModel(
+            dataDirectory: dataDirectory, downloadsDirectory: downloadsDirectory))
     }
     private var total: Int64? { model.snapshot?.appBytes }
     private var cache: Int64 { model.snapshot?.cacheBytes ?? 0 }
@@ -1973,7 +2053,7 @@ struct AlohaStorageCard: View {
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
         .contentPanel(cornerRadius: 24)
-        .task { await model.reload() }
+        .task { await model.reload(force: false) }
     }
 
     @ViewBuilder private var legends: some View {
@@ -2078,15 +2158,24 @@ final class AlohaStorageModel: ObservableObject {
     }
 
     @Published private(set) var snapshot: Snapshot?
+    private var lastReloadAt: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var clearing: Item?
     @Published private(set) var message: String?
     let dataDirectory: URL?
+    /// The store's real downloads folder (Documents in the
+    /// app since the move, CodaPaths.swift:44-59); nil falls
+    /// back to the data directory's `Downloads` (plugin).
+    private let storeDownloadsDirectory: URL?
 
-    init(dataDirectory: URL?) { self.dataDirectory = dataDirectory }
+    init(dataDirectory: URL?, downloadsDirectory: URL? = nil) {
+        self.dataDirectory = dataDirectory
+        self.storeDownloadsDirectory = downloadsDirectory
+    }
 
     private var downloadsDirectory: URL? {
-        dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
+        storeDownloadsDirectory
+            ?? dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
     }
     /// Coda 歌曲缓存 (`StorageSpaceModel.musicCacheDirectories`,
     /// StorageSpaceModel.swift:25-28): Aloha's song-cache folder.
@@ -2127,8 +2216,18 @@ final class AlohaStorageModel: ObservableObject {
         #endif
     }
 
-    func reload(clearMessage: Bool = true) async {
+    /// `force: false` is the settings-home card: it
+    /// re-appears on every scroll back to the top, and a
+    /// full rescan (data directory, downloads, image
+    /// cache, bundle, temporary directory) each time
+    /// contended with scrolling for I/O and republished
+    /// the snapshot into a whole-form rebuild (Jack
+    /// 2026-12-26). A snapshot younger than a minute is
+    /// reused; the storage detail page and clears force.
+    func reload(clearMessage: Bool = true, force: Bool = true) async {
         guard !isLoading else { return }
+        if !force, snapshot != nil, let lastReloadAt,
+           Date().timeIntervalSince(lastReloadAt) < 60 { return }
         if clearMessage { message = nil }
         isLoading = true
         defer { isLoading = false }
@@ -2161,9 +2260,18 @@ final class AlohaStorageModel: ObservableObject {
             snap.items[.diagnostics] = diagnosticsFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.items[.application] = AlohaStorageCard.size(of: bundleURL)
             let dataTotal = dataDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
-            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
+            // Downloads may live in Documents, outside the
+            // data directory: only subtract them from the
+            // data total when they are inside it.
+            let downloadsInsideData = downloadsDirectory.map { downloads in
+                dataDirectory.map { data in
+                    downloads.path.hasPrefix(data.path)
+                } ?? false
+            } ?? false
+            snap.items[.other] = max(0, dataTotal - (downloadsInsideData ? downloadsTotal : 0) - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
             return snap
         }.value
+        lastReloadAt = Date()
     }
 
     func clear(_ item: Item) async {
@@ -2280,7 +2388,9 @@ struct AlohaStorageDetailView: View {
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?, viewModel: AlohaViewModel? = nil) {
         self.settingsStore = settingsStore
         self.viewModel = viewModel
-        _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
+        _model = StateObject(wrappedValue: AlohaStorageModel(
+            dataDirectory: dataDirectory,
+            downloadsDirectory: viewModel?.downloadsStore.directory))
     }
 
     var body: some View {
@@ -2355,7 +2465,8 @@ struct AlohaStorageDetailView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("downloads.storage"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             AlohaSettingsSubrouteStore.shared.register(id: "cached-songs") { [viewModel] in
@@ -2441,7 +2552,7 @@ struct AlohaStorageDetailView: View {
                 }
                 capacityBar(snapshot)
             } else if model.isLoading {
-                HStack { ProgressView(); Text(L.string("storage.calculating")).foregroundStyle(.secondary) }
+                HStack { AlohaLoadingMark(size: 28); Text(L.string("storage.calculating")).foregroundStyle(.secondary) }
             } else {
                 Text(L.string("storage.capacityUnavailable")).foregroundStyle(.secondary)
             }
@@ -2521,7 +2632,7 @@ struct AlohaStorageDetailView: View {
             }
             if item.isDeletable {
                 if model.clearing == item {
-                    ProgressView().controlSize(.small)
+                    AlohaLoadingMark(size: 18)
                 } else {
                     Button(L.string("storage.delete"), role: .destructive) { pendingDeletion = item }
                         .buttonStyle(.borderless)
@@ -2635,7 +2746,16 @@ final class AlohaCloudSync: ObservableObject {
         return true
     }
 
-    func disable() { enabled = false }
+    func disable() {
+        enabled = false
+        // Heat audit (Jack 2026-12-27): the metadata query
+        // kept running after disable, spawning a pull task
+        // per update only to be turned away.
+        query?.stop()
+        query = nil
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
 
     /// Coda `setIncludesAccounts` (:330-336); turning it off
     /// removes this device's uploaded logins from iCloud
@@ -3002,8 +3122,8 @@ struct AlohaICloudSyncView: View {
                             }
                         )) {
                             SettingsFormLabel(symbol: "icloud.fill", tint: .blue,
-                                              title: L.string("coda.sync.title"),
-                                              titleColor: accent)
+                                              title: L.string("coda.sync.title")
+                                              )
                         }
                         Text(L.string("coda.sync.caption"))
                             .font(.caption).foregroundStyle(.secondary)
@@ -3029,8 +3149,8 @@ struct AlohaICloudSyncView: View {
                     } else if sync.enabled || errorMessage != nil {
                         Button { pickingFolder = true } label: {
                             SettingsActionLabel(symbol: "icloud.slash", tint: .blue,
-                                                title: L.string("coda.sync.reconnect"),
-                                                titleColor: accent)
+                                                title: L.string("coda.sync.reconnect")
+                                                )
                         }
                         .settingsFormRowButton()
                     }
@@ -3044,7 +3164,8 @@ struct AlohaICloudSyncView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.iCloud.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // Coda pickDirectory (:122-148): multiple selection on
         // iOS (re-signed installs can leave a single-selection
@@ -3118,9 +3239,9 @@ struct AlohaICloudSyncView: View {
         } label: {
             HStack {
                 SettingsFormLabel(symbol: symbol, tint: .blue,
-                                  title: L.string(title), titleColor: accent)
+                                  title: L.string(title))
                 Spacer()
-                if sync.manualActivity == activity { ProgressView().controlSize(.small) }
+                if sync.manualActivity == activity { AlohaLoadingMark(size: 18) }
             }
             .contentShape(Rectangle())
         }
@@ -3336,7 +3457,8 @@ struct AlohaBackupView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.backup.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             // Daily WebDAV auto-backup when due (Yingxia
@@ -3643,7 +3765,8 @@ struct AlohaWebDAVServerView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.backup.webdav.server"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -3679,7 +3802,8 @@ struct AlohaWebDAVRestoreView: View {
             }
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.backup.webdav.restore"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             names = await webdav.listBackups()
@@ -3782,7 +3906,8 @@ struct AlohaSubscriptionExportView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.backup.subscriptions.export"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -3835,7 +3960,7 @@ struct AlohaSubscriptionImportView: View {
                             Spacer(minLength: 0)
                             if let progress {
                                 Text("\(progress + 1) / \(items.count)").foregroundStyle(.secondary)
-                                ProgressView().controlSize(.small)
+                                AlohaLoadingMark(size: 18)
                             }
                         }
                         .contentShape(Rectangle())
@@ -3849,7 +3974,8 @@ struct AlohaSubscriptionImportView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.backup.subscriptions.import"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosesFile, allowedContentTypes: [.plainText, .text]) { result in
             guard case .success(let url) = result else { return }
@@ -4088,10 +4214,11 @@ struct AlohaDiagnosticsView: View {
         .frame(maxWidth: 1240).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
-        .navigationTitle(L.string("settings.diagnostics.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selected) { entry in
             AlohaDiagnosticDetail(entry: entry, tint: levelTint(entry.level))
@@ -4503,6 +4630,33 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .settings, .more: "k-settings-gray"
         }
     }
+    /// Yingxia `AppSection.symbol(in:)` (App/MoreView.swift:
+    /// 154-164, #5525): the SF Symbol the tab bar, the sidebar
+    /// and the System Symbols tiles draw — the one picked in
+    /// Edit Tab Bar > Icons, the symbol a picked Kubai artwork
+    /// stands for, or the section's own. A name this system
+    /// doesn't have (a pick saved on a newer one) falls back
+    /// to the section's own.
+    func symbol(in icons: TabIconChoices) -> String {
+        switch icons.glyph(for: rawValue) {
+        case .system(let name)?: TabIconPalette.hasSymbol(name) ? name : symbol
+        case .kubai(let name)?: IconStyle.symbol(for: name).flatMap { TabIconPalette.hasSymbol($0) ? $0 : nil } ?? symbol
+        case nil: symbol
+        }
+    }
+    /// Yingxia `AppSection.tileGlyph(in:)` (App/MoreView.swift:
+    /// 166-174): what More's Kubai tiles and rows hand
+    /// `GlyphTile` — the picked artwork, the picked symbol
+    /// (drawn in the section's colour), or the section's own
+    /// artwork. An artwork missing from this build falls back
+    /// to the section's own.
+    func tileGlyph(in icons: TabIconChoices) -> String {
+        switch icons.glyph(for: rawValue) {
+        case .kubai(let name)?: TabIconPalette.hasArtwork(name) ? name : kubai
+        case .system(let name)?: TabIconPalette.hasSymbol(name) ? name : kubai
+        case nil: kubai
+        }
+    }
     /// Yingxia `AppSection.glyphTint` (MoreView.swift:92-113):
     /// each section's own tile colour — home is Yingxia's
     /// music section (pink), discover violet, search blue,
@@ -4571,6 +4725,69 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// The icons Edit Tab Bar > Icons offers each section
+/// (Yingxia `TabIconPalette`, App/MoreView.swift:176-212,
+/// #5525). Kubai artworks are stills `IconStyle` maps to a
+/// symbol, so a Kubai pick still has a symbol for the tab bar
+/// and for Icon Style > System Symbols; every section's own
+/// artwork is among them. 45 of Yingxia's 46 artworks are
+/// offered: the 24 added 2026-12-22 (k-play-red, k-play-green,
+/// k-tv-cyan, k-tv-pink, k-film-blue, k-film-teal,
+/// k-clapperboard-indigo, k-compass-blue, k-star-amber,
+/// k-sparkles-purple, k-music-slate, k-book-open-orange,
+/// k-book-green, k-rss-orange, k-grid-violet,
+/// k-layers-indigo, k-hard-drive-indigo, k-heart-pink,
+/// k-pin-amber, k-inbox-blue, k-user-round-blue,
+/// k-megaphone-orange, k-eye-off-violet, k-zap-yellow) are
+/// copied from Yingxia 1.8.46 App/Assets.xcassets/Kubai,
+/// downscaled 168px to Aloha's 138px palette stills, with
+/// the `-motion` strips Yingxia ships for ten of them
+/// (tv-pink, clapperboard-indigo, music-slate,
+/// book-open-orange, book-green, rss-orange, grid-violet,
+/// pin-amber, megaphone-orange, eye-off-violet; the other
+/// 14 are static-only in that Yingxia and stay static).
+/// The 46th, k-gift-red, has no artwork in Yingxia 1.8.46
+/// (only k-gift-cyan, SettingsView.swift:651) and is not
+/// drawn, recoloured or substituted — stated gap. Order
+/// follows the palette's own symbol order below, colour
+/// variants beside their glyph; Yingxia 1.8.46 predates
+/// `TabIconPalette`, so the exact interleaving of variants
+/// could not be read from it.
+/// k-calendar-clock-purple is appended: it is Aloha's report
+/// section's own artwork (no Yingxia section), and Yingxia's
+/// rule is that every section's own artwork is offered.
+/// `hasArtwork` reads the owning bundle (`IconStyle.bundle`)
+/// so the plugin framework finds its artwork too, where
+/// Yingxia reads `UIImage(named:)` in its one app bundle.
+enum TabIconPalette {
+    static let kubai: [String] = [
+        "k-play-cyan", "k-play-red", "k-play-green", "k-tv-cyan", "k-tv-pink",
+        "k-film-blue", "k-film-teal", "k-clapperboard-indigo", "k-compass-violet", "k-compass-blue",
+        "k-star-amber", "k-sparkles-purple", "k-radio-tower-coral", "k-radio-tower-red", "k-globe-mint",
+        "k-music-pink", "k-music-slate", "k-playlist-indigo", "k-audio-lines-pink", "k-book-open-orange",
+        "k-library-orange", "k-book-green", "k-rss-orange", "k-scroll-blue", "k-search-blue",
+        "k-grid-indigo", "k-grid-violet", "k-layers-indigo", "k-folder-blue", "k-cloud-blue",
+        "k-hard-drive-indigo", "k-image-blue", "k-history-amber", "k-heart-rose", "k-heart-pink",
+        "k-pin-amber", "k-download-teal", "k-inbox-blue", "k-home-green", "k-user-round-blue",
+        "k-megaphone-orange", "k-eye-off-violet", "k-zap-yellow", "k-sliders-indigo", "k-settings-gray",
+        "k-calendar-clock-purple",
+    ]
+    static let symbols: [String] = [
+        "play.rectangle.fill", "play.circle.fill", "tv.fill", "film.fill", "film.stack.fill", "popcorn.fill",
+        "safari.fill", "star.fill", "sparkles", "flame.fill", "dot.radiowaves.left.and.right",
+        "antenna.radiowaves.left.and.right", "globe", "music.note", "music.note.list", "headphones", "waveform",
+        "book.fill", "books.vertical.fill", "text.book.closed.fill", "magazine.fill", "list.bullet.rectangle",
+        "magnifyingglass", "square.grid.2x2.fill", "square.stack.fill", "folder.fill", "icloud.fill",
+        "externaldrive.fill", "photo.fill", "clock.arrow.circlepath", "heart.fill", "bookmark.fill",
+        "arrow.down.circle.fill", "tray.full.fill", "house.fill", "person.fill", "megaphone.fill", "eye.slash.fill",
+        "gift.fill", "bolt.fill", "slider.horizontal.3", "gearshape.fill",
+    ]
+    static func hasSymbol(_ name: String) -> Bool { UIImage(systemName: name) != nil }
+    static func hasArtwork(_ name: String) -> Bool {
+        UIImage(named: name, in: IconStyle.bundle, compatibleWith: nil) != nil
+    }
+}
+
 struct AlohaAppearancePage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @AppStorage("aloha.appearance") private var appearance = "system"
@@ -4608,8 +4825,8 @@ struct AlohaAppearancePage: View {
                     } label: {
                         HStack(spacing: 8) {
                             SettingsFormLabel(symbol: "paintpalette.fill", tint: .pink,
-                                              title: L.string("settings.appearance.appIcon"),
-                                              titleColor: accent)
+                                              title: L.string("settings.appearance.appIcon")
+                                              )
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
                             Text(AlohaAppIcon.currentTitle)
@@ -4622,8 +4839,8 @@ struct AlohaAppearancePage: View {
                     } label: {
                         HStack(spacing: 8) {
                             SettingsFormLabel(symbol: "swatchpalette.fill", tint: .purple,
-                                              title: L.string("Color Theme"),
-                                              titleColor: accent)
+                                              title: L.string("Color Theme")
+                                              )
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
                             // Value is the theme title only
@@ -4639,8 +4856,8 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.dark")).tag("dark")
                     } label: {
                         SettingsFormLabel(symbol: "circle.lefthalf.filled", tint: .cyan,
-                                          title: L.string("settings.appearance.mode"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.mode")
+                                          )
                     }
                     // Yingxia `IconStylePicker`
                     // (SettingsView.swift:882-893): Kubai
@@ -4651,8 +4868,8 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.iconStyleSystem")).tag("system")
                     } label: {
                         SettingsFormLabel(symbol: "square.grid.2x2.fill", tint: .indigo,
-                                          title: L.string("settings.appearance.iconStyle"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.iconStyle")
+                                          )
                     }
                     // The two mini-bar sets (Jack 2026-12-13):
                     // Aloha's original strip, or Coda's bar
@@ -4665,8 +4882,8 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.miniBarCoda")).tag(AlohaMiniBarStyle.coda)
                     } label: {
                         SettingsFormLabel(symbol: "dock.rectangle", tint: .teal,
-                                          title: L.string("settings.appearance.miniBarStyle"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.miniBarStyle")
+                                          )
                     }
                     .accessibilityIdentifier("settings.miniBarStyle")
                 }
@@ -4682,17 +4899,23 @@ struct AlohaAppearancePage: View {
                         Text("한국어").tag("ko")
                     } label: {
                         SettingsFormLabel(symbol: "globe", tint: .blue,
-                                          title: L.string("settings.appearance.language"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.language")
+                                          )
                     }
                     .onChange(of: language) { _, code in
                         // Yingxia AppLanguage.choose (S:5009-5011):
                         // AppleLanguages, effective next launch.
+                        // App only: in the plugin form this is
+                        // the host's defaults, not ours.
+                        #if ALOHA_APP
                         if code.isEmpty {
                             UserDefaults.standard.removeObject(forKey: "AppleLanguages")
                         } else {
                             UserDefaults.standard.set([code], forKey: "AppleLanguages")
                         }
+                        #endif
+                        AlohaPluginManager.shared
+                            .restartRunningForLanguageChange()
                     }
                     // Yingxia `ContentText.offered` (:3079): the
                     // setting means something only in Chinese.
@@ -4705,8 +4928,8 @@ struct AlohaAppearancePage: View {
                             SettingsFormLabel(
                                 symbol: "character.textbox", tint: .blue,
                                 title: L.string("settings.appearance.contentScript"),
-                                subtitle: L.string("settings.appearance.contentScriptNote"),
-                                titleColor: accent)
+                                subtitle: L.string("settings.appearance.contentScriptNote")
+                                )
                         }
                     }
                 } footer: {
@@ -4735,8 +4958,8 @@ struct AlohaAppearancePage: View {
                         }
                     } label: {
                         SettingsFormLabel(symbol: "house.fill", tint: .green,
-                                          title: L.string("settings.appearance.launchPage"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.launchPage")
+                                          )
                     }
                 }
                 Section {
@@ -4745,21 +4968,21 @@ struct AlohaAppearancePage: View {
                     } label: {
                         SettingsFormLabel(symbol: "arrow.up.arrow.down", tint: .teal,
                                           title: L.string("settings.appearance.editTabBar"),
-                                          subtitle: L.string("settings.appearance.editTabBarNote"),
-                                          titleColor: accent)
+                                          subtitle: L.string("settings.appearance.editTabBarNote")
+                                          )
                     }
                     #if ALOHA_APP
                     Toggle(isOn: $showsTabLabels) {
                         SettingsFormLabel(symbol: "dock.rectangle", tint: .mint,
-                                          title: L.string("settings.appearance.tabLabels"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.tabLabels")
+                                          )
                     }
                     if #available(iOS 26, *) {
                         Toggle(isOn: $collapsesTabBar) {
                             SettingsFormLabel(symbol: "arrow.down.right.and.arrow.up.left",
                                               tint: .yellow,
-                                              title: L.string("settings.appearance.collapseTabBar"),
-                                              titleColor: accent)
+                                              title: L.string("settings.appearance.collapseTabBar")
+                                              )
                         }
                     }
                     #endif
@@ -4774,8 +4997,8 @@ struct AlohaAppearancePage: View {
                         HStack(spacing: 8) {
                             SettingsFormLabel(symbol: "textformat",
                                               tint: settingsStore.settings.themeAmber,
-                                              title: L.string("lyrics.appearance"),
-                                              titleColor: accent)
+                                              title: L.string("lyrics.appearance")
+                                              )
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
                             Text(LyricsLook.shared.appearance.isStandard
@@ -4789,7 +5012,8 @@ struct AlohaAppearancePage: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.appearance.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // No page-level `preferredColorScheme`: Yingxia
         // applies the appearance once at the root
@@ -4881,7 +5105,8 @@ struct AlohaAppIconPage: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.appearance.appIcon"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -4934,6 +5159,10 @@ struct AlohaTabBarEditorPage: View {
     @State private var bar: [AlohaMainTab] = []
     @State private var more: [AlohaMainTab] = []
     @State private var done = false
+    /// Edit Tab Bar > Icons (#5525), over the editor so
+    /// leaving it doesn't end the editor's own Done or
+    /// Cancel (Yingxia App/MoreView.swift:546-548).
+    @State private var showsIcons = false
 
     private var slots: Int {
         AlohaMainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
@@ -4941,10 +5170,16 @@ struct AlohaTabBarEditorPage: View {
     /// Yingxia `PhoneTabs.inUse` (MoreView.swift:26-29).
     private var sidebar: Bool {
         #if !ALOHA_APP
-        // Plugin: no tab bar of its own, so the editor is
-        // the plain reorder list only (Jack 2026-12-20);
-        // the order still drives the plugin More page.
-        return true
+        // Plugin: same editor as the IPA (Jack
+        // 2026-12-25: plugin could not edit the tab
+        // bar). The plain reorder list forced here
+        // before had no bar/more boundary to edit, so
+        // the landscape chrome bar's leading capsule
+        // could not be changed from the plugin at all.
+        // The collection editor below is shared code;
+        // its preview is the landscape bar's leading
+        // capsule form.
+        return false
         #else
         if #unavailable(iOS 18) { return false }
         return horizontalSizeClass != .compact
@@ -4968,8 +5203,7 @@ struct AlohaTabBarEditorPage: View {
                     Section {
                         ForEach(bar + more) { tab in
                             HStack(spacing: 12) {
-                                SectionGlyph(icon: tab.symbol,
-                                             tint: tab.glyphTint(settingsStore.settings), size: 30)
+                                AlohaTabEditorRowGlyph(tab: tab, settings: settingsStore.settings)
                                 Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                             }
                             .padding(.vertical, 3)
@@ -4987,22 +5221,21 @@ struct AlohaTabBarEditorPage: View {
                 .environment(\.editMode, .constant(.active))
                 .scrollContentBackground(.hidden)
             } else {
-                #if ALOHA_APP
                 AlohaTabBarCollectionView(bar: $bar, more: $more, slots: slots,
                                           footerText: footerText,
                                           accent: settingsStore.settings.themeAccent,
                                           palette: settingsStore.settings.themePalette,
                                           settings: settingsStore.settings)
                     .ignoresSafeArea()
-                #endif
             }
         }
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
-        .navigationTitle(L.string("settings.appearance.editTabBar"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .onAppear {
@@ -5013,22 +5246,19 @@ struct AlohaTabBarEditorPage: View {
         // Done saves once the page is gone (Yingxia :520-523).
         .onDisappear {
             if done {
-                #if !ALOHA_APP
-                // Plain order: the plugin More page reads
-                // `storedOrder`, which splits on commas
-                // only — a "bar|more" half would drop the
-                // boundary section there.
-                UserDefaults.standard.set(
-                    (bar + more).map(\.rawValue).joined(separator: ","),
-                    forKey: "aloha.tabOrder")
-                #else
+                // One storage form both builds: "bar|more"
+                // with a trailing "more" marking a trimmed
+                // bar. The plugin More page reads
+                // `storedOrder`, which splits on both ","
+                // and "|" and drops ".more", so the
+                // boundary survives there too; the plugin
+                // landscape bar reads `arranged(slots: 4)`.
                 var trimmedBar = bar
                 if bar.count < slots { trimmedBar.append(.more) }
                 UserDefaults.standard.set(
                     trimmedBar.map(\.rawValue).joined(separator: ",")
                         + "|" + more.map(\.rawValue).joined(separator: ","),
                     forKey: "aloha.tabOrder")
-                #endif
             }
         }
         .toolbar(sidebar ? .automatic : .hidden, for: .tabBar)
@@ -5041,6 +5271,10 @@ struct AlohaTabBarEditorPage: View {
                     .fontWeight(.semibold)
             }
             ToolbarItem(placement: .bottomBar) {
+                Button(L.string("Icons")) { showsIcons = true }
+                    .accessibilityIdentifier("editTabBar.icons")
+            }
+            ToolbarItem(placement: .bottomBar) {
                 Button(L.string("settings.appearance.reset")) {
                     withAnimation(.smooth) {
                         bar = Array(standard.prefix(slots))
@@ -5049,6 +5283,9 @@ struct AlohaTabBarEditorPage: View {
                 }
                 .disabled(bar + more == standard && bar.count == min(slots, standard.count))
             }
+        }
+        .sheet(isPresented: $showsIcons) {
+            AlohaTabIconsSheet(sections: bar + more, settingsStore: settingsStore)
         }
     }
 
@@ -5067,15 +5304,196 @@ struct AlohaTabBarEditorPage: View {
     }
 }
 
-#if ALOHA_APP
+/// The editor rows' glyph: Yingxia's rows draw `SectionGlyph`,
+/// which reads the picked icon itself (App/MoreView.swift:
+/// 205-216); Aloha's `SectionGlyph` takes a plain symbol, so
+/// the pick is read here and the row redraws when it changes
+/// under the Icons sheet.
+private struct AlohaTabEditorRowGlyph: View {
+    let tab: AlohaMainTab
+    let settings: PluginSettings
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    var body: some View {
+        SectionGlyph(icon: tab.symbol(in: TabIconChoices(stored: storedIcons)),
+                     tint: tab.glyphTint(settings), size: 30)
+    }
+}
+
+/// Edit Tab Bar > Icons (Yingxia `TabIconsSheet`,
+/// App/MoreView.swift:650-700, #5525): every section the
+/// editor lists, each opening its own icon picker. A pick is
+/// saved as it is made, like a setting, and applies to the
+/// tab bar, the sidebar and More at once; Done only closes
+/// the sheet. Aloha's settings frame stands in for Yingxia's
+/// `Surface` row / `Backdrop` (glass row on the theme canvas
+/// + glow, as the editor's own sidebar list draws).
+private struct AlohaTabIconsSheet: View {
+    let sections: [AlohaMainTab]
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+
+    var body: some View {
+        let icons = TabIconChoices(stored: storedIcons)
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(sections) { section in
+                        NavigationLink {
+                            AlohaTabIconPicker(section: section, settingsStore: settingsStore)
+                        } label: {
+                            HStack(spacing: 12) {
+                                if iconStyle == .kubai {
+                                    GlyphTile(symbol: section.tileGlyph(in: icons),
+                                              tint: section.glyphTint(settingsStore.settings), size: 30)
+                                } else {
+                                    SectionGlyph(icon: section.symbol(in: icons),
+                                                 tint: section.glyphTint(settingsStore.settings), size: 26)
+                                        .frame(width: 30, height: 30)
+                                }
+                                Text(section.title).font(.body.weight(.medium)).lineLimit(1)
+                                Spacer(minLength: 8)
+                                if icons.glyph(for: section.rawValue) != nil {
+                                    Text(L.string("Custom")).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .listRowBackground(SettingsGlassRowView(onGlow: true)
+                            .clipShape(.rect(cornerRadius: 16, style: .continuous)))
+                    }
+                } footer: {
+                    Text(L.string("Pick an icon for each section. The tab bar draws symbols, so a Kubai icon shows there as the symbol it stands for."))
+                }
+                Section {
+                    Button(L.string("Reset All Icons"), role: .destructive) { storedIcons = "" }
+                        .disabled(icons.isEmpty)
+                }
+            }
+            .listRowSpacing(8)
+            .scrollContentBackground(.hidden)
+            .background {
+                ThemeCanvas(palette: settingsStore.settings.themePalette,
+                            dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
+                SettingsGlowView(settings: settingsStore.settings)
+            }
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("settings.done")) { dismiss() }.fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
+/// One section's icons (Yingxia `TabIconPicker`,
+/// App/MoreView.swift:702-772): its own (Default), the Kubai
+/// artworks and the system symbols of `TabIconPalette`. The
+/// Kubai ones are drawn as More draws them, so with Icon
+/// Style > System Symbols they show the symbol they stand
+/// for. The selected cell's ring is the colour theme's
+/// accent, where Yingxia strokes `Brand.accent` (Jack's
+/// whole-app theme rule: theme colour only on
+/// selected/highlight).
+private struct AlohaTabIconPicker: View {
+    let section: AlohaMainTab
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    private let columns = [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 10)]
+
+    var body: some View {
+        let picked = TabIconChoices(stored: storedIcons).glyph(for: section.rawValue)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                group(L.string("Default")) {
+                    cell(nil, picked: picked, label: L.string("Default")) {
+                        SectionGlyph(icon: section.symbol,
+                                     tint: section.glyphTint(settingsStore.settings), size: 40)
+                    }
+                }
+                group("Kubai") {
+                    ForEach(Array(TabIconPalette.kubai.enumerated()), id: \.element) { index, name in
+                        cell(.kubai(name), picked: picked,
+                             label: String(format: L.string("Icon %@"), "\(index + 1)")) {
+                            GlyphTile(symbol: name, tint: section.glyphTint(settingsStore.settings), size: 40)
+                        }
+                    }
+                }
+                group(L.string("settings.appearance.iconStyleSystem")) {
+                    let symbols = TabIconPalette.symbols.filter(TabIconPalette.hasSymbol)
+                    ForEach(Array(symbols.enumerated()), id: \.element) { index, name in
+                        cell(.system(name), picked: picked,
+                             label: String(format: L.string("Icon %@"),
+                                           "\(TabIconPalette.kubai.count + index + 1)")) {
+                            Image(systemName: name).font(.system(size: 21, weight: .semibold))
+                                .foregroundStyle(section.glyphTint(settingsStore.settings))
+                                .frame(width: 40, height: 40)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 16)
+        }
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 10) { content() }
+        }
+    }
+
+    private func cell<Content: View>(_ glyph: TabGlyph?, picked: TabGlyph?, label: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        let selected = glyph == picked
+        return Button { pick(glyph) } label: {
+            content()
+                .frame(width: 56, height: 56)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.primary.opacity(selected ? 0.12 : 0.05)))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(selected ? AnyShapeStyle(settingsStore.settings.themeAccent)
+                                               : AnyShapeStyle(Color.clear), lineWidth: 2)
+                }
+                .contentShape(.rect(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func pick(_ glyph: TabGlyph?) {
+        var icons = TabIconChoices(stored: storedIcons)
+        icons.set(glyph, for: section.rawValue)
+        storedIcons = icons.stored
+    }
+}
+
 /// Yingxia `TabBarPreview` (MoreView.swift:153-174).
 private struct AlohaTabBarPreview: View {
     let bar: [AlohaMainTab]
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     var body: some View {
+        let icons = TabIconChoices(stored: storedIcons)
         HStack(spacing: 0) {
             ForEach(bar + [.more]) { item in
                 VStack(spacing: 3) {
-                    Image(systemName: item.symbol)
+                    Image(systemName: item.symbol(in: icons))
                         .font(.system(size: 17, weight: .medium)).frame(height: 22)
                     Text(item.title)
                         .font(.system(size: 10, weight: .medium))
@@ -5201,7 +5619,7 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
             let tabReg = UICollectionView.CellRegistration<UICollectionViewListCell, AlohaMainTab> { cell, _, tab in
                 cell.contentConfiguration = UIHostingConfiguration {
                     HStack(spacing: 12) {
-                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint(settings), size: 30)
+                        AlohaTabEditorRowGlyph(tab: tab, settings: settings)
                         Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -5330,10 +5748,10 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
         }
     }
 }
-#endif
 
 
-// MARK: - 来源与账号 (Yingxia SourcesLibraryView, music mapping)
+// MARK: - 来源与账号 (Yingxia SourcesLibraryView overview
+// 1.8.64, music mapping; Jack 2026-12-23 改版)
 //
 // App-first (Jack 2026-12-11 19:25 HST: IPA is the primary
 // product): pushed in the app tab's NavigationStack, aux "+"
@@ -5389,45 +5807,6 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
 //   :214), tried/already-added links left alone, Telegram
 //   links never auto-added.
 
-/// The kinds the library's chips choose between (Yingxia
-/// `LibraryFilter`, SourcesLibraryView.swift:947-987, in
-/// its order). Aloha has the sections for all / drives /
-/// accounts / music; Yingxia's subscriptions / live /
-/// manga / novels have no Aloha section, so no chip is
-/// faked for them.
-private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
-    case all, drives, accounts, music
-    var id: String { rawValue }
-    var titleKey: String {
-        switch self {
-        case .all: "sources.filter.all"
-        case .drives: "sources.filter.drives"
-        case .accounts: "sources.filter.accounts"
-        case .music: "sources.filter.music"
-        }
-    }
-    /// Yingxia `LibraryFilter.symbol` (:962-973).
-    var symbol: String {
-        switch self {
-        case .all: "square.grid.2x2"
-        case .drives: "externaldrive"
-        case .accounts: "person.crop.circle"
-        case .music: "music.note"
-        }
-    }
-    /// The chip's Kubai line glyph (Yingxia
-    /// `LibraryFilter.line`, :975-986); the `l-` artwork is
-    /// copied from Yingxia's Kubai assets.
-    var line: String {
-        switch self {
-        case .all: "l-grid"
-        case .drives: "l-cloud"
-        case .accounts: "l-user-round"
-        case .music: "l-music"
-        }
-    }
-}
-
 struct AlohaSourcesAccountsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -5451,21 +5830,7 @@ struct AlohaSourcesAccountsView: View {
     /// + key fields); passed in so rows push the real page.
     let channelsPage: AnyView
     @State private var query = ""
-    @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
-
-    /// The kinds this library has, in the chips' order
-    /// (Yingxia `filters`, SourcesLibraryView.swift:
-    /// 306-314): Yingxia appends a kind only while its
-    /// section has something in it; Aloha's drives /
-    /// accounts / music sections are always on the page
-    /// (drive tiles, account cards, music kinds), so all
-    /// four kinds always have a chip.
-    private var filters: [AlohaSourceFilter] { AlohaSourceFilter.allCases }
-    /// Yingxia `shows(_:)` (:67).
-    private func shows(_ kind: AlohaSourceFilter) -> Bool {
-        filter == .all || filter == kind
-    }
 
     private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var accent: Color { settingsStore.settings.themeAccent }
@@ -5509,37 +5874,69 @@ struct AlohaSourcesAccountsView: View {
         return sources.count - grouped
     }
 
+    /// Find field (Yingxia SourceFilterField,
+    /// SearchSourcesEditor.swift:339-361, placed at
+    /// SourcesLibraryView.swift:107): narrows the page
+    /// to matching sections by name.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L.string("sources.find"), text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("settings.diagnostics.clearSearch"))
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .accessibilityIdentifier("sources.find")
+    }
+
     var body: some View {
+        // Yingxia overview (SourcesLibraryView.swift:467-490,
+        // 1.8.64): find field, header card, recent shelf,
+        // Library tiles pushing each part's own page. A query
+        // shows the matching sections instead (Yingxia
+        // SourceSearchMatches :478-479; Aloha's sections
+        // already filter by `matches`). Jack's section order
+        // 2026-12-18 (accounts -> music -> drives -> local)
+        // is the tile order; Manage stays deleted (Jack).
         ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                hero
+            VStack(alignment: .leading, spacing: 16) {
                 searchField
-                // Chips while there are more than two kinds
-                // (Yingxia SourcesLibraryView.swift:168-179).
-                // Section order is Jack's 2026-12-18: accounts
-                // → music → drives → local files; the Manage
-                // section is deleted (little use for music).
-                if filters.count > 2 { chips }
-                // Jack 2026-12-18: accounts/music first,
-                // drives/local files below; Manage deleted.
-                if shows(.accounts) { accountsSection }
-                if shows(.music) { musicSection }
-                if shows(.drives) { AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel) }
-                if shows(.drives) { localFilesSection }
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    accountsSection()
+                    musicSection()
+                    AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel)
+                    localFilesSection()
+                } else {
+                    overviewHeader
+                    overviewShelf.padding(.top, 14)
+                    overviewLibrary.padding(.top, 14)
+                }
             }
             .padding(16)
-            .frame(maxWidth: 1240)
+            .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity)
-            .animation(.smooth(duration: 0.3), value: filter)
         }
         .scrollDismissesKeyboard(.interactively)
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .tint(accent)
-        .navigationTitle(L.string("settings.sourcesAccounts.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // 导入歌单, same aux entry as the music page
@@ -5606,104 +6003,343 @@ struct AlohaSourcesAccountsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    // LibraryHero plainBody (SourcesLibraryView.swift:1098-1132)
-    private var hero: some View {
-        HStack(spacing: 0) {
-            stat(musicCount + accountCount,
-                 L.string("sources.stat.sources"), symbol: "square.grid.2x2", tint: accent)
-            Divider().frame(height: 40)
-            stat(accountCount, L.string("sources.filter.accounts"),
-                 symbol: "person.crop.circle", tint: settingsStore.settings.themeAmber)
-            Divider().frame(height: 40)
-            stat(musicCount, L.string("sources.filter.music"),
-                 symbol: "music.note", tint: accent)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { librarySurface(radius: 28) }
-    }
+    // OverviewMetrics (SourcesLibraryView.swift:2227-2248):
+    // width 980, gap 16, sectionGap 14, headerRadius 24,
+    // coverRadius 18, tileRadius 20, shelf/tile spacing 12,
+    // cover 168x112 (roomy 212x140), tileMin 150 (206),
+    // tileHeight 116 (128), tileIcon 44 (48). Roomy is the
+    // regular size class (:516-522).
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var roomy: Bool { sizeClass == .regular }
 
-    private func stat(_ value: Int, _ label: String, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
-            // Two icon styles (Jack 2026-12-14): Kubai
-            // artwork / system symbol via GlyphTile, same
-            // mapping as the rows below.
-            GlyphTile(symbol: KubaiSymbols.artwork(symbol, tint: tint) ?? symbol,
-                      tint: tint, size: 40)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(value)").font(.system(size: 26, weight: .bold, design: .rounded))
-                    .monospacedDigit().contentTransition(.numericText())
-                    .foregroundStyle(accent)
-                Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .layoutPriority(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 10)
-    }
-
-    // SourceFilterField (SearchSourcesEditor.swift:339-363)
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(L.string("sources.find"), text: $query)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string("sources.clear"))
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(accent)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
-        .accessibilityIdentifier("sources.find")
-    }
-
-    // filterChips + LibraryChip (SourcesLibraryView.swift:316-341,1414-1432):
-    // the chip's icon is Yingxia's Kubai line glyph
-    // (`LineIcon`, :1723-1739), tinted by the chip.
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(filters) { kind in
-                    Button {
-                        withAnimation(.smooth(duration: 0.3)) { filter = kind }
-                    } label: {
-                        HStack(spacing: 6) {
-                            LineIcon(name: kind.line, size: 16)
-                            Text(L.string(kind.titleKey))
+    // OverviewHeader (:2256-2381): big number, subtitle,
+    // status pill, glass buttons on HeaderCanvas
+    // (:2400-2432, verbatim gradient/rings/vignette).
+    // Aloha mapping: number = music + account sources,
+    // subtitle unit + account count; Browse opens the
+    // Music page, Refresh All reloads the channels.
+    // No per-source health data in Aloha, so the pill
+    // shows only while channels load (stated gap).
+    private var overviewHeader: some View {
+        let total = musicCount + accountCount
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return VStack(alignment: .leading, spacing: roomy ? 20 : 18) {
+            if total > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(total.formatted())
+                            .font(.system(size: roomy ? 56 : 48, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                        Spacer(minLength: 0)
+                        if subscription.pluginChannelsLoading {
+                            HStack(spacing: 7) {
+                                ProgressView().controlSize(.small).tint(.white)
+                                Text(L.string("sources.overview.updating"))
+                            }
+                            .modifier(AlohaHeaderPill())
+                            .padding(.top, 6)
                         }
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1).fixedSize()
-                            .foregroundStyle(filter == kind ? accent : .secondary)
-                            .padding(.horizontal, 14).frame(height: 36)
-                            .glassSurface(filter == kind
-                                ? .regular.tint(.primary.opacity(0.1)).interactive()
-                                : .regular.interactive(), in: Capsule())
-                            .contentShape(Capsule())
+                    }
+                    Text(L.string("sources.stat.sources") + " · "
+                         + String(format: L.string("sources.overview.accounts"), accountCount))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(2)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L.string("sources.overview.first")).font(.title2.weight(.bold))
+                    Text(L.string("sources.overview.first.note"))
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 10) {
+                if total == 0 {
+                    headerButton(L.string("sources.add"), symbol: "plus") { adding = true }
+                } else {
+                    AlohaPreservedSettingsLink(id: "sources-page-music", showsChevron: false) {
+                        overviewPage(title: L.string("sources.filter.music")) { musicSection(ownsPage: true) }
+                    } label: {
+                        headerButtonLabel(L.string("sources.overview.browse"), symbol: "square.grid.2x2")
                     }
                     .buttonStyle(KubaiRowButtonStyle())
-                    .accessibilityAddTraits(filter == kind ? [.isSelected] : [])
-                    .accessibilityIdentifier("sources.filter." + kind.rawValue)
+                    .accessibilityIdentifier("sources.browseAll")
+                }
+                headerButton(L.string("sources.overview.refreshAll"), symbol: "arrow.clockwise") {
+                    Task { await subscription.refresh(); await subscription.loadPluginChannels() }
+                }
+                .disabled(subscription.pluginChannelsLoading)
+            }
+        }
+        .padding(roomy ? 24 : 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.white)
+        .background { AlohaHeaderCanvas(dark: colorScheme == .dark) }
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.12 : 0.22), lineWidth: 1) }
+        .shadow(color: Color(red: 0.16, green: 0.12, blue: 0.46).opacity(colorScheme == .dark ? 0.5 : 0.22), radius: 22, y: 12)
+        .environment(\.colorScheme, .dark)
+        .accessibilityIdentifier("sources.summary")
+    }
+
+    private func headerButtonLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 16).frame(height: 38)
+            .glassSurface(.regular.tint(.white.opacity(0.12)).interactive(), in: Capsule())
+            .contentShape(Capsule())
+    }
+
+    private func headerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { headerButtonLabel(title, symbol: symbol) }
+            .buttonStyle(KubaiRowButtonStyle())
+    }
+
+    // Recent shelf (overviewSubscriptions :641-702): the
+    // music source kinds as cover cards (Aloha has no
+    // subscriptions; the kinds are its source entries),
+    // See All opens the Music page. Cover per
+    // SubscriptionCover (:2436-2489) + CoverPalette
+    // (:2493-2503, verbatim hash/hues).
+    private struct ShelfKind: Identifiable {
+        let id: String; let title: String; let detail: String
+    }
+    private var shelfKinds: [ShelfKind] {
+        var kinds = [ShelfKind(id: "official-channels", title: L.string("sources.recommended.title"),
+                               detail: recommendedRowValue ?? "")]
+        if let lxSources {
+            kinds.append(ShelfKind(id: "music-lx", title: L.string("lx.title109"),
+                                   detail: lxSources.sources.isEmpty ? ""
+                                       : String(format: L.string("sources.kind.on"),
+                                                lxSources.sources.filter(\.enabled).count)))
+        }
+        if let extSources {
+            kinds.append(ShelfKind(id: "music-extensions", title: L.string("ext.title"),
+                                   detail: extSources.extensions.isEmpty ? ""
+                                       : String(format: L.string("sources.kind.on"),
+                                                extSources.extensions.filter(\.enabled).count)))
+        }
+        if let ownModel {
+            kinds.append(ShelfKind(id: "music-servers", title: L.string("own.serversTitle"),
+                                   detail: ownModel.servers.isEmpty ? ""
+                                       : String(format: L.string("sources.kind.servers"), ownModel.servers.count)))
+            kinds.append(ShelfKind(id: "music-local", title: L.string("music.platform.local"),
+                                   detail: ownModel.localSongs > 0
+                                       ? String(format: L.string("home.tracksCount"), ownModel.localSongs) : ""))
+        }
+        return kinds
+    }
+
+    @ViewBuilder private var overviewShelf: some View {
+        let size = roomy ? CGSize(width: 212, height: 140) : CGSize(width: 168, height: 112)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(L.string("sources.overview.recent")).font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                AlohaPreservedSettingsLink(id: "sources-page-music", showsChevron: false) {
+                    overviewPage(title: L.string("sources.filter.music")) { musicSection(ownsPage: true) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(String(format: L.string("sources.overview.seeAll"), musicCount))
+                        Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("sources.music.seeAll")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(shelfKinds) { kind in
+                        AlohaPreservedSettingsLink(id: kind.id, showsChevron: false) {
+                            shelfDestination(kind.id)
+                        } label: {
+                            shelfCover(kind, size: size)
+                        }
+                        .buttonStyle(KubaiRowButtonStyle())
+                        .accessibilityIdentifier("sources.shelf." + kind.id)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .scrollClipDisabled()
+            .frame(height: size.height + 12)
+            .padding(.vertical, -6)
+        }
+    }
+
+    @ViewBuilder private func shelfDestination(_ id: String) -> some View {
+        switch id {
+        case "official-channels": channelsPage
+        case "music-lx":
+            if let lxSources {
+                Form { AlohaLXSourcesPageContent(settingsStore: settingsStore, subscription: subscription, store: lxSources) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
+            }
+        case "music-extensions":
+            if let extSources {
+                Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
+            }
+        case "music-servers":
+            if let ownModel {
+                Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
+            }
+        default:
+            if let ownModel {
+                Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
+            }
+        }
+    }
+
+    private func shelfCover(_ kind: ShelfKind, size: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: AlohaCoverPalette.colors(for: kind.id),
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Text(kind.title.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "·")
+                .font(.system(size: size.height * 0.92, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white.opacity(0.14))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .offset(x: size.height * 0.06, y: -size.height * 0.18)
+                .accessibilityHidden(true)
+            LinearGradient(colors: [.clear, .black.opacity(0.34)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.title).font(.subheadline.weight(.semibold))
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                if !kind.detail.isEmpty {
+                    HStack(spacing: 5) {
+                        Circle().fill(Color.green).frame(width: 6, height: 6)
+                        Text(kind.detail).lineLimit(1)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.84))
                 }
             }
-            .padding(.vertical, 8)
+            .foregroundStyle(.white)
+            .padding(12)
         }
-        .padding(.vertical, -8)
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
+    }
+
+    // Library tiles (overviewLibrary :714-745, LibraryTile
+    // :2507-2531): each part opens its own page
+    // (pageLibrary :526-545). Icons/tints per SourcesPage
+    // (:2185-2219): accounts k-user-round-indigo, music
+    // k-music-pink, drives k-cloud-blue, local
+    // k-folder-blue. Values per summary (:748-760).
+    private var overviewLibrary: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L.string("sources.overview.library")).font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: roomy ? 206 : 150), spacing: 12)],
+                      spacing: 12) {
+                AlohaPreservedSettingsLink(id: "sources-page-accounts", showsChevron: false) {
+                    overviewPage(title: L.string("sources.filter.accounts")) { accountsSection(ownsPage: true) }
+                } label: {
+                    libraryTile(artwork: "k-user-round-indigo", title: L.string("sources.filter.accounts"),
+                                value: accountCount > 0
+                                    ? String(format: L.string("sources.overview.signedIn"), accountCount) : nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.accounts")
+                AlohaPreservedSettingsLink(id: "sources-page-music", showsChevron: false) {
+                    overviewPage(title: L.string("sources.filter.music")) { musicSection(ownsPage: true) }
+                } label: {
+                    libraryTile(artwork: "k-music-pink", title: L.string("sources.filter.music"),
+                                value: musicCount > 0 ? "\(musicCount)" : nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.music")
+                AlohaPreservedSettingsLink(id: "sources-page-drives", showsChevron: false) {
+                    overviewPage(title: L.string("drive.title")) {
+                        AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel,
+                                          viewModel: viewModel, showsHeader: false)
+                    }
+                } label: {
+                    libraryTile(artwork: "k-cloud-blue", title: L.string("drive.title"), value: nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.drives")
+                AlohaPreservedSettingsLink(id: "sources-page-local", showsChevron: false) {
+                    overviewPage(title: L.string("sources.local.title")) { localFilesSection(ownsPage: true) }
+                } label: {
+                    libraryTile(artwork: "k-folder-blue", title: L.string("sources.local.title"),
+                                value: (ownModel?.folders.count ?? 0) > 0
+                                    ? "\(ownModel?.folders.count ?? 0)" : nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.local")
+            }
+        }
+    }
+
+    private func libraryTile(artwork: String, title: String, value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GlyphTile(symbol: artwork, tint: .primary, size: roomy ? 48 : 44)
+            Spacer(minLength: 6)
+            Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+            Text(value ?? " ").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                .monospacedDigit().padding(.top, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: roomy ? 128 : 116, alignment: .topLeading)
+        .background { librarySurface(radius: 20) }
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A part's own page (pageLibrary :526-545): the
+    /// section without its header, the navigation title
+    /// names it.
+    private func overviewPage<Content: View>(title: String,
+                                             @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) { content() }
+                .padding(16)
+                .frame(maxWidth: 980, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .tint(accent)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // LibrarySection (SourcesLibraryView.swift:1395-1452)
-    private func section<Content: View>(title: String, count: Int, footer: String? = nil,
+    private func section<Content: View>(title: String, count: Int, footer: String? = nil, ownsPage: Bool = false,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !ownsPage {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title).font(.title3.weight(.bold)).foregroundStyle(accent)
                 if count > 0 {
@@ -5714,6 +6350,7 @@ struct AlohaSourcesAccountsView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
+            }
             content()
             if let footer {
                 Text(footer).font(.footnote).foregroundStyle(.secondary)
@@ -5760,11 +6397,11 @@ struct AlohaSourcesAccountsView: View {
             }
     }
 
-    private var accountsSection: some View {
+    private func accountsSection(ownsPage: Bool = false) -> some View {
         // Yingxia `accountSection` footer
         // (SourcesLibraryView.swift:618-621), verbatim.
         section(title: L.string("sources.filter.accounts"), count: accountCount,
-                footer: L.string("sources.accounts.footer")) {
+                footer: L.string("sources.accounts.footer"), ownsPage: ownsPage) {
             VStack(alignment: .leading, spacing: 12) {
                 // 账号管理 cards (Coda MusicAccountsSection /
                 // SwitcherCard): one per installed+enabled
@@ -5793,8 +6430,8 @@ struct AlohaSourcesAccountsView: View {
     // (k-sort-indigo, MusicOwnSettings.swift:291) like
     // Yingxia's kind rows; the system icon style draws
     // the kind's symbol (arrow.up.arrow.down, :326).
-    private var musicSection: some View {
-        section(title: L.string("sources.filter.music"), count: musicCount) {
+    private func musicSection(ownsPage: Bool = false) -> some View {
+        section(title: L.string("sources.filter.music"), count: musicCount, ownsPage: ownsPage) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
                 if matches(L.string("sources.playOrder.title")) {
                     AlohaPreservedSettingsLink(id: "music-play-order", showsChevron: false) {
@@ -5809,7 +6446,8 @@ struct AlohaSourcesAccountsView: View {
                         // rows show the grab handle (Yingxia
                         // MusicOwnSettings.swift:343-346).
                         .environment(\.editMode, .constant(.active))
-                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationTitle("")
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         // musicValue .order is nil
@@ -5849,7 +6487,8 @@ struct AlohaSourcesAccountsView: View {
                                                       store: lxSources)
                         }
                             .settingsGlassPage(store: settingsStore)
-                            .navigationTitle(L.string("lx.title109"))
+                            .navigationTitle("")
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-music-pink", tint: .pink,
@@ -5867,7 +6506,8 @@ struct AlohaSourcesAccountsView: View {
                     AlohaPreservedSettingsLink(id: "music-extensions", showsChevron: false) {
                         Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
                             .settingsGlassPage(store: settingsStore)
-                            .navigationTitle(L.string("ext.title"))
+                            .navigationTitle("")
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-package-purple",
@@ -5886,7 +6526,8 @@ struct AlohaSourcesAccountsView: View {
                     AlohaPreservedSettingsLink(id: "music-servers", showsChevron: false) {
                         Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
                             .settingsGlassPage(store: settingsStore)
-                            .navigationTitle(L.string("own.serversTitle"))
+                            .navigationTitle("")
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-server-teal", tint: .teal,
@@ -5904,7 +6545,8 @@ struct AlohaSourcesAccountsView: View {
                     AlohaPreservedSettingsLink(id: "music-local", showsChevron: false) {
                         Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
                             .settingsGlassPage(store: settingsStore)
-                            .navigationTitle(L.string("music.platform.local"))
+                            .navigationTitle("")
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-folder-blue",
@@ -5928,14 +6570,14 @@ struct AlohaSourcesAccountsView: View {
     /// Yingxia's section has none. Search matches the
     /// section and tile titles and folder names, the same
     /// `matches()` the other sections use.
-    @ViewBuilder private var localFilesSection: some View {
+    @ViewBuilder private func localFilesSection(ownsPage: Bool = false) -> some View {
         if matches(L.string("sources.local.title"))
             || matches(L.string("sources.local.onThisDevice"))
             || matches(L.string("sources.local.addFolder"))
             || matches(L.string("sources.local.playFile"))
             || matches(L.string("sources.local.fromPhotos"))
             || (ownModel?.folders.contains(where: { matches($0.name) }) ?? false) {
-            section(title: L.string("sources.local.title"), count: 0) {
+            section(title: L.string("sources.local.title"), count: 0, ownsPage: ownsPage) {
                 AlohaLocalFilesTiles(settingsStore: settingsStore,
                                      ownModel: ownModel,
                                      viewModel: viewModel,
@@ -5944,6 +6586,64 @@ struct AlohaSourcesAccountsView: View {
         }
     }
 
+}
+
+
+/// HeaderPill (SourcesLibraryView.swift:2384-2395).
+private struct AlohaHeaderPill: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.caption.weight(.semibold))
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).frame(height: 28)
+            .glassSurface(.regular.tint(.white.opacity(0.08)), in: Capsule())
+    }
+}
+
+/// HeaderCanvas (SourcesLibraryView.swift:2400-2432),
+/// verbatim.
+private struct AlohaHeaderCanvas: View {
+    let dark: Bool
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: dark
+                           ? [Color(red: 0.10, green: 0.11, blue: 0.34), Color(red: 0.21, green: 0.11, blue: 0.42), Color(red: 0.04, green: 0.25, blue: 0.33)]
+                           : [Color(red: 0.25, green: 0.28, blue: 0.76), Color(red: 0.44, green: 0.29, blue: 0.80), Color(red: 0.10, green: 0.50, blue: 0.60)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [Color(red: 0.62, green: 0.42, blue: 1.0).opacity(dark ? 0.50 : 0.55), .clear],
+                           center: UnitPoint(x: 0.92, y: 0.0), startRadius: 0, endRadius: 340)
+            RadialGradient(colors: [Color(red: 0.20, green: 0.80, blue: 0.85).opacity(dark ? 0.38 : 0.45), .clear],
+                           center: UnitPoint(x: 0.0, y: 1.05), startRadius: 0, endRadius: 320)
+            LinearGradient(colors: [.white.opacity(dark ? 0.08 : 0.14), .clear], startPoint: .top, endPoint: .center)
+            GeometryReader { proxy in
+                let side = max(proxy.size.width, proxy.size.height)
+                ZStack {
+                    ForEach(1..<5) { ring in
+                        Circle().stroke(.white.opacity(0.11 - Double(ring) * 0.02), lineWidth: 1)
+                            .frame(width: side * 0.34 * Double(ring), height: side * 0.34 * Double(ring))
+                    }
+                }
+                .position(x: proxy.size.width * 0.94, y: proxy.size.height * 0.02)
+            }
+            .allowsHitTesting(false)
+            RadialGradient(colors: [.clear, .black.opacity(dark ? 0.32 : 0.16)], center: .center, startRadius: 140, endRadius: 560)
+        }
+    }
+}
+
+/// CoverPalette (SourcesLibraryView.swift:2493-2503),
+/// verbatim.
+private enum AlohaCoverPalette {
+    private static let hues: [Double] = [0.58, 0.62, 0.67, 0.72, 0.78, 0.84, 0.92, 0.97, 0.03, 0.07, 0.42, 0.47, 0.52, 0.36]
+    static func colors(for key: String) -> [Color] {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        let base = hues[Int(hash % UInt64(hues.count))]
+        let nudge = (Double((hash >> 16) % 21) - 10) / 1000
+        let hue = (base + nudge + 1).truncatingRemainder(dividingBy: 1)
+        let deep = (hue + 0.06).truncatingRemainder(dividingBy: 1)
+        return [Color(hue: hue, saturation: 0.48, brightness: 0.72), Color(hue: deep, saturation: 0.62, brightness: 0.42)]
+    }
 }
 
 // MARK: - Local Files (Yingxia SourcesLibraryView)
@@ -6183,7 +6883,8 @@ private struct AlohaLocalFilesTiles: View {
         } else if let ownModel {
             Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
                 .settingsGlassPage(store: settingsStore)
-                .navigationTitle(L.string("music.platform.local"))
+                .navigationTitle("")
+                .alohaHiddenNavigationBarBackground()
                 .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -6337,7 +7038,7 @@ private struct AlohaOwnFolderPage: View {
                     }
                     if files == nil {
                         HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
+                            AlohaLoadingMark(size: 18)
                             Text(L.string("own.indexing").replacingOccurrences(
                                 of: "%lld", with: "0"))
                                 .foregroundStyle(.secondary)
@@ -6360,7 +7061,8 @@ private struct AlohaOwnFolderPage: View {
             }
         }
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(L.string("sources.local.onThisDevice"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task { if Self.hasOwnDocuments { await scan() } }
     }
@@ -6793,7 +7495,7 @@ struct AlohaAddSourceSheet: View {
                     }
                     Button(action: add) {
                         HStack(spacing: 8) {
-                            if adding { ProgressView().controlSize(.small) }
+                            if adding { AlohaLoadingMark(size: 18) }
                             Text(adding ? L.string("sources.add.importing") : L.string("sources.add.confirm"))
                         }
                         .frame(maxWidth: .infinity)
@@ -6811,9 +7513,10 @@ struct AlohaAddSourceSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .background {
                 ThemeCanvas(palette: settingsStore.settings.themePalette,
-                            dark: colorScheme == .dark).ignoresSafeArea()
+                            dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             }
-            .navigationTitle(L.string("sources.add"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -7266,7 +7969,7 @@ struct AlohaOfficialSourcePage: View {
                     if subscription.pluginChannelsLoading {
                         HStack {
                             Spacer()
-                            ProgressView()
+                            AlohaLoadingMark(size: 28)
                             Spacer()
                         }
                         .padding(.vertical, 18)
@@ -7291,7 +7994,8 @@ struct AlohaOfficialSourcePage: View {
                         }
                         .settingsGlassPage(store: settingsStore)
                         .environment(\.editMode, .constant(.active))
-                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationTitle("")
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         SettingsFormLabel(
@@ -7424,7 +8128,8 @@ struct AlohaOfficialSourcePage: View {
         }
         .settingsGlassPage(store: settingsStore)
         .task { await subscription.loadPluginChannels() }
-        .navigationTitle(L.string("sources.recommended.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             String(format: L.string("lx.removeConfirm"),
@@ -7646,8 +8351,8 @@ struct AlohaRecommendedChannelPage: View {
             }
         }
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(channel?.displayName(languageCode: languageCode)
-                         ?? L.string("sources.recommended.title"))
+        .navigationTitle("")
+                         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -7668,17 +8373,21 @@ struct AlohaRecommendedChannelPage: View {
 }
 
 /// Yingxia `LoadingAnimationSettingsView`
-/// (App/DotPatterns.swift:530-670), iOS form: Style picker,
+/// (App/DotPatterns.swift:528-670), iOS form: Style picker,
 /// the nine patterns as live previews (tile 100x66, shrink
-/// 0.4, grid adaptive spacing 12/14), tuning sliders per
-/// pattern with Reset. Reveal picker omitted: Aloha's wait
-/// field has no video reveal to choose (HeroDots header) —
-/// stated gap, no dead row. Pattern choice/tuning/style are
+/// 0.4, grid adaptive spacing 12/14, each under its own
+/// reveal's name), the Reveal picker (Matching Pattern or
+/// one of the nine, DotPatterns.swift:597-615), tuning
+/// sliders per pattern with Reset under
+/// "pattern · reveal" (DotPatterns.swift:616-617). All
 /// live: `NowPlayingWait` reads `DotPattern.current`,
-/// `DotTuning.current` and `LoadingStyle.isClassic`.
+/// `DotTuning.current` and `LoadingStyle.isClassic`, and
+/// the opening wait leaves by `DotReveal.current`
+/// (`DotLeaveMask`, HeroDots.swift).
 struct AlohaLoadingAnimationView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @AppStorage(DotPattern.key) private var pattern = DotPattern.standard.rawValue
+    @AppStorage(DotReveal.key) private var reveal = ""
     @AppStorage(DotTuning.key) private var tunings = ""
     @AppStorage(LoadingStyle.key) private var style = LoadingStyle.dots.rawValue
 
@@ -7718,6 +8427,20 @@ struct AlohaLoadingAnimationView: View {
                         Text(L.string("settings.loading.patternNote"))
                     }
                     Section {
+                        Picker(selection: $reveal) {
+                            Text(L.string("settings.loading.reveal.matching")).tag("")
+                            ForEach(DotReveal.allCases) { Text($0.title).tag($0.rawValue) }
+                        } label: {
+                            SettingsFormLabel(symbol: "sparkles", tint: .indigo,
+                                              title: L.string("settings.loading.reveal"))
+                        }
+                        .accessibilityIdentifier("settings.loadingReveal")
+                    } header: {
+                        Text(L.string("settings.loading.reveal"))
+                    } footer: {
+                        Text(L.string("settings.loading.revealNote"))
+                    }
+                    Section {
                         ForEach(DotTuning.Knob.allCases) { knob in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
@@ -7737,7 +8460,7 @@ struct AlohaLoadingAnimationView: View {
                             .accessibilityIdentifier("settings.loadingTuning.reset")
                         }
                     } header: {
-                        Text(chosen.title)
+                        Text(chosen.title + " · " + DotReveal.current(for: chosen, choice: reveal).title)
                     } footer: {
                         Text(L.string("settings.loading.tuningNote"))
                     }
@@ -7746,7 +8469,8 @@ struct AlohaLoadingAnimationView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.loadingAnimation.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -7765,7 +8489,7 @@ struct AlohaLoadingAnimationView: View {
             ZStack {
                 shape.fill(Color(red: 0.055, green: 0.055, blue: 0.06))
                 BreathingField(pattern: item, tuning: DotTuning.saved(item, in: tunings),
-                               shrink: Self.shrink, rate: 30).padding(5)
+                               shrink: Self.shrink, rate: 15).padding(5)
             }
             .frame(height: Self.tile.height)
             .overlay {
@@ -7778,7 +8502,10 @@ struct AlohaLoadingAnimationView: View {
                         .foregroundStyle(.black, .white).padding(6)
                 }
             }
-            Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(item.reveal.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .frame(minWidth: Self.tile.width)
         .contentShape(Rectangle())
@@ -7786,23 +8513,29 @@ struct AlohaLoadingAnimationView: View {
 }
 
 
-// MARK: - About + update prompt (Coda port, Jack 2026-12-15)
+// MARK: - About (Yingxia port, Jack 2026-12-27)
 //
-// Coda `AboutView.swift:1-260` (Wow-CaiCai/Coda 0.1.7):
-// AboutSections header/version/build/developer, update rows
-// (:63-89), link rows, licenses page (:166-260) and the
-// disclaimer row; `AppAboutInfo.swift:1-58` for the facts,
-// `IOSUpdater.swift:1-290` + `ReleaseChecker.swift:1-55` for
-// the new-version sheet, mounted at the root with a launch
-// auto-check (`IOSMainWindow.swift:810,896-905`), the toggle
-// defaulting on (`SettingsManager.swift:419-424,546`).
-// Aloha adaptations: repository iSkyJIE/AlohaMusic (the
-// manifest updateURL already points at its releases/latest),
-// theme accent instead of Coda Theme.accent (colour-theme
-// premise), glass settings rows, five-language strings, and
-// 映匣 + Coda added at the head of 本仓库中集成或改编的代码
-// 与资源 (Jack 2026-12-15). Coda's Telegram community row is
-// dropped — that group is Coda's, not Aloha's (gap stated).
+// Yingxia About section (App/SettingsView.swift:1548-1596,
+// iOS form): app row (icon/name/version + update state,
+// appRow :1832-1858, tap checks or shows the waiting
+// update), What's New (sparkles/purple, :1565-1576),
+// Open Source Licenses (doc.plaintext.fill/gray, :1577),
+// footer last-checked + centred copyright (:1582-1595);
+// UpToDateLabel :2610-2617. Jack's phone build (1.7.7
+// (107), screenshot 2026-12-27) adds three rows the local
+// Yingxia clone lacks, ported in the same FormLabel form
+// (:857-876): history What's New (clock.arrow.circlepath/
+// orange), official website (globe/teal, address as the
+// subtitle), share (square.and.arrow.up/blue). Name,
+// version, website and notes are Aloha's own: version
+// from the bundle, notes from iSkyJIE/AlohaMusic GitHub
+// releases (the update channel already in use). The old
+// Coda-form about options (header, version/build/
+// developer, auto-check toggle, check row, repository/
+// issues/releases, disclaimer row) are removed at Jack's
+// direction; launch auto-check itself stays. Gap: the
+// notes pages are plain glass pages, not Yingxia's
+// cinematic ReleaseNotesView (App/Updates.swift:220+).
 
 enum AlohaAboutInfo {
     static let repository = "iSkyJIE/AlohaMusic"
@@ -7821,10 +8554,19 @@ enum AlohaAboutInfo {
         Bundle(for: AlohaModule.self).infoDictionary?["CFBundleVersion"] as? String ?? "—"
         #endif
     }
+    /// Yingxia `displayVersion` (App/Updates.swift:44):
+    /// "1.7.7 (107)" — version with the build in brackets.
+    static var displayVersion: String {
+        build == "—" ? version : "\(version) (\(build))"
+    }
+    /// Yingxia `Brand.copyright` (App/GlassKit.swift:634),
+    /// Aloha's own credit.
+    static let copyright = "© 2026 iSkyJIE"
     static var repositoryURL: URL? { URL(string: "https://github.com/\(repository)") }
     static var issuesURL: URL? { repositoryURL?.appendingPathComponent("issues") }
     static var releasesURL: URL? { repositoryURL?.appendingPathComponent("releases") }
     static var websiteURL: URL? { URL(string: "https://iskyJIE.github.io/AlohaMusic/".lowercased()) }
+    static var shareURL: URL? { websiteURL ?? repositoryURL }
     static func displayAddress(_ url: URL) -> String {
         var text = (url.host ?? "") + url.path
         while text.hasSuffix("/") { text.removeLast() }
@@ -7834,29 +8576,55 @@ enum AlohaAboutInfo {
 
 /// Coda `ReleaseChecker` (ReleaseChecker.swift:5-55), Aloha repo.
 enum AlohaReleaseChecker {
-    struct Release {
+    struct Release: Identifiable {
         let version: String
+        let name: String
+        let body: String
+        let publishedAt: Date?
         let url: URL
         let ipaURL: URL?
+        var id: String { version + "|" + url.absoluteString }
     }
     static var currentVersion: String { AlohaAboutInfo.version }
     static func latest() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(AlohaAboutInfo.repository)/releases/latest")!)
+        let obj = try await fetchJSON("releases/latest")
+        guard let dict = obj as? [String: Any], let release = parse(dict)
+        else { throw URLError(.cannotParseResponse) }
+        return release
+    }
+    /// Every published release, newest first — the
+    /// history What's New list (Jack 2026-12-27).
+    static func releases() async throws -> [Release] {
+        let obj = try await fetchJSON("releases?per_page=30")
+        guard let list = obj as? [[String: Any]]
+        else { throw URLError(.cannotParseResponse) }
+        return list.filter { ($0["draft"] as? Bool) != true }.compactMap(parse)
+    }
+    private static func fetchJSON(_ path: String) async throws -> Any {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(AlohaAboutInfo.repository)/\(path)")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 15
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 404 { throw AlohaUpdateError.noRelease }
         guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = obj["tag_name"] as? String,
+        return try JSONSerialization.jsonObject(with: data)
+    }
+    private static func parse(_ obj: [String: Any]) -> Release? {
+        guard let tag = obj["tag_name"] as? String,
               let html = obj["html_url"] as? String, let url = URL(string: html)
-        else { throw URLError(.cannotParseResponse) }
+        else { return nil }
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         let assets = obj["assets"] as? [[String: Any]] ?? []
         let ipa = assets.first { ($0["name"] as? String)?.lowercased().hasSuffix(".ipa") == true }
         let ipaURL = (ipa?["browser_download_url"] as? String).flatMap(URL.init)
-        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
-                       url: url, ipaURL: ipaURL)
+        let published = (obj["published_at"] as? String).flatMap {
+            ISO8601DateFormatter().date(from: $0)
+        }
+        return Release(version: version,
+                       name: (obj["name"] as? String) ?? version,
+                       body: (obj["body"] as? String) ?? "",
+                       publishedAt: published, url: url, ipaURL: ipaURL)
     }
     static func isNewer(_ remote: String, than local: String) -> Bool {
         let a = remote.split(separator: ".").map { Int($0) ?? 0 }
@@ -7897,6 +8665,16 @@ final class AlohaUpdater: NSObject, ObservableObject {
     }
     @Published var phase: Phase = .idle
     @Published var showSheet = false
+    /// Yingxia manual-check result alert (App/Updates.swift:69,
+    /// :155-160, presented :754-756): tapping the version row
+    /// always reports the outcome — latest version, or why the
+    /// check failed (Jack 2026-12-27).
+    @Published var message: String?
+    /// Yingxia `lastChecked` (App/Updates.swift:77): when
+    /// the release feed last answered, kept across launches
+    /// for the About footer (SettingsView.swift:1585).
+    @Published private(set) var lastChecked: Date? =
+        UserDefaults.standard.object(forKey: "aloha.updates.lastChecked") as? Date
     private var downloadTask: URLSessionDownloadTask?
     private var progressContinuation: CheckedContinuation<URL, Error>?
     nonisolated(unsafe) private var pendingDownloadFilename = "Aloha.ipa"
@@ -7913,20 +8691,32 @@ final class AlohaUpdater: NSObject, ObservableObject {
 
     func check(interactive: Bool) {
         phase = .checking
-        if interactive { showSheet = true }
         Task {
             do {
                 let latest = try await AlohaReleaseChecker.latest()
+                lastChecked = Date()
+                UserDefaults.standard.set(lastChecked, forKey: "aloha.updates.lastChecked")
                 if AlohaReleaseChecker.isNewer(latest.version, than: AlohaReleaseChecker.currentVersion) {
                     phase = .available(latest)
                     showSheet = true
                 } else {
                     phase = .upToDate
-                    if !interactive { showSheet = false }
+                    showSheet = false
+                    // Yingxia manual check (App/Updates.swift:159):
+                    // "Yingxia %@ is the latest version."
+                    if interactive {
+                        message = String(format: L.string("about.update.latestVersion"),
+                                         AlohaAboutInfo.displayVersion)
+                    }
                 }
             } catch {
                 phase = .failed(error.localizedDescription)
-                if !interactive { showSheet = false }
+                showSheet = false
+                // Yingxia manual check (App/Updates.swift:155).
+                if interactive {
+                    message = String(format: L.string("about.update.checkFailed"),
+                                     error.localizedDescription)
+                }
             }
         }
     }
@@ -8059,7 +8849,7 @@ struct AlohaUpdaterSheet: View {
         VStack(spacing: 22) {
             switch updater.phase {
             case .checking:
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                 Text(L.string("about.update.checking")).foregroundStyle(.secondary)
             case .upToDate:
                 Image(systemName: "checkmark.circle.fill")
@@ -8165,111 +8955,177 @@ struct AlohaProgressRing: View {
     }
 }
 
-/// Coda `AboutSections` (AboutView.swift:5-61) on Aloha's
-/// glass settings page; the disclaimer sheet is hosted here
-/// (Coda SettingsView.swift:311-317).
-struct AlohaAboutView: View {
+/// Yingxia About section (App/SettingsView.swift:1548-1596)
+/// on Aloha's glass settings page, with the three rows
+/// Jack's phone build adds (history / website / share).
+/// Every old Coda-form about option is gone (Jack
+/// 2026-12-27); the licenses page below keeps Aloha's own
+/// entries behind Yingxia's row.
+struct AlohaAboutSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
-    @State private var showsDisclaimer = false
-    @AppStorage("aloha.autoCheckUpdates") private var autoCheckUpdates = true
-
+    @ObservedObject private var updater = AlohaUpdater.shared
     var body: some View {
-        Form {
             Section {
-                header
-                Group {
-                    LabeledContent { Text(AlohaAboutInfo.version) }
-                        label: { SettingsFormLabel(symbol: "number", tint: .gray, title: L.string("about.version")) }
-                    LabeledContent { Text(AlohaAboutInfo.build) }
-                        label: { SettingsFormLabel(symbol: "hammer", tint: .gray, title: L.string("about.build")) }
-                    LabeledContent { Text("iSkyJIE") }
-                        label: { SettingsFormLabel(symbol: "person", tint: .gray, title: L.string("about.developer")) }
+                // The app itself: icon, name and version, update
+                // state on the right; a tap checks for an update,
+                // or shows the one that's waiting
+                // (SettingsView.swift:1552-1564).
+                Button {
+                    if case .available = updater.phase {
+                        updater.showSheet = true
+                    } else {
+                        updater.check(interactive: true)
+                    }
+                } label: { appRow }
+                .tint(.primary)
+                .disabled(isChecking)
+                // What's New in this version (sparkles/purple,
+                // SettingsView.swift:1565-1576).
+                AlohaPreservedSettingsLink(id: "about.whatsNew") {
+                    AlohaReleaseNotesView(settingsStore: settingsStore, release: nil)
+                } label: {
+                    SettingsFormLabel(
+                        symbol: "sparkles", tint: .purple,
+                        title: String(format: L.string("about.whatsNew"),
+                                      AlohaAboutInfo.displayVersion))
+                        .foregroundStyle(.primary).lineLimit(1)
                 }
-                .textSelection(.enabled)
-
-                Toggle(isOn: $autoCheckUpdates) {
-                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange, title: L.string("about.autoCheck"))
+                // What's New in Earlier Versions (Yingxia latest
+                // App/SettingsView.swift:2315-2317:
+                // clock.arrow.circlepath/indigo).
+                AlohaPreservedSettingsLink(id: "about.history") {
+                    AlohaReleaseHistoryView(settingsStore: settingsStore)
+                } label: {
+                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .indigo,
+                                      title: L.string("about.history"))
+                        .lineLimit(1)
                 }
-                Button { AlohaUpdater.shared.check(interactive: true) } label: {
-                    SettingsFormLabel(symbol: "arrow.triangle.2.circlepath", tint: settingsStore.settings.themeAccent, title: L.string("about.checkUpdate"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
+                // Official website (Jack's phone build;
+                // globe/teal, address as the subtitle).
                 if let url = AlohaAboutInfo.websiteURL {
-                    linkRow(title: L.string("about.website"), systemImage: "globe",
-                            detail: AlohaAboutInfo.displayAddress(url), url: url)
+                    Link(destination: url) {
+                        SettingsFormLabel(symbol: "globe", tint: .teal,
+                                          title: L.string("about.officialWebsite"),
+                                          subtitle: AlohaAboutInfo.displayAddress(url))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
                 }
-                if let url = AlohaAboutInfo.repositoryURL {
-                    linkRow(title: L.string("about.repository"),
-                            systemImage: "chevron.left.forwardslash.chevron.right",
-                            detail: AlohaAboutInfo.repository, url: url)
+                // Share (Jack's phone build;
+                // square.and.arrow.up/blue).
+                if let url = AlohaAboutInfo.shareURL {
+                    ShareLink(item: url) {
+                        SettingsFormLabel(symbol: "square.and.arrow.up", tint: .blue,
+                                          title: L.string("about.share"))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
                 }
-                if let url = AlohaAboutInfo.issuesURL {
-                    linkRow(title: L.string("about.issues"),
-                            systemImage: "exclamationmark.bubble", detail: nil, url: url)
-                }
-                if let url = AlohaAboutInfo.releasesURL {
-                    linkRow(title: L.string("about.releases"),
-                            systemImage: "shippingbox", detail: nil, url: url)
-                }
-
+                // Open Source Licenses (doc.plaintext.fill/gray,
+                // SettingsView.swift:1577-1578).
                 AlohaPreservedSettingsLink(id: "about.licenses") {
                     AlohaLicensesView(settingsStore: settingsStore)
                 } label: {
-                    SettingsFormLabel(symbol: "doc.text", tint: .blue, title: L.string("about.licenses"))
+                    SettingsFormLabel(symbol: "doc.plaintext.fill", tint: .gray,
+                                      title: L.string("about.licenses"))
+                        .lineLimit(1)
                 }
-
-                Button { showsDisclaimer = true } label: {
-                    SettingsFormLabel(symbol: "exclamationmark.shield", tint: .gray, title: L.string("about.disclaimer"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             } header: {
                 Text(L.string("about.title"))
             } footer: {
-                Text(L.string("about.footer"))
+                // Last checked, then the copyright centred
+                // (SettingsView.swift:1582-1595).
+                VStack(alignment: .leading, spacing: 0) {
+                    if case .available(let release) = updater.phase {
+                        Text(String(format: L.string("about.update.available"), release.version))
+                    } else if let checked = updater.lastChecked {
+                        Text(String(format: L.string("about.lastChecked"),
+                                    checked.formatted(date: .abbreviated, time: .shortened)))
+                    }
+                    Text(AlohaAboutInfo.copyright).font(.caption2).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity).padding(.top, 28)
+                }
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("about.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showsDisclaimer) {
-            AlohaDisclaimerView(accent: settingsStore.settings.themeAccent)
-        }
+            // Yingxia update-result alert, exactly as Yingxia
+            // presents it (jo32/tvbox-silicon latest
+            // App/Updates.swift:821-824, UpdatePresentation):
+            // system .alert, "Software Update" / message / one
+            // OK button with the cancel role — single button,
+            // no custom card, no second action (Jack
+            // 2026-12-28: 更新弹窗按最新源码单按钮形). The OK
+            // takes the Aloha colour theme through the tint
+            // below, as Yingxia's OK takes its accent.
+            .alert(L.string("about.update.alertTitle"),
+                   isPresented: Binding(get: { updater.message != nil },
+                                        set: { if !$0 { updater.message = nil } })) {
+                Button(L.string("about.update.ok"), role: .cancel) {
+                    updater.message = nil
+                }
+            } message: {
+                Text(updater.message ?? "")
+            }
+            .tint(settingsStore.settings.themeAccent)
     }
 
-    /// Coda `AboutHeader` (AboutView.swift:91-110).
-    private var header: some View {
-        VStack(spacing: 10) {
+    private var isChecking: Bool {
+        if case .checking = updater.phase { return true }
+        return false
+    }
+
+    /// Yingxia `appRow` (App/SettingsView.swift:1832-1858):
+    /// 44pt app mark, name semibold, version line secondary,
+    /// update state on the right.
+    private var appRow: some View {
+        HStack(spacing: 12) {
             appIcon
-                .frame(width: 72, height: 72)
+                .frame(width: 44, height: 44)
                 .accessibilityHidden(true)
-            Text("Aloha").font(.title2.bold())
-            Text(L.string("about.subtitle"))
-                .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Aloha").font(.body.weight(.semibold)).foregroundStyle(.primary)
+                Text(String(format: L.string("about.versionLine"), AlohaAboutInfo.version))
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            if isChecking {
+                ProgressView()
+            } else if case .available = updater.phase {
+                Text(L.string("about.new"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(settingsStore.settings.themeAccent, in: Capsule())
+            } else if updater.lastChecked == nil {
+                Text(L.string("about.checkNow")).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Label(L.string("about.upToDate"), systemImage: "checkmark.seal.fill")
+                    .labelStyle(AlohaUpToDateLabel()).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
-    /// Coda `AppIconImage` (AboutView.swift:112-141).
+    /// The app's own icon (Yingxia `AppMark`,
+    /// App/HomeView.swift:544-552: artwork masked like a
+    /// home-screen icon, corner 0.225 of the side).
     @ViewBuilder private var appIcon: some View {
         if let icon = Self.primaryIcon {
-            Image(uiImage: icon).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Image(uiImage: icon).resizable().scaledToFill()
+                .clipShape(RoundedRectangle(cornerRadius: 44 * 0.225, style: .continuous))
         } else {
             Image(systemName: "music.note")
-                .font(.system(size: 40, weight: .semibold))
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(settingsStore.settings.themeAccent)
         }
     }
 
-    private static let primaryIcon: UIImage? = {
+    static let primaryIcon: UIImage? = {
         for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
             guard let icons = Bundle.main.object(forInfoDictionaryKey: key) as? [String: Any],
                   let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
@@ -8279,24 +9135,362 @@ struct AlohaAboutView: View {
         }
         return nil
     }()
+}
 
-    /// Coda `AboutLinkRow` (AboutView.swift:143-165).
-    private func linkRow(title: String, systemImage: String, detail: String?, url: URL) -> some View {
-        Link(destination: url) {
-            HStack(spacing: 12) {
-                SettingsFormLabel(symbol: systemImage, tint: settingsStore.settings.themeAccent, title: title)
-                Spacer(minLength: 8)
-                if let detail {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                Image(systemName: "arrow.up.right")
-                    .font(.caption).foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
+/// Yingxia `UpToDateLabel` (App/SettingsView.swift:2610-2617):
+/// "Up to Date" with a green seal before it.
+private struct AlohaUpToDateLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.foregroundStyle(.green).imageScale(.small)
+            configuration.title
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(Text(url.absoluteString))
+    }
+}
+
+/// One release's notes, subpage layout per Yingxia
+/// `ReleaseNotesView` (App/Updates.swift:219-): hero
+/// (mark + eyebrow, heavy title, subtitle, :329-350,
+/// iOS sizes :531-535) then the phone feature list
+/// (icon tile + title/detail rows, :429-453). `release`
+/// nil means this version's notes, loaded from Aloha's
+/// GitHub releases; each body paragraph is one feature
+/// row (Aloha has no structured feature feed — gap:
+/// no cinematic backdrop/artwork cards, and the page
+/// keeps Aloha's themed glass canvas instead of
+/// Yingxia's black, per the colour-theme premise).
+struct AlohaReleaseNotesView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let release: AlohaReleaseChecker.Release?
+    @State private var loaded: AlohaReleaseChecker.Release?
+    @State private var failed = false
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+
+    private var shown: AlohaReleaseChecker.Release? { release ?? loaded }
+    private var version: String { shown?.version ?? AlohaAboutInfo.version }
+
+    /// Body paragraphs as feature rows: first line the
+    /// title, the rest the detail, markdown markers cut.
+    private var features: [(title: String, detail: String)] {
+        guard let body = shown?.body, !body.isEmpty else { return [] }
+        return body.components(separatedBy: "\n\n").compactMap { block in
+            let lines = block.split(separator: "\n").map {
+                $0.trimmingCharacters(in: CharacterSet(charactersIn: " #-*"))
+            }.filter { !$0.isEmpty }
+            guard let first = lines.first else { return nil }
+            return (first, lines.dropFirst().joined(separator: " "))
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 36) {
+                hero
+                if shown != nil {
+                    if features.isEmpty {
+                        Text(L.string("about.notes.empty"))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 24)
+                    } else {
+                        featureList
+                    }
+                } else if failed {
+                    Text(L.string("about.notes.empty"))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 24)
+                } else {
+                    HStack(spacing: 10) {
+                        AlohaLoadingMark(size: 20)
+                        Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 24)
+                }
+            }
+            .padding(.top, 24).padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard release == nil, loaded == nil else { return }
+            do {
+                let all = try await AlohaReleaseChecker.releases()
+                loaded = all.first { $0.version == AlohaAboutInfo.version } ?? all.first
+                if loaded == nil { failed = true }
+            } catch {
+                failed = true
+            }
+        }
+    }
+
+    /// Yingxia hero (App/Updates.swift:329-350): mark and
+    /// eyebrow, heavy title, subtitle.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                if let icon = AlohaAboutSection.primaryIcon {
+                    Image(uiImage: icon).resizable().scaledToFill()
+                        .frame(width: 26, height: 26)
+                        .clipShape(RoundedRectangle(cornerRadius: 26 * 0.225, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+                Text(String(format: L.string("about.notes.eyebrow"), version))
+                    .font(.system(size: 12, weight: .semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Text(L.string("about.notes.title"))
+                .font(.system(size: 40, weight: .heavy)).tracking(-0.6)
+                .lineLimit(2).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(String(format: L.string("about.notes.subtitle"), version))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 520, alignment: .leading)
+        }
+        .padding(.horizontal, 24)
+    }
+
+    /// Yingxia phone feature list (App/Updates.swift:
+    /// 429-453): 50pt tile, title/detail beside it,
+    /// divider inset past the tile.
+    private var featureList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
+                if index > 0 {
+                    Divider().padding(.leading, 50 + 14)
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    featureTile(index)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(Self.markdown(feature.title))
+                            .font(.system(size: 16, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !feature.detail.isEmpty {
+                            Text(Self.markdown(feature.detail))
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 14)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, 24)
+    }
+
+    /// Yingxia `ReleaseArt` tile (App/Updates.swift:
+    /// 540-575): palette gradient, lit corner, symbol;
+    /// the symbol follows both icon styles (Kubai
+    /// sparkles artwork / system sparkles, Jack's
+    /// two-icon-set premise).
+    private func featureTile(_ index: Int) -> some View {
+        let palettes: [[Color]] = [
+            [Color(red: 1.0, green: 0.60, blue: 0.28), Color(red: 0.78, green: 0.20, blue: 0.28)],
+            [Color(red: 0.52, green: 0.42, blue: 1.0), Color(red: 0.16, green: 0.14, blue: 0.50)],
+            [Color(red: 0.18, green: 0.80, blue: 0.72), Color(red: 0.05, green: 0.30, blue: 0.56)],
+            [Color(red: 1.0, green: 0.82, blue: 0.32), Color(red: 0.88, green: 0.38, blue: 0.12)],
+            [Color(red: 1.0, green: 0.45, blue: 0.62), Color(red: 0.45, green: 0.12, blue: 0.42)],
+        ]
+        let colors = palettes[index % palettes.count]
+        return ZStack {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [.white.opacity(0.32), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 50)
+            if iconStyle == .kubai {
+                KubaiGlyph(name: "k-sparkles-purple", side: 34, active: false)
+            } else {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 50, height: 50)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+}
+
+/// What's New in Earlier Versions, item by item per
+/// jo32/tvbox-silicon latest `ReleaseHistoryView`
+/// (App/Updates.swift:552-603, #8200; entry row
+/// App/SettingsView.swift:2315-2317): pushed settings page
+/// `SettingsPage(title:glassCards: true)` — Aloha's
+/// construction is the grouped Form with glass row
+/// backgrounds (`settingsGlassRows` + `settingsGlassPage`,
+/// themed canvas + glow per Jack's colour-theme premise) —
+/// one `SettingsGroup` per release, newest first, header
+/// "Version %@" and the date as the group footer
+/// (Updates.swift:566), each feature a row: top-aligned
+/// HStack spacing 12, 36pt `ReleaseArt` tile, title
+/// `.headline`, detail `.subheadline` secondary, text
+/// spacing 3 (Updates.swift:579-601). Releases before the
+/// current version only, as `Updates.history` is
+/// `feed.history(before: current)` (Updates.swift:116-124);
+/// Aloha's notes come from its GitHub releases, body
+/// paragraphs as feature rows. Gap, stated plainly: Aloha
+/// has no structured feature feed, so a row's symbol is
+/// the history symbol in both icon styles (Kubai artwork /
+/// system symbol, Jack's two-icon-set premise) instead of
+/// each feature's own symbol.
+struct AlohaReleaseHistoryView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @State private var releases: [AlohaReleaseChecker.Release] = []
+    @State private var failed = false
+    @State private var loading = true
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+
+    var body: some View {
+        Form {
+            Group {
+                if loading {
+                    Section {
+                        HStack(spacing: 10) {
+                            AlohaLoadingMark(size: 20)
+                            Text(L.string("lyrics.loadingShort")).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if releases.isEmpty {
+                    Section {
+                        Text(L.string("about.notes.empty"))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    ForEach(Array(releases.enumerated()), id: \.element.id) { _, release in
+                        releaseSection(release)
+                    }
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("about.history"))
+        .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard loading else { return }
+            do {
+                // Earlier versions only (Updates.swift:118-120).
+                releases = try await AlohaReleaseChecker.releases()
+                    .filter { $0.version != AlohaAboutInfo.version }
+            } catch {
+                failed = true
+            }
+            loading = false
+        }
+    }
+
+    /// One release's group (Updates.swift:565-577): header
+    /// "Version %@", footer the release date, feature rows.
+    private func releaseSection(_ release: AlohaReleaseChecker.Release) -> some View {
+        Section {
+            let features = Self.features(release.body)
+            if features.isEmpty {
+                Text(L.string("about.notes.empty"))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
+                    row(index, feature)
+                }
+            }
+        } header: {
+            Text(String(format: L.string("about.history.version"), release.version))
+        } footer: {
+            if let date = release.publishedAt {
+                Text(date.formatted(date: .abbreviated, time: .omitted))
+            }
+        }
+    }
+
+    /// Feature row (Updates.swift:579-590): top-aligned,
+    /// spacing 12, headline title, subheadline secondary
+    /// detail, spacing 3.
+    private func row(_ index: Int, _ feature: (title: String, detail: String)) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            featureTile(index)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Self.markdown(feature.title)).font(.headline)
+                if !feature.detail.isEmpty {
+                    Text(Self.markdown(feature.detail))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Yingxia `ReleaseArt` tile at the history size
+    /// (App/Updates.swift:604-636, tile 36 :598): palette
+    /// gradient, lit corner radius width*0.9, symbol
+    /// 0.46 of the tile semibold hierarchical white with
+    /// shadow, corner tile*0.24, white 0.12 border. The
+    /// symbol follows both icon styles.
+    private func featureTile(_ index: Int) -> some View {
+        let palettes: [[Color]] = [
+            [Color(red: 1.0, green: 0.60, blue: 0.28), Color(red: 0.78, green: 0.20, blue: 0.28)],
+            [Color(red: 0.52, green: 0.42, blue: 1.0), Color(red: 0.16, green: 0.14, blue: 0.50)],
+            [Color(red: 0.18, green: 0.80, blue: 0.72), Color(red: 0.05, green: 0.30, blue: 0.56)],
+            [Color(red: 1.0, green: 0.82, blue: 0.32), Color(red: 0.88, green: 0.38, blue: 0.12)],
+            [Color(red: 1.0, green: 0.45, blue: 0.62), Color(red: 0.45, green: 0.12, blue: 0.42)],
+        ]
+        let colors = palettes[index % palettes.count]
+        return ZStack {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [.white.opacity(0.32), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 36 * 0.9)
+            if iconStyle == .kubai {
+                KubaiGlyph(name: "k-history-amber", side: 36 * 0.68, active: false)
+            } else {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 36 * 0.46, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.28), radius: 36 * 0.08, y: 36 * 0.03)
+            }
+        }
+        .frame(width: 36, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 36 * 0.24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 36 * 0.24, style: .continuous)
+                .strokeBorder(.white.opacity(0.12))
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Body paragraphs as feature rows, same parsing as
+    /// this version's notes.
+    private static func features(_ body: String) -> [(title: String, detail: String)] {
+        guard !body.isEmpty else { return [] }
+        return body.components(separatedBy: "\n\n").compactMap { block in
+            let lines = block.split(separator: "\n").map {
+                $0.trimmingCharacters(in: CharacterSet(charactersIn: " #-*"))
+            }.filter { !$0.isEmpty }
+            guard let first = lines.first else { return nil }
+            return (first, lines.dropFirst().joined(separator: " "))
+        }
+    }
+
+    private static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
     }
 }
 
@@ -8380,6 +9574,19 @@ struct AlohaLicensesView: View {
     var body: some View {
         Form {
             Group {
+                // Yingxia LicensesView head group
+                // (App/SettingsView.swift:3700-3712): app
+                // name + copyright headline, website link
+                // under it; Aloha's own entries follow.
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Aloha \(AlohaAboutInfo.copyright)").font(.headline)
+                        if let url = AlohaAboutInfo.websiteURL {
+                            Link(AlohaAboutInfo.displayAddress(url), destination: url)
+                                .font(.subheadline)
+                        }
+                    }
+                }
                 Section {
                     documentRow(.license, title: "Aloha", license: "GNU AGPL v3.0")
                     documentRow(.copying, title: "GNU GPL v3.0", license: L.string("about.licenses.gplNote"))
@@ -8401,7 +9608,8 @@ struct AlohaLicensesView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("about.licenses"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $document) { AlohaLegalDocumentSheet(document: $0) }
     }
@@ -8465,7 +9673,8 @@ private struct AlohaLegalDocumentSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
-            .navigationTitle(Text(verbatim: document.rawValue))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

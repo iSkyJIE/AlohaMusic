@@ -55,11 +55,22 @@ public protocol MusicStreamProvider: Sendable {
     /// artist (LX Music sources). Providers that resolve by ID
     /// only use the default, which forwards to the base method.
     func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+    /// Ask an LX source for one exact declared token — the
+    /// 音源优选 custom row's pin (Coda CustomSourcePin:
+    /// source + platform + token, DownloadSourceSearch
+    /// .swift:6-11; ask(pin) asks the script that token).
+    /// A preference ask cannot name it: flac24bit and hires
+    /// are one tier, 24bit/jymaster are aliases, and the
+    /// spatial mixes share .sky. Only LX providers answer.
+    func resolveExactLXToken(_ token: LXQuality, songID: String, platform: MusicPlatform, track: PlaylistTrack?) async throws -> ResolvedSourceStream
 }
 
 extension MusicStreamProvider {
     public func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
         try await resolve(songID, platform: platform, quality: quality, key: key)
+    }
+    public func resolveExactLXToken(_ token: LXQuality, songID: String, platform: MusicPlatform, track: PlaylistTrack?) async throws -> ResolvedSourceStream {
+        throw SourceError.noResource
     }
 }
 
@@ -273,9 +284,14 @@ public struct MusicRecovery: Sendable {
     private var refreshed: Set<String> = []
     public init(resolves: Int = 2) { resolvesLeft = resolves }
 
-    public mutating func next(failed: MusicCandidate, untried: [MusicCandidate]) -> Step {
+    public mutating func next(failed: MusicCandidate, untried: [MusicCandidate], skipRefresh: Bool = false) -> Step {
         guard resolvesLeft > 0 else { return .giveUp }
         resolvesLeft -= 1
+        // A format the player cannot open (AVError
+        // .fileFormatNotRecognized, -11828) does not change
+        // when the same channel is asked again: go straight
+        // to another channel (Jack 2026-12-27).
+        if skipRefresh { refreshed.insert(failed.id) }
         if !refreshed.contains(failed.id) { refreshed.insert(failed.id); return .refresh(failed) }
         if let next = untried.first(where: { !refreshed.contains($0.id) }) { refreshed.insert(next.id); return .switchTo(next) }
         return .giveUp
@@ -372,13 +388,24 @@ public struct ResolvedSource: Sendable {
     /// shows "Lossy quality" for it. False when the preference
     /// did not ask for lossless, or the probe says lossless.
     public let degraded: Bool
+    /// Every candidate's outcome for THIS track (Yingxia
+    /// `MusicPlaybackSelection.attempts`, assigned to the
+    /// session on direct, prepared and handoff starts —
+    /// `MusicPlaybackSession.swift:832,869,880`). Carried on
+    /// the selection, not read back from the resolver: the
+    /// resolver's last attempts are overwritten by preparing
+    /// the NEXT song, so a prepared/handoff song showed the
+    /// Channels sheet empty or the wrong song's rows
+    /// (Jack 2026-12-24).
+    public let attempts: [ResolveAttempt]
 
-    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate, probe: MusicProbeResult? = nil, untried: [MusicCandidate] = [], degraded: Bool = false) {
+    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate, probe: MusicProbeResult? = nil, untried: [MusicCandidate] = [], degraded: Bool = false, attempts: [ResolveAttempt] = []) {
         self.stream = stream
         self.candidate = candidate
         self.probe = probe
         self.untried = untried
         self.degraded = degraded
+        self.attempts = attempts
     }
 }
 
@@ -654,6 +681,13 @@ public actor SourceResolver {
         // with a playable answer in hand, spatial hunting
         // stops 3 s in instead of draining every channel.
         let spatialDeadline = Date().addingTimeInterval(3)
+        // Coda QualityRace.window (AudioSourceResolver.swift:313):
+        // a playable answer below the wanted tier waits at most
+        // 6 s for a better one, then plays. Without it the tier
+        // race drained every slow channel (each up to its 8 s
+        // cap, 15 s budget) before the best in hand could sound
+        // — the many-seconds switch Jack reported.
+        let raceWindowDeadline = Date().addingTimeInterval(6)
         let quality = preference.requested
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
@@ -877,20 +911,28 @@ public actor SourceResolver {
                         return .reply(await self.attemptPreferred(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key, budgetPreAdmitted: lxWave, preferSpatial: preferSpatial))
                     }
                 }
-                if preferSpatial && tierRace {
-                    // Coda spatialWindow (AudioSourceResolver
-                    // .swift:315, QualityRace.run): a tier-met
-                    // answer waits 3 s for the spatial mix,
-                    // then plays — it does not drain every
-                    // slow channel first.
+                let raceWindow = tierRace || preferSpatial
+                    || preference == .losslessPreferred
+                if raceWindow {
+                    // Coda QualityRace window/spatialWindow
+                    // (AudioSourceResolver.swift:313-315): the
+                    // best playable answer plays when the window
+                    // passes instead of draining every slow
+                    // channel first.
+                    let windowEnd = preferSpatial ? spatialDeadline : raceWindowDeadline
                     group.addTask {
-                        let left = spatialDeadline.timeIntervalSinceNow
+                        let left = windowEnd.timeIntervalSinceNow
                         if left > 0 {
                             try? await Task.sleep(for: .seconds(left))
                         }
-                        return .spatialWindowEnded
+                        return .windowEnded
                     }
                 }
+                // Coda catchUp (PlaybackSourceResolver.swift:117,
+                // QualityRace.run :518-521): once the platform
+                // entries have all answered and one plays, the
+                // custom sources get 2.5 s more to beat it.
+                let leadIDs = Set(wave.filter { $0.provider.hasPrefix("plugin:") }.map(\.id))
                 if parallelCatalog {
                     group.addTask {
                         guard let pick = await self.parallelPick(askingIDs, track: askingTrack, first: first, excluding: checked, deadline: deadline, lookup: lookup, gate: looked, wakeEarly: preference == .losslessOnly && mayFindAlternate, disabledProviders: disabledProviders) else { return .unavailable }
@@ -898,18 +940,23 @@ public actor SourceResolver {
                     }
                 }
                 var startedAlternate = false
+                var leadAnswered = Set<String>()
+                var catchUpArmed = false
                 for await event in group {
                     if case .ready(let pick, let alternateTrack) = event, !Task.isCancelled {
                         startedAlternate = true
                         group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, quality: quality, deadline: deadline, cache: cache, key: key) }
                     }
-                    if case .spatialWindowEnded = event {
-                        // Only a true 母带 answer ends the hunt
-                        // early; a Hi-Res-only best keeps
-                        // waiting for a master channel.
-                        if let best = found.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }),
-                           (best.stream.claimedQuality ?? "").lowercased().contains("master"),
-                           best.probe.completeness == .complete {
+                    var windowDone = false
+                    if case .windowEnded = event { windowDone = true }
+                    if case .spatialWindowEnded = event { windowDone = true }
+                    if windowDone {
+                        // Window passed with a playable answer in
+                        // hand: it plays (Coda QualityRace.run
+                        // :536). Nothing playable yet: keep
+                        // waiting for the channels still out.
+                        let usable = Self.usable(found, for: preference)
+                        if let best = usable.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }) {
                             group.cancelAll(); return (best, nil)
                         }
                         continue
@@ -951,6 +998,9 @@ public actor SourceResolver {
                                 || (probe.format.sampleRate ?? 44_100) > 48_000
                         case .spatial:
                             tierMet = isSpatialClaim
+                        case .effect:
+                            tierMet = claim.contains("jyeffect")
+                                || claim.contains("臻音")
                         default:
                             tierMet = true
                         }
@@ -978,6 +1028,15 @@ public actor SourceResolver {
                         // A cancelled selection stops here — it
                         // must not drain the queue wave by wave.
                         if error == .cancelled { group.cancelAll(); return nil }
+                    }
+                    if leadIDs.contains(candidate.id) { leadAnswered.insert(candidate.id) }
+                    if raceWindow, !catchUpArmed, !leadIDs.isEmpty, leadAnswered.count >= leadIDs.count,
+                       !Self.usable(found, for: preference).isEmpty {
+                        catchUpArmed = true
+                        group.addTask {
+                            try? await Task.sleep(for: .seconds(2.5))
+                            return .windowEnded
+                        }
                     }
                     if parallelCatalog, !startedAlternate { group.cancelAll(); return nil }
                 }
@@ -1048,7 +1107,8 @@ public actor SourceResolver {
         else {
             switch quality {
             case .lossless: preference = .losslessPreferred
-            case .hires, .jyeffect: preference = .hires
+            case .hires: preference = .hires
+            case .jyeffect: preference = .effect
             case .jymaster: preference = .master
             case .sky: preference = .spatial
             case .higher: preference = .higher
@@ -1124,6 +1184,7 @@ public actor SourceResolver {
         case reply(Attempt, alternateTrack: PlaylistTrack? = nil)
         case unavailable
         case spatialWindowEnded
+        case windowEnded
     }
 
     /// What can play: only lossless for lossless-only; for a
@@ -1133,7 +1194,7 @@ public actor SourceResolver {
     private static func usable(_ found: [Found], for preference: MusicQualityPreference) -> [Found] {
         switch preference {
         case .losslessOnly: return found.filter(\.probe.format.isLossless)
-        case .losslessPreferred, .hires, .master, .highest, .spatial: return found
+        case .losslessPreferred, .hires, .master, .highest, .spatial, .effect: return found
         case .high, .higher, .standard:
             let lossy = found.filter { !$0.probe.format.isLossless }
             return lossy.isEmpty ? found : lossy
@@ -1148,7 +1209,7 @@ public actor SourceResolver {
             let format = found.probe.format
             let complete = found.probe.completeness == .complete ? 0 : 1
             switch preference {
-            case .hires, .master, .highest, .spatial:
+            case .hires, .master, .highest, .spatial, .effect:
                 // Coda preference() (PlaybackSourcePicker
                 // .swift:551-569): master/effect/spatial
                 // share the top rank; spatial wins that
@@ -1157,8 +1218,10 @@ public actor SourceResolver {
                 let isSpatial = claim.contains("sky") || claim.contains("spatial")
                     || claim.contains("atmos") || claim.contains("dolby") || claim.contains("全景")
                 let isMaster = claim.contains("master") || claim.contains("母带")
+                let isEffect = claim.contains("jyeffect") || claim.contains("臻音")
                 let top: Int
                 if preference == .spatial || preferSpatial { top = isSpatial ? 0 : isMaster ? 1 : 2 }
+                else if preference == .effect { top = isEffect ? 0 : isMaster ? 1 : 2 }
                 else if preference == .master { top = isMaster ? 0 : isSpatial ? 2 : 1 }
                 else { top = isMaster ? 0 : isSpatial ? 2 : 1 }
                 return [complete, format.isLossless ? 0 : 1, top,
@@ -1253,10 +1316,11 @@ public actor SourceResolver {
     /// is taken from that ask; anything else falls through
     /// to the slider tier's own ask on the same candidate
     /// (Coda official(), PlaybackSourceResolver.swift
-    /// :124-136). Custom routes (LX/ext) are asked the
-    /// slider tier directly, as Coda asks its other
-    /// platforms the wanted tier (:330-338) and lets the
-    /// custom race hunt spatial tokens itself. Without
+    /// :124-136). An LX route is asked the same way: its
+    /// spatial tokens come before the ladder when the mix
+    /// is wanted (CustomAudioSource.tokens(for:spatial:),
+    /// CustomAudioSource.swift:476-482), and only a true
+    /// spatial claim is taken from that ask. Without
     /// this, "sky" was the only ask and a plugin holding
     /// 母带 answered Hi-Res (Jack 2026-12-21).
     private func attemptPreferred(
@@ -1268,10 +1332,21 @@ public actor SourceResolver {
         requireCompleteLossless: Bool = false,
         key: String,
         budgetPreAdmitted: Bool = false,
-        preferSpatial: Bool
+        preferSpatial: Bool,
+        lxToken: LXQuality? = nil
     ) async -> Attempt {
+        // An exact-token pin ask is the ask itself; no
+        // spatial pre-ask rides it.
+        if let lxToken {
+            return await attempt(candidate, track: track, quality: quality,
+                                 timeout: timeout, cache: cache,
+                                 requireCompleteLossless: requireCompleteLossless,
+                                 key: key, budgetPreAdmitted: budgetPreAdmitted,
+                                 lxToken: lxToken)
+        }
         guard preferSpatial, quality != .sky,
-              candidate.provider.hasPrefix("plugin:") else {
+              candidate.provider.hasPrefix("plugin:")
+                || candidate.provider.hasPrefix("lx:") else {
             return await attempt(candidate, track: track, quality: quality,
                                  timeout: timeout, cache: cache,
                                  requireCompleteLossless: requireCompleteLossless,
@@ -1309,11 +1384,14 @@ public actor SourceResolver {
         cache: MusicStreamCache,
         requireCompleteLossless: Bool = false,
         key: String,
-        budgetPreAdmitted: Bool = false
+        budgetPreAdmitted: Bool = false,
+        lxToken: LXQuality? = nil
     ) async -> Attempt {
         let start = Date()
-        // Each quality gets its own address.
+        // Each quality gets its own address; an exact LX
+        // token gets its own too (flac24bit is not hires).
         let cacheKey = candidate.id + "|" + quality.rawValue
+            + (lxToken.map { "|lx:" + $0.rawValue } ?? "")
         if !requireCompleteLossless, let cached = await cache.get(cacheKey) {
             return (candidate, .success((cached.stream, cached.probe)), 0)
         }
@@ -1354,7 +1432,12 @@ public actor SourceResolver {
             // (Jack 2026-12-20). It gets the selection budget.
             let cap = candidate.provider == "plugin:youtube" ? timeout : min(8, timeout)
             var stream = try await MusicTimeout.withTimeout(cap) {
-                try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
+                if let lxToken {
+                    return try await provider.resolveExactLXToken(
+                        lxToken, songID: candidate.songID,
+                        platform: candidate.platform, track: track)
+                }
+                return try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
             }
             // The channel answered: that is a success for its
             // health, even if the address it gave then proves
@@ -1441,7 +1524,8 @@ public actor SourceResolver {
             candidate: found.candidate.downloadCandidate,
             probe: found.probe,
             untried: untried,
-            degraded: preference.wantsLossless && !found.probe.format.isLossless)
+            degraded: preference.wantsLossless && !found.probe.format.isLossless,
+            attempts: lastAttempts)
     }
 
     /// Re-resolve one candidate — the recovery refresh
@@ -1454,14 +1538,15 @@ public actor SourceResolver {
         preference: MusicQualityPreference, key: String,
         cache: MusicStreamCache? = nil,
         requireCompleteLossless: Bool = false,
-        preferSpatial: Bool = false
+        preferSpatial: Bool = false,
+        lxToken: LXQuality? = nil
     ) async throws -> ResolvedSource {
         let cache = cache ?? MusicStreamCache()
         let (_, result, _) = await attemptPreferred(
             candidate, track: track, quality: preference.requested,
             timeout: Self.selectionTimeout, cache: cache,
             requireCompleteLossless: requireCompleteLossless, key: key,
-            preferSpatial: preferSpatial)
+            preferSpatial: preferSpatial, lxToken: lxToken)
         switch result {
         case .success(let (stream, probe)):
             recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,
@@ -1471,7 +1556,8 @@ public actor SourceResolver {
                 candidate: candidate.downloadCandidate,
                 probe: probe,
                 untried: [],
-                degraded: preference.wantsLossless && !probe.format.isLossless)
+                degraded: preference.wantsLossless && !probe.format.isLossless,
+                attempts: lastAttempts)
         case .failure(let error):
             recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,
                           outcome: .failed(error))

@@ -86,6 +86,35 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertLessThan(elapsed, 1.0)
     }
 
+    func testTierRaceCatchUpPlaysBestInHand() async throws {
+        // Coda catchUp: platforms answered with a playable
+        // below-tier stream, custom sources get 2.5 s more —
+        // not their whole 8 s cap (Jack: switch took seconds).
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "plugin:qq", platforms: [.qq],
+                             result: .success(ResolvedSourceStream(
+                                url: URL(string: "https://example.com/qq.flac")!,
+                                claimedQuality: "lossless", upstream: "plugin:qq"))),
+                DelayedProvider(id: "lx:slow", platforms: [.qq],
+                                delayNanoseconds: 10_000_000_000,
+                                result: .success(Self.stream("https://example.com/lx.flac", provider: "lx:slow"))),
+            ],
+            order: [MusicRoutes.Route(.qq, "plugin:qq"), MusicRoutes.Route(.qq, "lx:slow")],
+            prober: { _, _ in
+                MusicProbeResult(format: MusicAudioFormat(codec: .flac, bitDepth: 16),
+                                 duration: 200, completeness: .complete, evidence: [.header])
+            }
+        )
+        let start = Date()
+        let stream = try await resolver.select(
+            trackIDs: [.qq: "001"], preference: .master, key: "").stream
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(stream.upstream, "plugin:qq")
+        XCTAssertGreaterThanOrEqual(elapsed, 2.4)
+        XCTAssertLessThan(elapsed, 4.5)
+    }
+
     func testDisabledChannelSkipped() async {
         let resolver = SourceResolver(
             providers: [

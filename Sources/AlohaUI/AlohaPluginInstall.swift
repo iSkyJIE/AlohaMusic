@@ -7,9 +7,8 @@
 //   `pageFormStyle`/`Theme` (no Coda red);
 // - every string through `L.string` (zh-Hans is Coda's text,
 //   Coda→Aloha where it names the app);
-// - `.alohaPlugin` accepted as an alias extension for the
-//   same package (see `UTType.alohaPlugin`); the link prompt
-//   names both extensions;
+// - package extension unified on Coda's `.codaplugin`
+//   (Jack 2026-12-22); no `.alohaPlugin` alias.
 // - Coda's Settings row (:770-792 `PluginsSettingsLink`) is
 //   not ported: Aloha's entry is the 来源与账号 aux button.
 import SwiftUI
@@ -26,11 +25,6 @@ extension UTType {
         UTType(filenameExtension: "codaplugin") ?? .zip
     }
 
-    /// The `.alohaPlugin` alias: the same package format under
-    /// Aloha's name. Same zip, same `plugin.json`, no second format.
-    static var alohaPlugin: UTType {
-        UTType(filenameExtension: "alohaPlugin") ?? .zip
-    }
 }
 
 /// Installs from file, link or plugin index, and holds the confirmation sheet.
@@ -50,7 +44,7 @@ final class AlohaPluginInstallFlow: ObservableObject {
 
     /// Every file stays pickable (`.item`): packages arrive with any extension
     /// or type the providing app gave them, and `AlohaPluginArchive` checks the content.
-    static let packageContentTypes: [UTType] = [.item, .data, .codaPlugin, .alohaPlugin, .zip]
+    static let packageContentTypes: [UTType] = [.item, .data, .codaPlugin, .zip]
 
     func stage(_ operation: @escaping @MainActor () async throws -> AlohaStagedPlugin) {
         guard !isWorking else { return }
@@ -228,7 +222,7 @@ struct AlohaPluginsView: View {
                     }
                     .settingsFormRowButton()
                     .navigationLinkIndicatorVisibility(.hidden)
-                    if flow.isWorking { ProgressView(L.string("plugin.reading")) }
+                    if flow.isWorking { HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("plugin.reading")) } }
                 }
                 .disabled(flow.isWorking)
 
@@ -262,7 +256,8 @@ struct AlohaPluginsView: View {
                 AlohaPluginDetailView(settingsStore: settingsStore, pluginID: pluginID, flow: flow)
             }
         }
-        .navigationTitle(L.string("plugin.page.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaFilePickerHost(fileImporter)
         .modifier(AlohaPluginInstallPresenter(settingsStore: settingsStore, flow: flow))
@@ -457,7 +452,8 @@ struct AlohaPluginApprovalView: View {
             }
             .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
-            .navigationTitle(isUpdate ? L.string("plugin.update.title") : L.string("plugin.install.section"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -569,7 +565,8 @@ struct AlohaPluginDetailView: View {
                 Text(L.string("plugin.uninstalled")).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(manager.plugin(pluginID)?.manifest.name.localized ?? L.string("plugin.page.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -773,14 +770,15 @@ struct AlohaPluginIndexesView: View {
                     } label: {
                         Label(L.string("plugin.sources.addEllipsis"), systemImage: "plus")
                     }
-                    if isAdding { ProgressView() }
+                    if isAdding { AlohaLoadingMark(size: 28) }
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
-        .navigationTitle(L.string("plugin.sources.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await manager.refreshIndexes() }
         // Coda refetches indexes when its plugins page appears

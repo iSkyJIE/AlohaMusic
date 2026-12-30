@@ -482,6 +482,7 @@ final class AlohaAggregateMode: ObservableObject {
 /// aux-nav back button, no bottom 取消. The guidance names
 /// Aloha's real path （设置 → 来源与账号 → 插件）.
 struct AlohaNoPluginLoginSheet: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -501,7 +502,11 @@ struct AlohaNoPluginLoginSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
-            .navigationTitle(L.string("accounts.noPlugin.title"))
+            // Theme canvas (Jack 2026-12-26), not the
+            // system sheet ground.
+            .background { ThemeBackdrop(settings: settingsStore.settings) }
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -512,6 +517,8 @@ struct AlohaNoPluginLoginSheet: View {
                 }
             }
         }
+        .tint(settingsStore.settings.themeAccent)
+        .alohaResolvedColorScheme(settingsStore: settingsStore)
     }
 }
 
@@ -657,7 +664,7 @@ struct AlohaAccountCardsSection: View {
             AlohaLoginSheet(settingsStore: settingsStore, initialSource: request.source,
                             addsAccount: true, session: session)
         }
-        .sheet(isPresented: $showNoPlugin) { AlohaNoPluginLoginSheet() }
+        .sheet(isPresented: $showNoPlugin) { AlohaNoPluginLoginSheet(settingsStore: settingsStore) }
         // Coda presenter alert (:381-383).
         .alert(L.string("accounts.error.title"),
                isPresented: Binding(get: { errorMessage != nil },
@@ -946,11 +953,12 @@ struct AlohaAccountsView: View {
         }
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .tint(settingsStore.settings.themeAccent)
-        .navigationTitle(L.string("accounts.title"))
+        .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -970,7 +978,7 @@ struct AlohaAccountValidityBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPulsing)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isPulsing)) { context in
             Circle()
                 .fill(color)
                 .frame(width: 8, height: 8)
@@ -1234,7 +1242,8 @@ struct AlohaLoginSheet: View {
                     .padding(.top, 16)
                 }
             }
-            .navigationTitle(addsAccount ? L.string("accounts.login.addTitle") : L.string("accounts.noPlugin.title"))
+            .navigationTitle("")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1246,8 +1255,10 @@ struct AlohaLoginSheet: View {
                 }
             }
             .interactiveDismissDisabled(session.isSaving)
+            .background { ThemeBackdrop(settings: settingsStore.settings) }
         }
         .tint(settingsStore.settings.themeAccent)
+        .alohaResolvedColorScheme(settingsStore: settingsStore)
     }
 
     private var switcher: some View {
@@ -1369,6 +1380,7 @@ struct AlohaPlatformLoginPage: View {
             AlohaLoginMessage(text: login.message, accent: settingsStore.settings.themeAccent)
             AlohaLoginSubmitButton(title: L.string("accounts.login.openWeb"),
                                    accent: settingsStore.settings.themeAccent,
+                                   onAccent: settingsStore.settings.themePalette.onAccent,
                                    isBusy: session.activity != nil || session.isSaving,
                                    isEnabled: true) {
                 session.signInOnWeb(addsAccount: addsAccount)
@@ -1399,18 +1411,26 @@ private struct AlohaPhoneLoginForm: View {
                     .focused($focus, equals: .phone)
                     .keyboardType(.phonePad).textContentType(.telephoneNumber)
             }
-            .alohaLoginFieldChrome()
+            .alohaLoginFieldChrome(panel: settingsStore.settings.themePanel)
             HStack(spacing: 8) {
                 TextField(L.string("accounts.login.smsCode"), text: $login.smsCode)
                     .textFieldStyle(.plain).font(.body)
                     .focused($focus, equals: .code)
                     .onSubmit { submit() }
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
+                // The countdown only ticks while a resend
+                // wait is actually running; idle on this
+                // page it re-rendered every second for
+                // nothing (heat, Jack 2026-12-27).
+                if let resendDate = login.resendDate, resendDate > Date() {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
+                    }
+                } else {
+                    sendButton(wait: 0)
                 }
             }
-            .alohaLoginFieldChrome()
+            .alohaLoginFieldChrome(panel: settingsStore.settings.themePanel)
             if login.codeSent, login.message == nil {
                 Text(L.string("accounts.login.codeSent"))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -1418,6 +1438,7 @@ private struct AlohaPhoneLoginForm: View {
             AlohaLoginMessage(text: login.message, accent: settingsStore.settings.themeAccent)
             AlohaLoginSubmitButton(title: L.string("accounts.login.signIn"),
                                    accent: settingsStore.settings.themeAccent,
+                                   onAccent: settingsStore.settings.themePalette.onAccent,
                                    isBusy: session.activity == .signingIn || session.isSaving,
                                    isEnabled: !isBusy && hasPhone
                                        && AlohaPlatformQRLogin.smsCode(login.smsCode) != nil,
@@ -1442,7 +1463,7 @@ private struct AlohaPhoneLoginForm: View {
         } label: {
             Group {
                 if session.activity == .sendingCode {
-                    ProgressView().controlSize(.small)
+                    AlohaLoadingMark(size: 18)
                 } else if wait > 0 {
                     Text(String(format: L.string("accounts.login.resendIn"), wait)).monospacedDigit()
                 } else {
@@ -1475,6 +1496,9 @@ private struct AlohaLoginMessage: View {
 private struct AlohaLoginSubmitButton: View {
     let title: String
     let accent: Color
+    /// Label colour on the accent (theme palette);
+    /// white on a pale dark-mode accent was unreadable.
+    var onAccent: Color = .white
     let isBusy: Bool
     let isEnabled: Bool
     let action: () -> Void
@@ -1482,10 +1506,10 @@ private struct AlohaLoginSubmitButton: View {
     var body: some View {
         Button(action: action) {
             Group {
-                if isBusy { ProgressView().controlSize(.small) } else { Text(title) }
+                if isBusy { AlohaLoadingMark(size: 18) } else { Text(title) }
             }
             .font(.body.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(onAccent)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(Capsule().fill(isEnabled && !isBusy
                 ? AnyShapeStyle(accent) : AnyShapeStyle(Color.secondary.opacity(0.25))))
@@ -1497,10 +1521,12 @@ private struct AlohaLoginSubmitButton: View {
 }
 
 private extension View {
-    func alohaLoginFieldChrome() -> some View {
+    func alohaLoginFieldChrome(panel: Color) -> some View {
         frame(minHeight: 44)
             .padding(.horizontal, 16)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            // Theme panel, not system quaternary fill
+            // (Jack 2026-12-26).
+            .background(panel.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(.primary.opacity(0.06), lineWidth: 1))
     }
@@ -1523,7 +1549,7 @@ struct AlohaLoginQRCodeFrame: View {
                     .interpolation(.none)
                     .frame(width: 180, height: 180)
             } else {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             }
         }
     }

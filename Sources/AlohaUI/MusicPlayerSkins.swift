@@ -46,6 +46,7 @@
 // is deliberately 2D.
 
 import SwiftUI
+import Combine
 import UIKit
 import AVKit
 import AVFoundation
@@ -191,11 +192,26 @@ struct MusicSkinLyrics: View {
     var dim: Color
     var empty: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // LyricsStore is an ObservableObject nested in the
+    // @Observable player, so reading it here does not
+    // subscribe this view: lyrics arriving after the skin
+    // opened never redrew until a page switch rebuilt it
+    // (Jack 2026-12-23 studio). Subscribe explicitly.
+    @State private var lyricsTick = 0
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
 
     var body: some View {
+        content
+            .onReceive(player.lyricsStore?.objectWillChange.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in
+                lyricsTick += 1
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         // The listener's face, size, spacing and colours; each
         // is the style's own by default (Yingxia `:383-384`).
         let look = LyricsLook.shared
+        let _ = lyricsTick
         if let store = player.lyricsStore,
            let lyrics = store.lyrics, !lyrics.lines.isEmpty {
             // Unsynced lyrics have no current line to follow.
@@ -204,7 +220,23 @@ struct MusicSkinLyrics: View {
             // the line being sung sits on top and the unsung
             // lines below it — no already-sung line above,
             // even at the song's end (fewer lines show then).
-            let start = min(max(0, current ?? 0), max(0, lyrics.lines.count - 1))
+            // Show Next Line (Yingxia `MusicLyrics.window`,
+            // `Sources/TVCore/MusicLyricsAppearance.swift:163-170`,
+            // consumed at `App/MusicPlayerSkins.swift:391-392`):
+            // in a two-line view (studio, lines 2 before 1) the
+            // toggle decides the pair — on: the line being sung
+            // and the next; off: the line before and the one
+            // being sung. Without this the studio always showed
+            // current + next and the toggle did nothing there
+            // (Jack 2026-12-23). Wider windows keep current on
+            // top per Jack's 2026-12-21 rule above.
+            let start: Int = {
+                if lines <= 2, !look.showsNextLine, let current {
+                    return min(max(0, current - before),
+                               max(0, lyrics.lines.count - lines))
+                }
+                return min(max(0, current ?? 0), max(0, lyrics.lines.count - 1))
+            }()
             VStack(alignment: .leading, spacing: size * look.scale * 0.6 * look.lineSpacing) {
                 ForEach(start..<min(start + lines, lyrics.lines.count), id: \.self) { index in
                     line(store: store, lyrics.lines[index], now: index == current, synced: lyrics.synced,
@@ -270,7 +302,7 @@ struct MusicSkinLyrics: View {
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if now, let translation = line.translation, !translation.isEmpty {
+            if now, showLyricsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
                     .font(look.font(size: size * 0.9 * look.scale, weight: .regular))
                     .foregroundStyle(dim)
@@ -309,6 +341,13 @@ struct GlassSkinView: View {
     @AppStorage(LiquidGlass.lastInkKey) private var lastInk = ""
     /// A tap's water ripples on the slab, and where the lyrics start in the dark panel (the dots fade out above them).
     @State private var ripples: [(point: CGPoint, start: Date)] = []
+    /// The "…" menu's frame in card coordinates, so a tap on
+    /// it does not also ripple the slab (Jack 2026-12-25:
+    /// the menu still lagged — the tap that opens it landed
+    /// on the slab's simultaneous gesture, and the ripple's
+    /// 1.4s clock plus the card re-render ran under the
+    /// menu's own opening morph).
+    @State private var menuFrame: CGRect = .zero
     @State private var lyricsTop = CGFloat.infinity
     /// The system volume, read and set through a hidden volume
     /// view (Yingxia `MusicGlassPhone`, `App/MusicPlayerSkins.swift:900-901`
@@ -323,11 +362,13 @@ struct GlassSkinView: View {
         let canvas: CGSize
     }
 
-    /// What the ink read is keyed on (Yingxia `ReadKey`, `App/MusicPlayerSkins.swift:1003-1008`, minus the scheme
-    /// and the tint: Aloha's skin forces dark presentation, so the read always uses the light-mode rule).
+    /// What the ink read is keyed on (Yingxia `ReadKey`, `App/MusicPlayerSkins.swift:1003-1008`:
+    /// cover, canvas, scheme, tint).
     private struct GlassReadKey: Hashable {
         let cover: ObjectIdentifier?
         let canvas: CGSize
+        let dark: Bool
+        let tint: Double
     }
 
     /// The cover as a bitmap for the scene draw: downscaled to 1200 on its long side, the poster side
@@ -392,33 +433,60 @@ struct GlassSkinView: View {
                 ZStack(alignment: .topLeading) {
                     scene(canvas: canvas)
                         .frame(width: canvas.width, height: canvas.height)
-                    // Paused once nothing ripples.
-                    TimelineView(.animation(paused: ripples.isEmpty)) { timeline in
-                        let waves = liveRipples(at: timeline.date)
-                        VStack(spacing: 0) {
-                            // Jack 2026-12-20: control panel and
-                            // lyrics up a little — song pane
-                            // 0.38 → 0.36 of the card. Landscape
-                            // (wide, short card): the stacked
-                            // panes left the lyrics box no height
-                            // at all, so no lyric line showed;
-                            // compact landscape compresses both
-                            // panes (song 0.33, tighter control
-                            // spacing) and shows current + next.
-                            let compact = canvas.width > canvas.height && card.height < 560
-                            songPane(roomy: card.height > 560, compact: compact)
-                                .frame(height: card.height * (compact ? 0.33 : 0.36))
-                            controlPane(compact: compact)
-                        }
-                        .frame(width: card.width, height: card.height)
-                        .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
-                        .overlay {
-                            RippleRings(waves: waves)
-                                .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))
-                                .allowsHitTesting(false)
-                        }
+                    // The ripple clock drives only the rings
+                    // overlay below, never the card itself
+                    // (Jack 2026-12-25: tapping "…" was laggy).
+                    // The tap that opens the menu also lands on
+                    // the slab's simultaneous gesture, so a
+                    // ripple always starts with the menu's own
+                    // morph; with the TimelineView wrapped
+                    // around the whole card, every animation
+                    // frame for the ripple's 1.4s re-evaluated
+                    // both panes and re-rendered the liquid
+                    // glass surface (full-canvas scene copy,
+                    // blur, grade, compositing group) under
+                    // the opening menu. The card content does
+                    // not depend on the ripple date, so it
+                    // stays outside the clock.
+                    VStack(spacing: 0) {
+                        // Jack 2026-12-20: control panel and
+                        // lyrics up a little — song pane
+                        // 0.38 → 0.36 of the card. Landscape
+                        // (wide, short card): the stacked
+                        // panes left the lyrics box no height
+                        // at all, so no lyric line showed;
+                        // compact landscape compresses both
+                        // panes (song 0.33, tighter control
+                        // spacing) and shows current + next.
+                        let compact = canvas.width > canvas.height && card.height < 560
+                        songPane(roomy: card.height > 560, compact: compact)
+                            .frame(height: card.height * (compact ? 0.33 : 0.36))
+                        controlPane(compact: compact)
                     }
                     .frame(width: card.width, height: card.height)
+                    // Yingxia's own surface, not the system glass
+                    // (Jack 2026-12-25): `.liquidGlass(look, scene:
+                    // canvas: frame: radius: tint:)` redraws the scene
+                    // under the slab and fills the tint at
+                    // `look.alpha(scale:)`, so the tint slider is the
+                    // slab's density (Yingxia
+                    // `App/MusicPlayerSkins.swift:926`,
+                    // `App/LiquidGlass.swift:203-272`). The system
+                    // `.glassSurface` kept its own frost at every
+                    // slider value, which is why the tint read as
+                    // having no effect.
+                    .liquidGlass(glassLook, scene: scene(canvas: canvas), canvas: canvas, frame: card, radius: 34, tint: tintValue)
+                    .overlay {
+                        // Paused once nothing ripples. Only
+                        // the rings re-render per frame.
+                        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: ripples.isEmpty)) { timeline in
+                            RippleRings(waves: liveRipples(at: timeline.date))
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+                        .allowsHitTesting(false)
+                    }
+                    .frame(width: card.width, height: card.height)
+                    .coordinateSpace(name: "glassCard")
                     // Alongside the buttons' own taps, so they still work (Yingxia `MusicGlassPhone.body`).
                     .simultaneousGesture(SpatialTapGesture().onEnded { ripple(at: $0.location) })
                     .offset(x: card.minX, y: card.minY)
@@ -448,7 +516,7 @@ struct GlassSkinView: View {
                     guard !Task.isCancelled else { return }
                     withAnimation(.easeInOut(duration: 0.5)) { drawnScene = image }
                 }
-                .task(id: GlassReadKey(cover: drawnScene.map(ObjectIdentifier.init), canvas: canvas)) {
+                .task(id: GlassReadKey(cover: drawnScene.map(ObjectIdentifier.init), canvas: canvas, dark: appDark, tint: tintValue)) {
                     readGlass(canvas: canvas, card: card)
                 }
                 .task(id: ripples.last?.start) {
@@ -494,21 +562,29 @@ struct GlassSkinView: View {
     }
 
     /// The ink for the clear glass, read from the scene under the slab (Yingxia `MusicGlassPhone.read`,
-    /// `App/MusicPlayerSkins.swift:1031-1038`). Aloha's skin forces dark presentation, so the scheme-based
-    /// branch would never adapt; the song pane is clear glass over the cover, so its ink follows the cover
-    /// by Yingxia's light-mode rule (`dark: false`). The surface is the whole card, as in Yingxia.
+    /// `App/MusicPlayerSkins.swift:1031-1038`): the app appearance picks the tokens — dark mode is always
+    /// the dark tokens and light ink, light mode follows the cover — and only light mode remembers its
+    /// ink. Aloha read `dark: false` unconditionally while the tint slider already followed the app
+    /// appearance, so in dark mode the dark slider scaled the light tokens (Jack 2026-12-25). The
+    /// surface is the whole card, as in Yingxia.
     private func readGlass(canvas: CGSize, card: CGRect) {
+        let dark = appDark
         let current = LiquidGlassInk(rawValue: lastInk)
         let reading = drawnScene.flatMap { LiquidGlassSampler.read($0, canvas: canvas, surface: card) }
-        let next = LiquidGlassLook.read(reading, dark: false, current: current, tint: 1.0)
+        let next = LiquidGlassLook.read(reading, dark: dark, current: dark ? nil : current, tint: tintValue)
         withAnimation(.smooth(duration: 0.45)) { glassLook = next }
-        lastInk = next.tokens.ink.rawValue
+        if !dark { lastInk = next.tokens.ink.rawValue }
     }
 
     private func ripple(at point: CGPoint) {
         // The skin only exists while the player is presented (Yingxia also guards `presentsPlayer`, which
         // Aloha has no flag for).
         guard !reduceMotion else { return }
+        // Not on the "…" menu: its tap opens the menu, and a
+        // ripple starting in the same frame is what made the
+        // menu lag (Jack 2026-12-25). Everywhere else on the
+        // slab still ripples, as Yingxia's does.
+        guard !menuFrame.insetBy(dx: -6, dy: -6).contains(point) else { return }
         let now = Date()
         ripples = Array(ripples.filter { now.timeIntervalSince($0.start) < LiquidGlass.rippleLife }.suffix(3)) + [(point: point, start: now)]
     }
@@ -553,24 +629,21 @@ struct GlassSkinView: View {
         .padding(.trailing, duoCorner.topTrailingInset)
     }
 
-    /// The lens tint from settings, as a faint wash on the glass
-    /// (Yingxia `LiquidGlass` tint). (1.0.102) The value now comes
-    /// per appearance — `scheme == .dark ? darkTint : lightTint`
-    /// (Yingxia `App/MusicPlayerSkins.swift:509`) — from the two
-    /// sliders, 0...1.5. The wash keeps Aloha's light↔dark axis
-    /// (0 = white 0.15, 0.75 = clear, 1.5 = black 0.25), rescaled
-    /// from the new range, so an old 0.5 (migrated to 0.75 on both
-    /// sides) still reads clear. Note: Now Playing forces dark,
-    /// so in the player the scheme reads dark and the dark slider
-    /// is the live one; the light slider is read by the same
-    /// mechanism and applies wherever the scheme is light.
-    @Environment(\.colorScheme) private var scheme
-    private var lensTint: GlassStyle {
-        let tint = player.glassTint(for: scheme) / 1.5
-        if tint < 0.5 {
-            return .regular.tint(Color.white.opacity((0.5 - tint) * 0.3))
-        }
-        return .regular.tint(Color.black.opacity((tint - 0.5) * 0.5))
+    /// The lens tint from settings (Yingxia `LiquidGlass` tint): per appearance —
+    /// `scheme == .dark ? darkTint : lightTint` (Yingxia `App/MusicPlayerSkins.swift:915`) — from the
+    /// two sliders, 0...1.5, 1 the material as designed. It scales the surface's tint fill alpha and
+    /// the lens brightness (`LiquidGlassSurface`, `App/LiquidGlass.swift:203-272`): 0 clear cover,
+    /// 1 as designed, 1.5 dense. `themeSettings` is tracked, so moving a slider re-renders the open
+    /// player. (Jack 2026-12-23 and again 2026-12-25: the tint had no visible effect — first the
+    /// forced-dark scheme hid the light slider, then the system `.glassSurface` kept its own frost
+    /// whatever alpha it was handed; the surface is Yingxia's own now.)
+    /// The app appearance (Yingxia reads `scheme` from the environment at the skin's root,
+    /// `App/MusicPlayerSkins.swift:886,915` — the app's, not the player's forced-dark presentation).
+    private var appDark: Bool {
+        StudioAppearance.resolved(settings: player.themeSettings) == .dark
+    }
+    private var tintValue: Double {
+        player.themeSettings.glassTint(dark: appDark)
     }
 
     /// The song pane (Yingxia `MusicGlassPhone.songPane`): the
@@ -594,6 +667,15 @@ struct GlassSkinView: View {
                 // a content shape out here never widened it.
                 menu.equatable()
                     .glassInk(ink)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { menuFrame = proxy.frame(in: .named("glassCard")) }
+                                .onChange(of: proxy.frame(in: .named("glassCard"))) { _, frame in
+                                    menuFrame = frame
+                                }
+                        }
+                    }
                     // Label hit frame is 44pt (Jack 2026-12-20);
                     // keep the row 34pt tall and the glyph put.
                     .frame(height: 34)
@@ -678,6 +760,7 @@ struct GlassSkinView: View {
                 // colour here, as Studio's clock has none.
                 StudioTimeView(seconds: player.currentTime, size: compact ? 32 : 40)
                 Spacer(minLength: 12)
+                LyricsTranslationButton(player: player, ink: .white, frame: 38)
                 LikeCurrentButton(player: player, size: 17, frame: 38,
                                   on: player.themeAccent, off: .white.opacity(0.8)) {
                     Circle().fill(.white.opacity(0.1))
@@ -862,6 +945,46 @@ struct GlassSkinView: View {
 
 }
 
+/// Lyrics translation toggle in the playback controls
+/// (Jack 2026-12-23, replacing the auxiliary-bar button):
+/// like the immersive player's annotation button, it only
+/// appears when the lyrics carry a translation and writes
+/// the shared `settings.showLyricsTranslation`.
+struct LyricsTranslationButton: View {
+    let player: PlayerViewModel
+    var ink: Color = .white
+    var frame: CGFloat = 38
+    /// Jack 2026-12-23: vinyl places it beside shuffle/repeat,
+    /// which have no plate — no background there either; studio
+    /// card corner likewise, position right, no circle (same day).
+    var plate: Bool = true
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
+    private var hasTranslation: Bool {
+        player.lyricsStore?.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } == true
+    }
+    var body: some View {
+        if hasTranslation {
+            Button { showLyricsTranslation.toggle() } label: {
+                Image(systemName: "translate")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink.opacity(showLyricsTranslation ? 1 : 0.55))
+                    .frame(width: frame, height: frame)
+                    .background(ink.opacity(plate && showLyricsTranslation ? 0.16 : 0), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("coda.player.lyricsTranslation"))
+            .accessibilityValue(L.string(showLyricsTranslation ? "coda.player.shown" : "coda.player.hidden"))
+            .accessibilityHint(L.string("coda.player.lyricsTranslationHint"))
+            .accessibilityIdentifier("playerLyricsTranslationButton")
+            .accessibilityAddTraits(showLyricsTranslation ? [.isSelected] : [])
+        }
+    }
+}
+
 /// Like for the song playing, in Now Playing (Yingxia `MusicLikeCurrentButton`, `App/MusicLikeCurrentButton.swift:7-41`):
 /// one tap, without opening the menu. Each player style places it where its own buttons are and draws it in
 /// their ink, on their plate. Rose once liked, or the style's own red. Aloha's rose is the liked-heart colour
@@ -1011,6 +1134,7 @@ struct StudioSkinView: View {
     /// `NowPlayingMoreMenu` for the mechanism).
     let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
+    @State private var lyricsTick = 0
     @Environment(\.duoCorner) private var duoCorner
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
@@ -1076,32 +1200,214 @@ struct StudioSkinView: View {
         .background { StudioBackdropView() }
         .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
+        .onReceive(player.lyricsStore?.objectWillChange.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in lyricsTick += 1 }
         // No forced light (Yingxia 1.8.52,
         // `MusicStudioSkin.swift:866-868`): Studio follows
         // the appearance, and the root no longer forces dark
         // over it (see NowPlayingView).
     }
 
-    /// Portrait: Yingxia's phone design, unchanged.
+    /// Portrait: Yingxia's phone design, unchanged on
+    /// phone-width windows. Duo inner portrait is far wider
+    /// than the 390 design and the 1.15 scale cap left blank
+    /// sides/bottom (Jack 2026-12-23 screenshot), so wide
+    /// portrait lays out in real points filling the window,
+    /// same Yingxia elements/order (MusicStudioPhone body,
+    /// App/MusicStudioSkin.swift:805-819): header, deck,
+    /// time, waveform card, transport, mode cards.
     private func portraitContent(_ size: CGSize) -> some View {
+        // Layout breakpoint, not a device test: at
+        // 560pt+ the wide portrait arrangement fits;
+        // which device it is does not matter here.
+        if size.width >= 560 {
+            return AnyView(widePortraitContent(size))
+        }
+        // Duo outer portrait (466x678, Jack 2026-12-23):
+        // deck left, Shuffle / Repeat cards stacked on its
+        // right like inner portrait, waveform taller.
+        // Slab phones / iPad keep Yingxia's design below.
+        // Read officially (AlohaOfficialForm.duoOuter:
+        // compact width + verticalBarEdge, Prepare
+        // your app for iPhone Duo), never the
+        // GeometryReader: the reader's size is
+        // safe-area reduced (status column / home
+        // indicator) and the old scaled design showed
+        // instead — Jack's 531 screenshot: big top
+        // knobs, cards below, circled translation
+        // button, time off the card edge (2026-12-23).
+        // Pre-27.1 keeps the old window-geometry
+        // fallback; the proxy fallback (hosts that
+        // report no key window, so no official signal
+        // exists to read) is phone-idiom guarded so
+        // an iPad split-view window can never take
+        // the Duo outer form.
+        let window = UIApplication.shared.appWindowScene?
+            .keyWindow?.bounds.size ?? .zero
+        let windowOuter: Bool
+        if let officialOuter = AlohaOfficialForm.duoOuter {
+            windowOuter = officialOuter
+        } else {
+            windowOuter = UIDevice.current.userInterfaceIdiom == .phone
+                && (430...500).contains(min(window.width, window.height))
+                && (600...730).contains(max(window.width, window.height))
+        }
+        let proxyOuter = UIDevice.current.userInterfaceIdiom == .phone
+            && (400...520).contains(size.width)
+            && size.height > size.width
+            && (0.58...0.82).contains(size.width / size.height)
+        if windowOuter || proxyOuter {
+            return AnyView(outerPortraitContent(size))
+        }
         let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
+        // Header eats the full window width, avoiding only
+        // the camera corner (Jack 2026-12-23): inside the
+        // scaled 390 design column it sat centred and
+        // narrow on Duo outer portrait, truncating the
+        // song title/artist. The rest keeps Yingxia's
+        // scaled design; a 52pt spacer holds its place.
+        let topInset = max(0, (size.height - Self.designHeight * scale) / 2)
+        // Waveform card lengthened to match the full-width
+        // header (Jack 2026-12-23): inside the scaled 390
+        // design column it sat narrow with blank sides on
+        // Duo outer portrait. Negative padding widens it
+        // past the design column to 16pt window margins;
+        // the rest of the design is unchanged.
+        let waveExtra = max(0, (size.width - 32) / scale - 358)
+        return AnyView(ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 52)
+                StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
+                    .padding(.top, 6)
+                // Time row widened with the waveform card
+                // below (Jack 2026-12-23: the time did not
+                // line up with the card — the card was
+                // widened to 16pt window margins while the
+                // time stayed in the scaled design column).
+                // Same negative padding, so the time's left
+                // edge and the next-song line's right edge
+                // align with the card's edges.
+                // Explicit width, not negative padding: the
+                // padded row kept its design-column width
+                // on device while the card widened (Jack
+                // 2026-12-23 screenshot), so the time sat
+                // ~80pt inside the card's left edge.
+                timeRow()
+                    .frame(width: 358 + waveExtra)
+                    .padding(.top, 12)
+                StudioWaveformView(player: player)
+                    .frame(height: 178)
+                    .padding(.horizontal, -waveExtra / 2)
+                    .padding(.top, 8)
+                transport
+                    .padding(.top, 14)
+                modes
+                    .padding(.top, 14)
+            }
+            .padding(.horizontal, 16)
+            .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
+            .scaleEffect(scale)
+            .frame(width: size.width, height: size.height)
+            header(hit: 44, spacing: 2, rowHeight: max(44, 52 * scale))
+                .padding(.horizontal, 16)
+                .padding(.top, topInset)
+                .frame(width: size.width, alignment: .top)
+        })
+    }
+
+    /// Duo outer portrait (Jack 2026-12-23): real points,
+    /// deck shifted left with the two mode cards stacked
+    /// on its right (not below), waveform card taller
+    /// with lyrics a touch larger (14/17 vs Yingxia
+    /// 13/16). Header keeps original knob size.
+    private func outerPortraitContent(_ size: CGSize) -> some View {
+        // Cards shorter and shifted left toward the deck
+        // (Jack 2026-12-24 screenshot): 158 wide flush
+        // with the right edge ran under the Duo time
+        // column. 140 wide starting 12pt right of the
+        // deck leaves the time column clear; the deck
+        // keeps its size and left edge. Still too close
+        // to the time column (Jack 2026-12-24 again):
+        // 126 wide starting 8pt right of the deck, so
+        // the cards' right edge moves ~18pt left.
+        let cardsWidth: CGFloat = 126
+        let deck = min(size.width - 32 - 12 - 158,
+                       size.height * 0.36)
         return VStack(spacing: 0) {
             header(hit: 44, spacing: 2)
-            StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
-                .padding(.top, 6)
-            timeRow()
-                .padding(.top, 12)
-            StudioWaveformView(player: player)
-                .frame(height: 178)
+            // Deck left edge flush with the waveform card
+            // below (Jack 2026-12-23 screenshot: the row
+            // was centred in the column when the deck hit
+            // its height cap, so the deck sat ~16pt
+            // inside the card's left edge). Full-width
+            // leading row. Their switches sit above the
+            // text on the left (switchAboveText), clear
+            // of the Duo time column overlaying the top
+            // card's right.
+            HStack(alignment: .center, spacing: 8) {
+                StudioTurntableView(player: player, volume: volumeBinding, side: deck)
+                modesStack(switchAboveText: true)
+                    .frame(width: cardsWidth)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+            timeRow(size: 50)
+                .padding(.top, 8)
+            StudioWaveformView(player: player, lyricSize: 14, currentLyricSize: 17,
+                               lyricHeight: 84, waveMinHeight: 64)
+                .frame(maxHeight: .infinity)
                 .padding(.top, 8)
             transport
-                .padding(.top, 14)
-            modes
-                .padding(.top, 14)
+                .padding(.top, 12)
         }
         .padding(.horizontal, 16)
-        .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
-        .scaleEffect(scale)
+        .padding(.vertical, 12)
+        .frame(width: size.width, height: size.height)
+    }
+
+    /// Duo inner portrait: fill width and height. Deck
+    /// grows with the window, waveform takes leftover
+    /// height, mode cards span full width.
+    private func widePortraitContent(_ size: CGSize) -> some View {
+        // Mode cards beside the deck, not below (Jack
+        // 2026-12-23): the deck takes the left, Shuffle /
+        // Repeat stack in a
+        // column on its right; waveform and transport fill
+        // the space the bottom cards used to take.
+        let cardsWidth = min(280, max(220, (size.width - 56) * 0.34))
+        let deck = min(size.width - 56 - 20 - cardsWidth, size.height * 0.40, 620)
+        return VStack(spacing: 0) {
+            // Top row fills to 16pt margins, avoiding only
+            // the camera corner (Jack 2026-12-23); the rest
+            // of the column keeps its 28pt margins.
+            header(hit: 52, spacing: 6)
+                .padding(.horizontal, -12)
+            HStack(alignment: .center, spacing: 20) {
+                StudioTurntableView(player: player, volume: volumeBinding, side: deck)
+                modesStack()
+                    .frame(width: cardsWidth)
+            }
+            .padding(.top, 10)
+            // Same 16pt margins as the waveform card
+            // below (Jack 2026-12-23: time aligned with
+            // the card, not the column's 28pt margins).
+            timeRow(size: 72)
+                .padding(.horizontal, -12)
+                .padding(.top, 16)
+            // Lengthened to match the header/deck row
+            // (Jack 2026-12-23): 16pt margins like the top
+            // row instead of the column's 28, and a taller
+            // lyric/wave area inside the leftover height.
+            StudioWaveformView(player: player, lyricSize: 16, currentLyricSize: 20,
+                               lyricHeight: 104, waveMinHeight: 72)
+                .frame(maxHeight: .infinity)
+                .padding(.horizontal, -12)
+                .padding(.top, 12)
+            transport
+                .padding(.top, 18)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 18)
         .frame(width: size.width, height: size.height)
     }
 
@@ -1138,14 +1444,33 @@ struct StudioSkinView: View {
         let rightWidth = max(260, size.width - 40 - 28 - deck)
         let timeSize = compact ? 58 * fontScale
             : min(96, max(58 * fontScale, size.height * 0.11))
+        // Duo inner landscape (Jack 2026-12-23 screenshot):
+        // the status/time column overlays the top-right
+        // and covered the header's ... knob, because the
+        // wide header passed cornerPad: false and took no
+        // trailing avoidance. Inner read officially
+        // (AlohaOfficialForm.duoInner: phone idiom +
+        // regular/regular size classes, Prepare your
+        // app for iPhone Duo; this content is already
+        // the landscape form), so only Duo inner
+        // landscape shifts: the four right knobs
+        // tighten (spacing 6 -> 2) and the row ends
+        // 64pt clear of the right edge, left of the
+        // time column. The reported corner inset wins
+        // when it is larger.
+        let innerDuoLandscape = AlohaOfficialForm.duoInner
+        let headerTrailingPad = innerDuoLandscape
+            ? max(64, duoCorner.topTrailingInset) : 0
         return VStack(spacing: 14) {
             HStack(alignment: .top, spacing: 28) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
                     .frame(width: deck, height: upper, alignment: .top)
                 VStack(spacing: 0) {
                     header(hit: size.width < 760 ? 44 : 52,
-                           spacing: size.width < 760 ? 4 : 8,
-                           cornerPad: false)
+                           spacing: innerDuoLandscape ? 2
+                               : (size.width < 760 ? 2 : 6),
+                           cornerPad: false,
+                           trailingPad: headerTrailingPad)
                     timeRow(size: timeSize)
                         .padding(.top, compact ? 4 : 12)
                     StudioWaveformView(player: player,
@@ -1186,14 +1511,16 @@ struct StudioSkinView: View {
 
     /// Close, the song, AirPlay, Up Next and the song's menu
     /// (Yingxia's `MusicStudioPhone.header`).
-    private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true) -> some View {
-        // Portrait: 44pt hit frames, spacing 2, so the title
-        // keeps its width. Wide/landscape (Jack 2026-12-21:
-        // the top-right row was still hard to tap): the right
-        // knobs answer over 52pt with 8pt between hit frames;
-        // the 36pt knobs themselves are unchanged.
+    private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true,
+                        rowHeight: CGFloat? = nil,
+                        trailingPad: CGFloat = 0) -> some View {
+        // Original knob size (Jack 2026-12-23: the enlarged
+        // 44pt top row was too big, back to 36pt knobs /
+        // 14pt glyphs); every button still answers over
+        // its whole hit frame, contentShape covering the
+        // full frame, not just the icon.
         HStack(spacing: spacing) {
-            knobButton(systemName: "chevron.down") {
+            knobButton(systemName: "chevron.down", hit: hit) {
                 player.closeNowPlaying()
             }
             .accessibilityLabel(L.string("player.close"))
@@ -1213,6 +1540,7 @@ struct StudioSkinView: View {
             StudioRoutePickerView(accent: studioAccent)
                 .frame(width: hit, height: hit)
                 .background { StudioKnobView(diameter: 36) }
+                .contentShape(Rectangle())
             knobButton(systemName: "list.bullet", hit: hit) {
                 showingQueue.toggle()
             }
@@ -1220,20 +1548,21 @@ struct StudioSkinView: View {
             .popover(isPresented: $showingQueue, arrowEdge: .top) {
                 StudioQueueView(player: player)
             }
-            // The passed-in menu in its 36pt knob, like the other knobs on this row (Yingxia's
-            // `moreMenu`, built once by the parent).
-            // (1.0.112) The tap area is the label's own frame
-            // (see `NowPlayingMoreMenu.label`); 52pt since
-            // Jack 2026-12-21, knob still 36pt.
+            // The passed-in menu in its 36pt knob, like the
+            // other knobs on this row. The tap area is the
+            // label's own frame (see `NowPlayingMoreMenu.label`).
             menu.equatable()
+                .frame(width: hit, height: hit)
                 .background { StudioKnobView(diameter: 36) }
+                .contentShape(Rectangle())
         }
-        .frame(height: max(hit, 52))
+        .frame(height: rowHeight ?? max(hit, 44))
         // Duo top corner (portrait header is the top row;
         // the wide header sits in the right column and
         // passes cornerPad: false).
         .padding(.leading, cornerPad ? duoCorner.topLeadingInset : 0)
-        .padding(.trailing, cornerPad ? duoCorner.topTrailingInset : 0)
+        .padding(.trailing, (cornerPad ? duoCorner.topTrailingInset : 0)
+                 + trailingPad)
     }
 
     private var studioSubtitle: String {
@@ -1347,17 +1676,28 @@ struct StudioSkinView: View {
     /// cards with theme-accent switches (Yingxia's
     /// `MusicStudioPhone.modes`).
     private var modes: some View {
-        HStack(spacing: 10) {
-            modeCard(symbol: "shuffle", title: L.string("nowplaying.shuffle"), on: player.queue?.isShuffling == true,
-                     detail: player.upNextTracks.first?.track.title ?? L.string("nowplaying.upNext.empty"),
-                     enabled: (player.queue?.tracks.count ?? 0) > 1) { player.toggleShuffle() }
-            modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
-                     detail: repeatModeText,
-                     enabled: true) { player.cycleRepeatMode() }
-        }
+        HStack(spacing: 10) { modeCards() }
         // Duo bottom corner: mode cards clear the camera.
         .padding(.leading, duoCorner.bottomLeadingInset)
         .padding(.trailing, duoCorner.bottomTrailingInset)
+    }
+
+    /// The same cards stacked, for beside the deck in wide
+    /// portrait (Jack 2026-12-23).
+    private func modesStack(switchAboveText: Bool = false) -> some View {
+        VStack(spacing: 10) { modeCards(switchAboveText: switchAboveText) }
+    }
+
+    @ViewBuilder
+    private func modeCards(switchAboveText: Bool = false) -> some View {
+            modeCard(symbol: "shuffle", title: L.string("nowplaying.shuffle"), on: player.queue?.isShuffling == true,
+                     detail: player.upNextTracks.first?.track.title ?? L.string("nowplaying.upNext.empty"),
+                     enabled: (player.queue?.tracks.count ?? 0) > 1,
+                     switchAboveText: switchAboveText) { player.toggleShuffle() }
+            modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
+                     detail: repeatModeText,
+                     enabled: true,
+                     switchAboveText: switchAboveText) { player.cycleRepeatMode() }
     }
 
     private var repeatSymbol: String {
@@ -1375,9 +1715,17 @@ struct StudioSkinView: View {
     /// A small card: a pill naming the mode and its theme-accent
     /// switch, then what it means now (Yingxia's
     /// `MusicStudioPhone.mode`).
-    private func modeCard(symbol: String, title: String, on: Bool, detail: String, enabled: Bool, toggle: @escaping () -> Void) -> some View {
+    private func modeCard(symbol: String, title: String, on: Bool, detail: String, enabled: Bool,
+                          switchAboveText: Bool = false, toggle: @escaping () -> Void) -> some View {
+        // Duo outer portrait (Jack 2026-12-23): the switch
+        // sits above the text on the left, not at the
+        // card's top-right where the Duo time column
+        // overlays the top card and covered it.
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
+            if switchAboveText {
+                StudioSwitchView(on: on, accent: studioAccent, action: toggle)
+                    .disabled(!enabled)
+                    .accessibilityLabel(title)
                 Label(title, systemImage: symbol)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(StudioPalette.pillLabel)
@@ -1388,10 +1736,23 @@ struct StudioSkinView: View {
                         Capsule().fill(StudioPalette.pill)
                             .overlay { Capsule().strokeBorder(StudioPalette.pillStroke, lineWidth: 0.5) }
                     }
-                Spacer(minLength: 0)
-                StudioSwitchView(on: on, accent: studioAccent, action: toggle)
-                    .disabled(!enabled)
-                    .accessibilityLabel(title)
+            } else {
+                HStack(spacing: 4) {
+                    Label(title, systemImage: symbol)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(StudioPalette.pillLabel)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background {
+                            Capsule().fill(StudioPalette.pill)
+                                .overlay { Capsule().strokeBorder(StudioPalette.pillStroke, lineWidth: 0.5) }
+                        }
+                    Spacer(minLength: 0)
+                    StudioSwitchView(on: on, accent: studioAccent, action: toggle)
+                        .disabled(!enabled)
+                        .accessibilityLabel(title)
+                }
             }
             Text(detail)
                 .font(.system(size: 15, weight: .semibold))
@@ -1409,7 +1770,7 @@ private struct StudioRoutePickerView: UIViewRepresentable {
     /// The colour theme's accent (Jack 2026-12-20).
     let accent: Color
     func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
+        let view = StudioRoutePickerUIView()
         view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.8, alpha: 1) : UIColor(white: 0.3, alpha: 1) }
         view.activeTintColor = UIColor(accent)
         view.prioritizesVideoDevices = false
@@ -1418,6 +1779,16 @@ private struct StudioRoutePickerView: UIViewRepresentable {
 
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
         view.activeTintColor = UIColor(accent)
+    }
+}
+
+/// AVRoutePickerView whose internal button fills the whole
+/// frame (Jack 2026-12-23: the whole knob must answer, not
+/// just the AirPlay glyph in its centre).
+private final class StudioRoutePickerUIView: AVRoutePickerView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for subview in subviews { subview.frame = bounds }
     }
 }
 
@@ -1600,6 +1971,11 @@ private struct StudioWaveformView: View {
             MusicSkinLyrics(player: player, lines: 2, before: 1, size: lyricSize, currentSize: currentLyricSize,
                             lit: StudioPalette.ink, dim: StudioPalette.grey,
                             empty: player.currentTrack?.album ?? L.string("lyrics.none"))
+                // Reserve the card's top-right corner for the
+                // A/文 toggle (Jack 2026-12-23) so lyric text
+                // never runs under it; the button itself only
+                // appears when the lyrics carry a translation.
+                .padding(.trailing, hasTranslation ? 44 : 0)
                 .frame(height: lyricHeight, alignment: .top)
                 .clipped()
             GeometryReader { proxy in
@@ -1622,6 +1998,22 @@ private struct StudioWaveformView: View {
         }
         .padding(14)
         .background { StudioCardView(radius: 26) }
+        // Lyrics translation A/文 inside the card's
+        // top-right corner (Jack 2026-12-23), replacing
+        // the third mode card; same shared toggle, only
+        // when the lyrics carry a translation.
+        .overlay(alignment: .topTrailing) {
+            LyricsTranslationButton(player: player, ink: StudioPalette.ink, frame: 36, plate: false)
+                .padding(.top, 8)
+                .padding(.trailing, 8)
+        }
+    }
+
+    private var hasTranslation: Bool {
+        player.lyricsStore?.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } == true
     }
 
     /// Dots in a band about the middle row, shaped by a
@@ -2169,6 +2561,9 @@ struct TurntableSkinView: View {
     @Environment(\.duoCorner) private var duoCorner
     @State private var topInset: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
+    /// The pending post-rotation settle sync (see
+    /// `scheduleSettleSync`).
+    @State private var settleTask: Task<Void, Never>?
 
     /// The scene and its clocks run only while this skin is
     /// the one showing (Yingxia 1.8.52, `MusicTurntableSkin
@@ -2180,6 +2575,22 @@ struct TurntableSkinView: View {
     /// ever finishing, leaving the hidden skin over the
     /// window eating clicks (#5847).
     private var live: Bool { player.nowPlayingPresented && player.presentedStyle == .turntable }
+
+    /// Arms the one final sync + reframe for when a
+    /// rotation's geometry stops moving (see the
+    /// rotation-settle modifiers in `body`). Only while
+    /// this skin is the one showing: a hidden skin's
+    /// stale geometry must never overwrite the stage.
+    private func scheduleSettleSync(size: CGSize, top: CGFloat, bottom: CGFloat, panel: String) {
+        guard live else { return }
+        settleTask?.cancel()
+        settleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.55))
+            guard !Task.isCancelled, live else { return }
+            director.sync(player, size: size, top: top, bottom: bottom, panel: panel)
+            director.resume()
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -2208,7 +2619,10 @@ struct TurntableSkinView: View {
             // the chrome: controls eat to the right edge,
             // the header moves right only part-way so it
             // stays clear of the status column.
-            let duoPortrait = !wide && size.width > 600
+            // Official inner read (regular/regular,
+            // phone idiom); iPad portrait keeps its
+            // own safe area, no reclaim.
+            let duoPortrait = !wide && AlohaOfficialForm.duoInner
             let reclaim: CGFloat = duoPortrait ? insets.trailing : 0
             // Duo (Jack 2026-12-21): the stage ignored the
             // safe area and overflowed this reader, so it
@@ -2219,20 +2633,24 @@ struct TurntableSkinView: View {
             // the sync/caption/measure all speak reader
             // points; ordinary phones keep Yingxia's
             // full-screen stage.
-            // Judge Duo on the whole screen, never the
+            // Judge Duo officially (AlohaOfficialForm:
+            // size classes + verticalBarEdge, Prepare
+            // your app for iPhone Duo), never the
             // reader: the reader loses the vertical safe
-            // area, so outer landscape's short side fell
-            // under 430 and `duo` flipped off on rotation
-            // — stage, sync and caption jumped between
+            // area and `duo` flipped off on rotation —
+            // stage, sync and caption jumped between
             // reader points and full-screen points, the
             // deck shrank in landscape and slid down back
-            // in portrait (Jack 2026-12-21). Screen dims
-            // are the same either way round.
-            let duo = UIDevice.current.userInterfaceIdiom == .phone
-                && ((430...500).contains(min(screen.width, screen.height))
-                    && (600...730).contains(max(screen.width, screen.height))
-                    || min(screen.width, screen.height) > 520
-                    && max(screen.width, screen.height) > 680)
+            // in portrait (Jack 2026-12-21). The official
+            // reads are the same either way round.
+            // Pre-27.1 keeps the old whole-screen
+            // geometry fallback, behaviour unchanged.
+            let duo = AlohaOfficialForm.duo
+                ?? (UIDevice.current.userInterfaceIdiom == .phone
+                    && ((430...500).contains(min(screen.width, screen.height))
+                        && (600...730).contains(max(screen.width, screen.height))
+                        || min(screen.width, screen.height) > 520
+                        && max(screen.width, screen.height) > 680))
             let captionInsets = wide
                 ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0)
                 : insets
@@ -2254,7 +2672,7 @@ struct TurntableSkinView: View {
                 // disc, never a crash.
                 if let stage = director.stage {
                     TurntableStageView(director: director, stage: stage, active: live, pace: director.pace,
-                                       browsing: panelState == "records",
+                                       browsing: director.browsing,
                                        recordsPerPoint: 1.0 / Double(max(40, size.height * (wide ? 0.11 : 0.08))),
                                        scroll: { director.scroll(by: $0) },
                                        endScroll: { director.endScroll(velocity: $0) },
@@ -2266,7 +2684,9 @@ struct TurntableSkinView: View {
                     Text(L.string("turntable.load.failed"))
                         .foregroundStyle(.secondary)
                 }
-                caption(screen: duo ? size : screen, insets: duo ? EdgeInsets() : captionInsets, wide: wide)
+                if panelState == "records" {
+                    caption(screen: duo ? size : screen, insets: duo ? EdgeInsets() : captionInsets, wide: wide)
+                }
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
@@ -2354,6 +2774,17 @@ struct TurntableSkinView: View {
                                    top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
                                    bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
             }
+            // Jack 2026-12-23: records toggle stopped
+            // hiding/showing the shelf and cover swipes
+            // orbited the deck — panel change must reach
+            // the stage directly, not only via the sync
+            // view's onChange in the background.
+            .onChange(of: panelState) { _, panel in
+                director.sync(player, size: duo ? size : screen,
+                              top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                              bottom: wide ? 74 : max(bottomInset, 266), panel: panel)
+                director.resume()
+            }
             // Foreground return (Jack 2026-12-21: opening
             // another app and coming back displaced the
             // portrait deck down and shrank the landscape
@@ -2370,6 +2801,45 @@ struct TurntableSkinView: View {
                               top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
                               bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
                 director.resume()
+            }
+            // Rotation settle (Jack 2026-12-25, the old
+            // fault back: cover/deck slid down after
+            // turning, landscape shrank): a turn lands in
+            // steps — reader size, safe area, measured
+            // chrome, drawable — and every step syncs and
+            // snaps. The last step to land could still be
+            // a mixed one (new size with the other
+            // orientation's measured chrome, or a drawable
+            // still at the old aspect), and a paused stage
+            // then went still on that framing: portrait
+            // bottom fraction in landscape shrinks the
+            // deck, landscape fraction back in portrait
+            // drops it into the panel. One final sync +
+            // reframe once size and chrome stop moving,
+            // with the geometry as it finally stands.
+            // Each new step cancels and re-arms it, so it
+            // only ever fires on the settled shape; when
+            // the framing was already right it snaps to
+            // the same place and nothing visibly moves.
+            .onChange(of: size) { _, newSize in
+                scheduleSettleSync(size: duo ? newSize : screen,
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
+            }
+            .onChange(of: topInset) { _, newTop in
+                scheduleSettleSync(size: duo ? size : screen,
+                                   top: wide ? 46 : max(newTop, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
+            }
+            .onChange(of: bottomInset) { _, newBottom in
+                scheduleSettleSync(size: duo ? size : screen,
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(newBottom, 266), panel: panelState)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                scheduleSettleSync(size: duo ? size : screen,
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
             }
         }
         .foregroundStyle(.white)
@@ -2714,6 +3184,11 @@ struct TurntableSkinView: View {
                     .frame(width: 36, height: 36)
                     .accessibilityLabel(L.string("nowplaying.airPlay"))
                 Spacer()
+                // Jack 2026-12-23: translation button only
+                // while lyrics are open.
+                if panelState == "lyrics" {
+                    LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
+                }
                 shuffleButton
                 repeatButton
             }
@@ -2761,10 +3236,13 @@ struct TurntableSkinView: View {
             transport(size: 17, play: 44)
                 .fixedSize()
             SeekBar(player: player)
-                .frame(minWidth: 110, maxWidth: .infinity)
+                .frame(minWidth: 74, maxWidth: .infinity)
                 .layoutPriority(1)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
+            if panelState == "lyrics" {
+                LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
+            }
             shuffleButton
             repeatButton
             TurntableRoutePicker()

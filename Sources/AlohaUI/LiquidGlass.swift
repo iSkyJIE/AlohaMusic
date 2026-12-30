@@ -1,9 +1,14 @@
 // MARK: - Liquid glass ink (Yingxia `LiquidGlass`, GPL-3.0)
 //
-// What is portable without the Metal `liquidGlass` shader: the scene reading and the ink choice are pure CPU.
-// The glass surface itself stays Aloha's `.glassSurface` (the Metal blur / colour steps / rim lens in
-// `LiquidGlass.metal` are not ported); only the ink — which colour the text on the clear glass takes — comes
-// from here. The sampler reads the drawn scene under a surface on a 5 x 3 grid; the look picks dark or light
+// The scene reading and the ink choice are pure CPU. The surface (`LiquidGlassSurface`, below) is Yingxia's
+// own, ported item by item (Jack 2026-12-25: the tint had no visible effect — Aloha drew the slab with the
+// system `.glassSurface`, whose regular material keeps its own frost whatever tint alpha it is handed, so
+// 0% and 150% looked the same; Yingxia never uses the system glass here, it redraws the scene under the
+// slab and fills the tint colour at `look.alpha(scale:)` over it, so the slider is the slab's density).
+// Only the Metal `liquidGlass` shader's rim bend / ripple bend is not ported (a `.metal` file's
+// `default.metallib` lookup inside the Gnoix plugin framework is unverified — see `HeroDots.swift`); the
+// lens keeps Yingxia's blur (2) and colour grade (saturation, brightness multiply) in SwiftUI terms.
+// The sampler reads the drawn scene under a surface on a 5 x 3 grid; the look picks dark or light
 // ink from the scene's luminance, held within +/-0.05 of the line so the ink never flickers on it, and raises
 // the density until the secondary ink reaches 4.5:1 on the scene's worst point.
 //
@@ -187,10 +192,103 @@ enum LiquidGlassSampler {
 }
 
 extension View {
+    /// Liquid glass over `scene`, which is drawn at `canvas` size behind the surface; the surface sits at
+    /// `frame` in it (Yingxia `App/LiquidGlass.swift:189-194`, minus the shader's ripple floats).
+    func liquidGlass<Scene: View>(_ look: LiquidGlassLook, scene: Scene, canvas: CGSize, frame: CGRect, radius: CGFloat,
+                                  tint scale: Double, hovering: Bool = false) -> some View {
+        modifier(LiquidGlassSurface(look: look, scene: scene, canvas: canvas, frame: frame, radius: radius, scale: scale, hovering: hovering))
+    }
+
     /// Ink drawn on glass: opaque colour, faded as a whole, blended into the glass.
     func glassInk(_ ink: LiquidGlassInk, secondary: Bool = false) -> some View {
         let (color, opacity) = secondary ? ink.secondary : ink.primary
         return foregroundStyle(color).opacity(opacity).blendMode(ink.blend)
+    }
+}
+
+/// Yingxia's `LiquidGlassSurface` (`App/LiquidGlass.swift:203-272`), verbatim except the lens: Yingxia
+/// grades and bends the scene copy in the Metal `liquidGlass` pass; here the same copy is blurred and
+/// graded with SwiftUI (saturation around luminance, brightness as a multiply — capped at 1, with the
+/// light tokens' 1.06 lift drawn as an additive brightness instead) and the rim/ripple bend is the one
+/// stated gap. Everything the tint slider moves is Yingxia's: the tint fill at
+/// `look.alpha(scale: hovering:)` over the lens, and the lens brightness
+/// `1 + (tokens.brightness - 1) * min(1, scale)` — 0% is clear cover, 100% the material as designed,
+/// 150% half again as dense.
+private struct LiquidGlassSurface<Scene: View>: ViewModifier {
+    let look: LiquidGlassLook
+    let scene: Scene
+    let canvas: CGSize
+    let frame: CGRect
+    let radius: CGFloat
+    let scale: Double
+    let hovering: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        let tokens = look.tokens
+        let light = tokens.light
+        content
+            .background {
+                if reducesTransparency || contrast == .increased {
+                    // A solid surface in the same tint at full opacity.
+                    shape.fill(tokens.tintColor)
+                } else {
+                    ZStack {
+                        lens(shape: shape)
+                        shape.fill(tokens.tintColor.opacity(look.alpha(scale: scale, hovering: hovering)))
+                        // Inner light: a highlight from the top left, then soft glows just inside the rim, brighter at the top and
+                        // left, a little shade at the bottom.
+                        shape.fill(RadialGradient(stops: [.init(color: .white.opacity(0.30 * light), location: 0), .init(color: .white.opacity(0), location: 0.55)],
+                                                  center: .topLeading, startRadius: 0, endRadius: max(frame.width, frame.height)))
+                        shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.5 * light), location: 0),
+                                                                  .init(color: .white.opacity(0.12 * light), location: 0.55),
+                                                                  .init(color: .black.opacity(0.10 * light), location: 1)],
+                                                          startPoint: .topLeading, endPoint: .bottom), lineWidth: 10)
+                            .blur(radius: 7)
+                            .clipShape(shape)
+                    }
+                    .compositingGroup()
+                }
+            }
+            .overlay {
+                // The edge: a bright inset line top left, a dimmer one bottom right, a white hairline inside and a dark one outside.
+                ZStack {
+                    shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.95 * light), location: 0),
+                                                              .init(color: .white.opacity(0), location: 0.45),
+                                                              .init(color: .white.opacity(0), location: 0.6),
+                                                              .init(color: .white.opacity(0.55 * light), location: 1)],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5)
+                        .blur(radius: 0.5)
+                    shape.strokeBorder(.white.opacity(0.30 * max(light, 0.5)), lineWidth: 0.5)
+                    shape.stroke(.black.opacity(tokens.outline), lineWidth: 1)
+                }
+                .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(tokens.shadow), radius: 12, y: 6)
+            .animation(.smooth(duration: 0.45), value: look)
+            .animation(.easeOut(duration: 0.18), value: hovering)
+    }
+
+    /// The scene again, lined up with the one behind, blurred, then graded (Yingxia
+    /// `App/LiquidGlass.swift:259-272` + `LiquidGlass.metal` `grade`): saturation kept around the pixel's
+    /// own luminance, then brightness as a multiply. The shader's rim bend and ripple bend are not drawn.
+    private func lens(shape: RoundedRectangle) -> some View {
+        let tokens = look.tokens
+        let thin = min(1, scale)
+        let saturation = 1 + (tokens.saturation * look.saturationKept - 1)
+        let brightness = 1 + (tokens.brightness - 1) * thin
+        return scene
+            .frame(width: canvas.width, height: canvas.height)
+            .offset(x: -frame.minX, y: -frame.minY)
+            .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+            .clipped()
+            .blur(radius: LiquidGlass.blur, opaque: true)
+            .saturation(saturation)
+            .colorMultiply(Color(white: min(1, brightness)))
+            .brightness(max(0, brightness - 1))
+            .clipShape(shape)
     }
 }
 
