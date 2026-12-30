@@ -6017,11 +6017,22 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         #if ALOHA_APP
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
+                            .padding(.horizontal, codaCapsuleMargin)
                         #else
+                        // Length from the WINDOW, not
+                        // this page column: IPA slot
+                        // capsule is windowWidth - 41
+                        // centred on the window
+                        // (AlohaLandscapeState); page
+                        // padding made it short by the
+                        // host rail width (Jack
+                        // 2026-12-30 01:27 HST).
                         AlohaCoverFlowMiniPlayer(
                             player: player,
                             presentation: .drawnAccessory)
-                            .frame(height: 48)
+                            .frame(width: orientation.accessoryBarLength,
+                                   height: 48)
+                            .offset(x: orientation.accessoryBarCenterOffset)
                         #endif
                             // Duo outer portrait (rail form):
                             // the page-inset capsule aligns
@@ -6036,7 +6047,6 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                             // (Jack 2026-12-27). Other forms
                             // keep 12.
                         }
-                        .padding(.horizontal, codaCapsuleMargin)
                         .padding(.bottom, 8)
                     }
                 } else if classicAccessoryUsed {
@@ -6894,7 +6904,8 @@ struct PlayerBar: View {
         // strip's tap/swipe/menu area.
         .modifier(PlayerBarOuterPadding(
             floating: floating,
-            horizontal: accessorySized ? 21 : 16))
+            horizontal: 16,
+            accessorySized: accessorySized))
         .environment(\.colorScheme,
                      detailVerdict.isDark.map {
                          $0 ? ColorScheme.dark : .light
@@ -6928,9 +6939,21 @@ private struct PlayerBarCapsule: ViewModifier {
 private struct PlayerBarOuterPadding: ViewModifier {
     let floating: Bool
     var horizontal: CGFloat = 16
+    /// Plugin drawn form: IPA accessory length from
+    /// the window (windowWidth - 41, centred on the
+    /// window), never 21 in from the page column --
+    /// the host rail eats that column and the bar
+    /// came out short (Jack 2026-12-30 01:27 HST).
+    var accessorySized = false
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     func body(content: Content) -> some View {
         if !floating {
             content
+        } else if accessorySized {
+            content
+                .frame(width: orientation.accessoryBarLength)
+                .offset(x: orientation.accessoryBarCenterOffset)
+                .padding(.bottom, 8)
         } else {
             content
                 .padding(.horizontal, horizontal)

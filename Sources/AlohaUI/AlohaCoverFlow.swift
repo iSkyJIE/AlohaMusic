@@ -364,6 +364,35 @@ final class AlohaLandscapeState: ObservableObject {
     /// accessory slot. Straight iPhone / inner screen
     /// report no vertical bar and keep the slot.
     @Published private(set) var isRailPortrait = false
+    /// Live window width + horizontal safe insets, for
+    /// the plugin's drawn mini bar: the IPA bar is the
+    /// system tabViewBottomAccessory capsule, 48pt
+    /// tall and ~20.33pt from the SCREEN edges (Apple
+    /// tabViewBottomAccessory docs: expanded above the
+    /// tab bar; capsule measured 48 / 20.33 in the
+    /// iOS 27 simulator, tab bar same width), so its
+    /// length is windowWidth - 41, centred on the
+    /// window. batchMV inset 21 from the plugin PAGE
+    /// column instead -- the host rail/safe area eats
+    /// part of that column, so the bar came out that
+    /// much shorter than the IPA bar (Jack
+    /// 2026-12-30 01:27 HST, second length miss).
+    /// The drawn bar therefore takes the window
+    /// length and shifts by half the safe-inset
+    /// difference to centre on the window, running
+    /// under the host rail as the IPA slot runs
+    /// under its own.
+    @Published private(set) var windowWidth: CGFloat = 0
+    @Published private(set) var windowSafeLeft: CGFloat = 0
+    @Published private(set) var windowSafeRight: CGFloat = 0
+    /// IPA accessory capsule length; nil until the
+    /// first window read (caller keeps page padding).
+    var accessoryBarLength: CGFloat? {
+        windowWidth > 41 ? windowWidth - 41 : nil
+    }
+    var accessoryBarCenterOffset: CGFloat {
+        (windowSafeLeft - windowSafeRight) / 2
+    }
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
@@ -412,6 +441,11 @@ final class AlohaLandscapeState: ObservableObject {
         let bounds = window?.bounds ?? scene.coordinateSpace.bounds
         let landscape = bounds.width > bounds.height && bounds.width > 0
         if landscape != isLandscape { isLandscape = landscape }
+        if bounds.width != windowWidth { windowWidth = bounds.width }
+        let safeLeft = window?.safeAreaInsets.left ?? 0
+        let safeRight = window?.safeAreaInsets.right ?? 0
+        if safeLeft != windowSafeLeft { windowSafeLeft = safeLeft }
+        if safeRight != windowSafeRight { windowSafeRight = safeRight }
         let traits = scene.traitCollection
         // Official size-class read only (Prepare your
         // app for iPhone Duo): regular/regular is the
