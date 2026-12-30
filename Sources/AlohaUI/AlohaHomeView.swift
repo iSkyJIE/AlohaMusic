@@ -5957,31 +5957,46 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // is an orphan statement (cannot
                         // infer contextual base 'padding').
                         Group {
-                        #if ALOHA_APP
+                        // IPA form (Jack 2026-12-29
+                        // 22:50 HST: 迷你播放条也不是
+                        // ipa版的迷你播放条): the IPA
+                        // portrait bar at rest is the
+                        // system accessory's expanded
+                        // form (App/AlohaApp.swift
+                        // AlohaMiniAccessoryContent,
+                        // placement expanded ->
+                        // .bottomAccessory): cover 40,
+                        // title + artist, prev/play/
+                        // next, padding 12/6, 52pt
+                        // tall (Coda GlassTabBar.swift
+                        // :227-237,266-292; docked
+                        // legacyOverlay height 52,
+                        // margin 12, spacing 8,
+                        // IOSMainWindow.swift
+                        // MiniPlayerAccessoryModifier
+                        // .docked, Theme.swift
+                        // FloatingChrome). The plugin
+                        // has no system tab accessory,
+                        // so it draws that same
+                        // expanded form itself
+                        // (legacyOverlay: expanded
+                        // metrics + own glass), in
+                        // both forms alike. batchMS
+                        // drew the inline minimized
+                        // form instead (48pt, cover
+                        // 30, no artist, no transport)
+                        // -- that is the bar beside a
+                        // collapsed tab bar, not the
+                        // IPA bar at rest, and Jack
+                        // rejected it. The one gap
+                        // that remains: the IPA
+                        // capsule's length and glass
+                        // are the system slot's; the
+                        // plugin capsule spans the
+                        // page column at the same
+                        // 12/20 margins.
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
-                        #else
-                        // Plugin (Jack 2026-12-29): align
-                        // with the IPA mini bar. The IPA
-                        // portrait bar is the system
-                        // tabViewBottomAccessory inline form
-                        // (App/AlohaApp.swift
-                        // AlohaMiniAccessoryContent): 48pt
-                        // slot, inline metrics (cover 30,
-                        // padding 8/3, no artist line,
-                        // transport only wide portrait).
-                        // The plugin has no tab accessory,
-                        // so it draws that same compact
-                        // form itself (compactOverlay:
-                        // inline metrics + own glass)
-                        // instead of the 52pt legacy
-                        // overlay capsule.
-                        AlohaCoverFlowMiniPlayer(
-                            player: player,
-                            presentation: .compactOverlay,
-                            showsInlineTransport: orientation.isWidePortrait)
-                            .frame(height: 48)
-                        #endif
                             // Duo outer portrait (rail form):
                             // the page-inset capsule aligns
                             // with the content column (Coda
@@ -6104,25 +6119,26 @@ struct PlayerStrip: View {
                     NowPlayingPanel(player: player)
                         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
                 } else {
-                    #if ALOHA_APP
+                    // Same expanded form both
+                    // forms (Jack 2026-12-29):
+                    // the IPA classic bar at rest
+                    // is the accessory expanded
+                    // form (App/AlohaApp.swift
+                    // AlohaClassicAccessoryContent,
+                    // placement expanded ->
+                    // inline false): cover 34,
+                    // title + artist, play/next/
+                    // stop. The drawn floating
+                    // capsule (56pt, Yingxia
+                    // App/MusicPlayerViews.swift
+                    // :27-29) is that form with
+                    // its own glass; batchMS's
+                    // drawn inline form (48pt,
+                    // cover 28, no artist, no
+                    // stop) was the minimized-bar
+                    // form, not the IPA bar.
                     PlayerBar(player: player)
                         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
-                    #else
-                    // Plugin (Jack 2026-12-29): align
-                    // with the IPA mini bar. Compact
-                    // classic in the IPA is the system
-                    // accessory inline form
-                    // (App/AlohaApp.swift
-                    // AlohaClassicAccessoryContent):
-                    // 48pt slot, inline metrics (cover
-                    // 28, no artist line, no Stop).
-                    // The plugin draws that compact
-                    // form itself instead of the 56pt
-                    // floating capsule.
-                    PlayerBar(player: player, inline: true,
-                              drawnInline: true)
-                        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
-                    #endif
                 }
             }
         }
@@ -6581,11 +6597,6 @@ struct PlayerBar: View {
     /// kept, no Stop); phone inline stays play-only
     /// (Yingxia App/MusicMiniPlayer.swift:79-83).
     var showsInlineTransport = false
-    /// Plugin drawn inline form: inline metrics, but
-    /// the capsule is drawn here at the IPA accessory
-    /// slot's 48pt height (the plugin has no system
-    /// tab accessory to hold it).
-    var drawnInline = false
     /// Copied navigation-title ink in the system
     /// accessory (Jack 2026-12-26 16:21); nil — the
     /// floating form — follows the scheme as before.
@@ -6602,7 +6613,7 @@ struct PlayerBar: View {
         detailVerdict.isDark.map { $0 ? .white : .black }
             ?? ink
     }
-    private var floating: Bool { !inAccessory && (!inline || drawnInline) }
+    private var floating: Bool { !inAccessory && !inline }
     private var coverSize: CGFloat { inline ? 28 : 34 }
     /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
     /// `max(4, size * 0.12)`, continuous — 4.08 at 34pt,
@@ -6776,7 +6787,7 @@ struct PlayerBar: View {
         .padding(.trailing, inline ? 4 : 8)
         .frame(maxHeight: .infinity)
         .modifier(PlayerBarCapsule(floating: floating,
-                                   height: drawnInline ? 48 : 56))
+                                   height: 56))
         // A tap anywhere on the strip opens Now Playing
         // (Yingxia `MusicMiniPlayer`, `App/MusicMiniPlayer.swift:92-94`:
         // `.contentShape(.rect)` + `onTapGesture` on the whole

@@ -57,6 +57,48 @@ enum AlohaMotionCoverSwitch {
 }
 
 
+/// Foreground state for motion-cover playback
+/// (Jack 2026-12-29 22:50 HST: Gnoix 插件版沉浸
+/// 动态封面不会动、沉浸播放器的也不会动).
+/// Both motion surfaces gated playback on
+/// SwiftUI `scenePhase == .active`. That value
+/// is the phase of the SwiftUI Scene containing
+/// the view (Apple, ScenePhase): in the IPA the
+/// view sits in the app's WindowGroup and reads
+/// active in the foreground. In the Gnoix
+/// plugin the view is hosted by the host app
+/// (its SceneDelegate loads plugins before the
+/// window appears, AlohaModule.swift), outside
+/// a SwiftUI Scene of its own, so scenePhase
+/// never reads active there and both videos
+/// stayed paused on their first frame. Read
+/// the application state instead -- the same
+/// signal in both forms -- and follow the
+/// UIKit activation notifications (Apple,
+/// UIApplication.didBecomeActiveNotification /
+/// willResignActiveNotification), so background
+/// still pauses and foreground resumes.
+@MainActor
+final class AlohaForegroundState: ObservableObject {
+    static let shared = AlohaForegroundState()
+    @Published private(set) var isActive =
+        UIApplication.shared.applicationState == .active
+    private var observers: [NSObjectProtocol] = []
+    private init() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.isActive = true }
+        })
+        observers.append(center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.isActive = false }
+        })
+    }
+}
+
 /// Reads the data Apple Music's public web pages embed for their own rendering
 /// (`serialized-server-data`). No account or developer token is involved. The
 /// shape is undocumented, so everything here is optional: a page that no longer
@@ -948,6 +990,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    /// Playback foreground gate: application
+    /// state, not scenePhase (see
+    /// AlohaForegroundState -- scenePhase never
+    /// reads active inside the Gnoix host, so
+    /// the plugin's dynamic cover never moved).
+    @ObservedObject private var foreground =
+        AlohaForegroundState.shared
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = true
 
@@ -1395,7 +1444,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // layer around the whole dynamic cover.
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
-                                     playing: onScreen && scenePhase == .active && !reduceMotion && playbackEnabled,
+                                     playing: onScreen && foreground.isActive && !reduceMotion && playbackEnabled,
                                      // Hero form whole;
                                      // Yingxia box fills the
                                      // safe width (batchID:

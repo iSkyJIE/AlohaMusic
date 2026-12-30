@@ -568,16 +568,15 @@ private struct NowPlayingMiniHost: View {
                 // restores the capsule with the track.
                 if miniBarStyle == .coda {
                     if !orientation.isLandscape {
-                        // Same compact form as the page
-                        // inset, aligned with the IPA
-                        // accessory mini bar (48pt,
-                        // inline metrics; Jack
-                        // 2026-12-29).
+                        // Same expanded form as the
+                        // page inset, aligned with
+                        // the IPA accessory mini bar
+                        // at rest (52pt, cover 40,
+                        // artist, prev/play/next;
+                        // Jack 2026-12-29).
                         AlohaCoverFlowMiniPlayer(
-                            player: viewModel.player,
-                            presentation: .compactOverlay,
-                            showsInlineTransport: orientation.isWidePortrait)
-                            .frame(height: 48)
+                            player: viewModel.player)
+                            .frame(height: 52)
                     }
                 } else {
                     PlayerStrip(player: viewModel.player)
