@@ -1553,18 +1553,46 @@ struct AlohaFestivalFeed: Codable, Equatable, Sendable {
             return Double(width) / Double(height)
         }
     }
-    /// A playlist for the holiday: its own row of cards on
-    /// the page, each opening its songs (Jack 2026-12-30:
-    /// add Holiday Playlists beside Holiday Music; the
-    /// songs are the published ones, matched by name in the
-    /// music sources as `music` is, and the whole list is
-    /// dynamic — whatever Jack publishes on GitHub).
+    /// A playlist for the holiday: a real catalog playlist,
+    /// not a published list of song names (Jack 2026-12-30
+    /// 19:41 HST: the songs-only form was a fake playlist
+    /// opening an invented page). Published either as the
+    /// playlist itself — `platform` ("qq" / "netease") and
+    /// its `collectionID` in that catalog — or as a `query`
+    /// the page resolves to the catalogs' best-matching
+    /// real playlist when it opens; either way tapping the
+    /// card opens Aloha's own playlist page
+    /// (`MusicCollectionView`), the same framework every
+    /// other playlist opens in, with its real cover, songs
+    /// and count fetched from the catalog. `title` /
+    /// `subtitle` / `cover` are what the card shows until
+    /// the real playlist lands (and for a published
+    /// platform + id, whose page fetches the rest).
+    /// `songs` is the old form, read only so an old file
+    /// still opens a real playlist by its title.
     struct Playlist: Codable, Equatable, Sendable, Identifiable {
         var id: String
         var title: Text
         var subtitle: Text?
         var cover: String?
-        var songs: [Song]
+        var platform: String?
+        var collectionID: String?
+        var query: String?
+        var songs: [Song]?
+
+        /// The published playlist itself, when the file
+        /// names its catalog and id.
+        var publishedCollection: MusicCollection? {
+            guard let platform, let collectionID, !collectionID.isEmpty,
+                  let catalog = MusicPlatform(rawValue: platform),
+                  catalog == .qq || catalog == .netease else { return nil }
+            return MusicCollection(kind: .playlist, platform: catalog,
+                                   collectionID: collectionID, title: title.text,
+                                   subtitle: subtitle?.text, artworkURLString: cover)
+        }
+        /// What to ask the catalogs for when the file does
+        /// not name the playlist itself.
+        var searchQuery: String { query ?? title.text }
     }
     /// A song for the holiday, matched by title and artist
     /// as an imported playlist's songs are (Yingxia
@@ -1713,6 +1741,13 @@ extension FestivalStyle: Codable {}
     private(set) var foundSongs: [String: PlaylistTrack] = [:]
     private(set) var missingSongs: Set<String> = []
     private(set) var findingSong: String?
+    /// Holiday playlists resolved to real catalog
+    /// playlists, by the published entry's id; the ones
+    /// being looked for; the ones no catalog answered
+    /// (Jack 2026-12-30: real playlists, own framework).
+    private(set) var resolvedPlaylists: [String: MusicCollection] = [:]
+    private(set) var resolvingPlaylists: Set<String> = []
+    private(set) var missingPlaylists: Set<String> = []
     private var playing: Task<Void, Never>?
     private let matcher = MusicPlaylistMatcher()
     private var feed: AlohaFestivalFeed
@@ -1775,6 +1810,44 @@ extension FestivalStyle: Codable {}
         guard opened != festival.id else { return }
         opened = festival.id
         defaults.set(festival.id, forKey: Keys.opened)
+    }
+    /// Resolves one published holiday playlist to the real
+    /// catalog playlist it names or best matches, so its
+    /// card shows the real cover and count and tapping it
+    /// opens Aloha's own playlist page. The catalogs are
+    /// asked the way search asks them (MusicSearchView:
+    /// qq + netease playlist search, `MusicCollections
+    /// .rank`); a published platform + id needs no asking.
+    @MainActor func resolvePlaylist(_ playlist: AlohaFestivalFeed.Playlist) {
+        if let published = playlist.publishedCollection {
+            if resolvedPlaylists[playlist.id] != published {
+                resolvedPlaylists[playlist.id] = published
+            }
+            return
+        }
+        guard resolvedPlaylists[playlist.id] == nil,
+              !resolvingPlaylists.contains(playlist.id),
+              !missingPlaylists.contains(playlist.id) else { return }
+        resolvingPlaylists.insert(playlist.id)
+        let query = playlist.searchQuery
+        Task { @MainActor in
+            var found: [MusicCollection] = []
+            await withTaskGroup(of: [MusicCollection].self) { group in
+                for id in ["qq", "netease"] {
+                    group.addTask { @MainActor in
+                        (try? await AlohaChannelPlugin.searchCollections(
+                            id, query: query, kind: .playlist)) ?? []
+                    }
+                }
+                for await items in group { found += items }
+            }
+            resolvingPlaylists.remove(playlist.id)
+            if let best = MusicCollections.rank(found, query: query).first {
+                resolvedPlaylists[playlist.id] = best
+            } else {
+                missingPlaylists.insert(playlist.id)
+            }
+        }
     }
     /// Plays the holiday's songs from `start`: each is
     /// looked for in the catalogs as it comes up, the first
@@ -2259,6 +2332,19 @@ private struct FestivalHeroBackdrop: View {
                                    .init(color: .clear, location: 1)],
                            startPoint: .top, endPoint: .bottom)
         }
+        // Duo right rail: the hero is the one background
+        // view inside the safe area and the system mirrors
+        // it, blurred, under the vertical native bar —
+        // Apple's documented form (backgroundExtension
+        // Effect(), Preparing your app for iPhone Duo), the
+        // same as the detail cover plate
+        // (AlohaPluginBrowse.swift:10578). Without it the
+        // hero ended at the rail's safe-area edge over the
+        // full-window background picture, two scalings of
+        // one image meeting in a seam with the subject
+        // duplicated under the rail (Jack 2026-12-30
+        // 19:41 HST screenshot).
+        .alohaBackgroundExtension(isEnabled: true)
         .offset(y: -y * 0.6)
         .opacity(max(0, 1 - y / max(size.height, 1)))
         .allowsHitTesting(false)
@@ -2514,16 +2600,30 @@ private struct FestivalRows: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 13) {
                             ForEach(playlists) { playlist in
-                                NavigationLink {
-                                    FestivalPlaylistPage(festival: festival, playlist: playlist, viewModel: viewModel)
-                                } label: {
-                                    FestivalPlaylistCard(playlist: playlist)
+                                // A real catalog playlist in
+                                // Aloha's own playlist framework
+                                // page, as every other playlist
+                                // opens (Jack 2026-12-30); until
+                                // it resolves the card is inert,
+                                // never an invented page.
+                                if let collection = festivals.resolvedPlaylists[playlist.id] {
+                                    NavigationLink {
+                                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                                    } label: {
+                                        FestivalPlaylistCard(playlist: playlist, collection: collection)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("festival.playlist." + playlist.id)
+                                } else {
+                                    FestivalPlaylistCard(playlist: playlist, collection: nil)
+                                        .accessibilityIdentifier("festival.playlist." + playlist.id)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("festival.playlist." + playlist.id)
                             }
                         }
                         .padding(.horizontal, 17)
+                    }
+                    .task {
+                        for playlist in playlists { festivals.resolvePlaylist(playlist) }
                     }
                 }
             }
@@ -2581,17 +2681,21 @@ private struct FestivalMusicSection: View {
     }
 }
 
-/// A playlist's cover with its title and line under it,
-/// as the song cards are (Jack 2026-12-30; the card form
-/// is FestivalSongCard's).
+/// A real playlist's cover with its title and line under
+/// it, as the song cards are; until the catalog playlist
+/// resolves, the published cover and title stand in, a
+/// spinner over it, and no catalog answering says so
+/// (Jack 2026-12-30: a real playlist, not a fake one).
 private struct FestivalPlaylistCard: View {
     let playlist: AlohaFestivalFeed.Playlist
+    let collection: MusicCollection?
     @State private var festivals = AlohaFestivals.shared
     private let side: CGFloat = 148
 
     var body: some View {
+        let missing = festivals.missingPlaylists.contains(playlist.id)
         VStack(alignment: .leading, spacing: 0) {
-            CachedCoverImage(url: playlist.cover.flatMap(URL.init(string:))) { image in
+            CachedCoverImage(url: (collection?.artworkURLString ?? playlist.cover).flatMap(URL.init(string:))) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 ThemeCanvas(palette: (festivals.current?.style.theme ?? .classic).palette, dark: true,
@@ -2601,49 +2705,38 @@ private struct FestivalPlaylistCard: View {
             .frame(width: side, height: side)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+            .overlay {
+                if collection == nil && !missing {
+                    ProgressView().padding(10).glassSurface(.regular, in: Circle())
+                }
+            }
             VStack(alignment: .leading, spacing: 1) {
-                Text(playlist.title.text).font(.subheadline).lineLimit(1)
-                Text(playlist.subtitle?.text ?? L.string("Holiday Playlists"))
+                Text(collection?.title ?? playlist.title.text).font(.subheadline).lineLimit(1)
+                Text(line(missing: missing))
                     .font(.caption).foregroundStyle(.white.opacity(0.56)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 6)
         }
         .frame(width: side)
+        .opacity(missing ? 0.55 : 1)
     }
-}
 
-/// One holiday playlist opened: its songs as a row of
-/// covers with Play All, over the holiday's background
-/// (the music section's form, FestivalViews.swift:
-/// 379-430).
-private struct FestivalPlaylistPage: View {
-    let festival: AlohaFestivalFeed.Festival
-    let playlist: AlohaFestivalFeed.Playlist
-    @ObservedObject var viewModel: AlohaViewModel
-    @State private var festivals = AlohaFestivals.shared
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                FestivalBanner(festival: festival, large: true)
-                    .padding(.horizontal, 17)
-                FestivalMusicSection(title: playlist.title.text, songs: playlist.songs) { index in
-                    festivals.playSongs(playlist.songs, from: index,
-                                        queueId: "festival." + festival.id + "." + playlist.id,
-                                        queueTitle: playlist.title.text, on: viewModel.player)
-                }
-            }
-            .padding(.top, 16)
-            .padding(.bottom, 28)
+    /// The real playlist's line: its creator, its song
+    /// count, its platform — as the collection page's
+    /// details line reads (MusicCollectionView).
+    private func line(missing: Bool) -> String {
+        if missing { return L.string("Not found in music sources") }
+        guard let collection else {
+            return playlist.subtitle?.text ?? L.string("Holiday Playlists")
         }
-        .background { FestivalBackground(festival: festival, scrollY: 0, heroHeight: 0, playing: false) }
-        .foregroundStyle(Color(festival: festival.colors?.text) ?? .white)
-        .tint(Color(festival: festival.colors?.accent))
-        .environment(\.colorScheme, .dark)
-        .alohaPlayerInset(player: viewModel.player)
-        .navigationTitle(playlist.title.text)
-        .navigationBarTitleDisplayMode(.inline)
+        var parts: [String] = []
+        if let subtitle = collection.subtitle, !subtitle.isEmpty { parts.append(subtitle) }
+        if let count = collection.trackCount {
+            parts.append(String(format: L.string("home.tracksCount"), count))
+        }
+        parts.append(L.platformName(collection.platform))
+        return parts.joined(separator: " · ")
     }
 }
 
