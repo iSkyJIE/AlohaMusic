@@ -566,16 +566,27 @@ struct AlohaResolvedColorScheme: ViewModifier {
 /// back into the page column width (the cover/column
 /// growth Jack reported 2026-12-25 came from that).
 struct AlohaDuoFullBleedHorizontal: ViewModifier {
+    /// Observed, not read once off the window: the old
+    /// body read `window.safeAreaInsets` with nothing
+    /// invalidating it, so a rotation that re-evaluated
+    /// the shelf mid-animation (insets still the old
+    /// orientation's) left the landscape rail inset as
+    /// the portrait leading margin — every horizontal
+    /// shelf shifted right and narrowed until some
+    /// unrelated state change re-ran the body, which is
+    /// the recommend page changing layout back and
+    /// forth on rotation (Jack 2026-12-31 video).
+    /// AlohaLandscapeState republishes the live window
+    /// insets after orientation settles (refreshSoon),
+    /// so the margins follow the current form.
+    @ObservedObject private var landscape = AlohaLandscapeState.shared
+
     func body(content: Content) -> some View {
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-            .max { $0.bounds.width < $1.bounds.width }
-        let leading = window?.safeAreaInsets.left ?? 0
-        let trailing = window?.safeAreaInsets.right ?? 0
         content
             .ignoresSafeArea(.container, edges: .horizontal)
-            .contentMargins(.leading, leading, for: .scrollContent)
-            .contentMargins(.trailing, trailing, for: .scrollContent)
+            .contentMargins(.leading, landscape.windowSafeLeft, for: .scrollContent)
+            .contentMargins(.trailing, landscape.windowSafeRight, for: .scrollContent)
+            .onAppear { landscape.refresh() }
     }
 }
 
