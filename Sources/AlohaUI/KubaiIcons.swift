@@ -250,6 +250,7 @@ enum KubaiSymbols {
         "internaldrive": "k-hard-drive-gray",
         "folder": "k-folder-blue",
         "folder.fill": "k-folder-blue",
+        "gift.fill": "k-gift-red",
         "folder.badge.plus": "k-folder-blue",
         "globe": "k-globe-mint",
         "icloud.fill": "k-cloud-blue",

@@ -2303,3 +2303,22 @@
 "nowplaying.instrumental.finding" = "正在尋找伴奏版…";
 "nowplaying.instrumental.none" = "找不到這首歌的伴奏版。";
 "nowplaying.instrumental.title" = "伴奏版";
+"Holidays" = "節日";
+"Holiday Themes" = "節日主題";
+"Holiday Page" = "節日頁面";
+"First Tab" = "第一個標籤";
+"Last Tab" = "最後一個標籤";
+"In More" = "在「更多」中";
+"Off" = "關";
+"New" = "新";
+"Holiday Page puts the holiday's music in a Holidays tab." = "「節日頁面」可把節日音樂放在「節日」標籤頁。";
+"For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one." = "在聖誕、新年、新春等節日期間，App 會換上節日的配色和裝飾，節日過後恢復你的主題。在下方選擇一個主題，可在下個節日前關閉目前的節日主題。";
+"Turn Holidays off to hide all of it." = "關閉「節日」可隱藏所有節日內容。";
+
+"Holiday Playlists" = "節日歌單";
+"Holiday Music" = "節日音樂";
+
+"Hide Holiday Row" = "隱藏節日行";
+
+"Not found in music sources" = "音樂源裡沒找到";
+

@@ -451,10 +451,24 @@ final class AlohaPluginSongRegistry: @unchecked Sendable {
     static let shared = AlohaPluginSongRegistry()
     private let lock = NSLock()
     private var songs: [String: AlohaPluginSong] = [:]
+    private var order: [String] = []
 
     func remember(_ songs: [AlohaPluginSong]) {
         lock.lock(); defer { lock.unlock() }
-        for song in songs { self.songs[song.provider + "\u{1}" + song.id] = song }
+        for song in songs {
+            let key = song.provider + "\u{1}" + song.id
+            if self.songs[key] == nil { order.append(key) }
+            self.songs[key] = song
+        }
+        // batchMZ (Jack 2026-12-30 03:49 HST: 运行一会
+        // 闪退): this registry only ever grew -- every
+        // song every shelf/search/detail showed stayed
+        // for the process life. Cap it FIFO; the queue
+        // only needs recently shown songs, and a miss
+        // falls back to the channel resolver.
+        while order.count > 3000 {
+            self.songs.removeValue(forKey: order.removeFirst())
+        }
     }
 
     func song(provider: String, id: String) -> AlohaPluginSong? {
@@ -9653,7 +9667,12 @@ actor AlohaYingxiaPainter {
         if let result {
             cache[key] = result
             order.append(key)
-            if order.count > 12 { cache.removeValue(forKey: order.removeFirst()) }
+            // batchMZ: each paint holds a 1600px
+            // decoded bitmap (~10 MB); twelve retained
+            // ~120 MB before any page held its own.
+            // Six still covers back-and-forth detail
+            // navigation.
+            if order.count > 6 { cache.removeValue(forKey: order.removeFirst()) }
         }
         return result
     }
@@ -10431,7 +10450,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
-                        onReady: { motionReady = true },
+                        onReady: {
+                            // batchMZ: level-triggered
+                            // onReady; same-value @State
+                            // assignment looped page
+                            // updates forever (see
+                            // AlohaMotionCover).
+                            if !motionReady { motionReady = true }
+                        },
                         onAspect: { aspect in
                             if motionAspect == nil
                                 || abs((motionAspect ?? 0) - aspect) > 0.01 {
@@ -12102,35 +12128,63 @@ private struct AlohaPluginSongListPage: View {
     /// Apple namesake falls back to that song's
     /// album motion cover (store side).
     private var motionQuery: AlohaDetailMotionQuery? {
+        // Every kind carries the page's songs
+        // (batchMY, Jack 2026-12-30 02:38 HST:
+        // YouTube 插件歌手/专辑/歌单页动态封面
+        // 不显示，设置开关写的就是三页统一):
+        // a YouTube artist channel name or
+        // playlist title rarely equals an
+        // Apple namesake exactly, so the
+        // store falls back to matching the
+        // page's songs -- first song first,
+        // then the next four, so one unmatched
+        // title cannot leave the page still.
+        // The artist query used to carry no
+        // song at all, which is why YouTube
+        // artist pages never got the cover
+        // the other pages have.
+        func track(_ song: AlohaPluginSong,
+                   albumName: String?) -> PlaylistTrack {
+            PlaylistTrack(
+                videoId: "motion-cover",
+                title: song.title,
+                artist: song.artists.isEmpty
+                    ? subtitle : song.artists,
+                durationSeconds: song.duration > 0
+                    ? song.duration : nil,
+                coverURLString: nil, source: nil,
+                album: albumName)
+        }
+        func fallbacks(albumName: String?) -> [PlaylistTrack] {
+            songs.dropFirst().prefix(4).map {
+                track($0, albumName: albumName
+                    ?? ($0.album.isEmpty ? nil : $0.album))
+            }
+        }
         if album != nil {
             guard let first = songs.first else { return nil }
             return AlohaDetailMotionQuery(
                 kind: .album, title: title,
-                track: PlaylistTrack(
-                    videoId: "motion-cover",
-                    title: first.title,
-                    artist: first.artists.isEmpty
-                        ? subtitle : first.artists,
-                    durationSeconds: first.duration > 0
-                        ? first.duration : nil,
-                    coverURLString: nil, source: nil, album: title))
+                track: track(first, albumName: title),
+                fallbackTracks: fallbacks(albumName: title))
         }
         if playlist != nil {
             guard let first = songs.first else { return nil }
             return AlohaDetailMotionQuery(
                 kind: .playlist, title: title,
-                track: PlaylistTrack(
-                    videoId: "motion-cover",
-                    title: first.title,
-                    artist: first.artists,
-                    durationSeconds: first.duration > 0
-                        ? first.duration : nil,
-                    coverURLString: nil, source: nil,
-                    album: first.album.isEmpty
-                        ? nil : first.album))
+                track: track(first, albumName: first.album.isEmpty
+                    ? nil : first.album),
+                fallbackTracks: fallbacks(albumName: nil))
         }
         if artist != nil {
-            return AlohaDetailMotionQuery(kind: .artist, title: title)
+            guard let first = songs.first else {
+                return AlohaDetailMotionQuery(kind: .artist, title: title)
+            }
+            return AlohaDetailMotionQuery(
+                kind: .artist, title: title,
+                track: track(first, albumName: first.album.isEmpty
+                    ? nil : first.album),
+                fallbackTracks: fallbacks(albumName: nil))
         }
         // Plain song shelves （新歌速递/为你推荐， Jack
         // 2026-12-27): same cover framework as
@@ -12142,15 +12196,9 @@ private struct AlohaPluginSongListPage: View {
         guard let first = songs.first else { return nil }
         return AlohaDetailMotionQuery(
             kind: .playlist, title: title,
-            track: PlaylistTrack(
-                videoId: "motion-cover",
-                title: first.title,
-                artist: first.artists,
-                durationSeconds: first.duration > 0
-                    ? first.duration : nil,
-                coverURLString: nil, source: nil,
-                album: first.album.isEmpty
-                    ? nil : first.album))
+            track: track(first, albumName: first.album.isEmpty
+                ? nil : first.album),
+            fallbackTracks: fallbacks(albumName: nil))
     }
 
     /// PlaylistDetailHero phoneHero (:287-388): artwork

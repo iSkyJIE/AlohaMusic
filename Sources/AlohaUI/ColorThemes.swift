@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 // MARK: - Colour themes (Yingxia `App/ColorThemes.swift`, GPL-3.0, adapted)
 //
@@ -44,8 +45,9 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     // Holidays: mixed themes with decorations of their own (FestivalOrnaments), worn by themselves while the holiday
     // lasts in Yingxia (Festivals), and there to pick any time (App/ColorThemes.swift:24-26).
     // Aloha ports the palettes and the background ornaments (Jack 2026-12-24: the Christmas
-    // theme in Yingxia has snowflakes over the background, ours had none); the auto-wear
-    // system and the launch celebration fall are not ported.
+    // theme in Yingxia has snowflakes over the background, ours had none), and since
+    // 2026-12-30 the auto-wear system and the launch celebration fall too
+    // (`AlohaFestivals`, end of this file).
     case christmas = "Christmas", newYear = "NewYear", springFestival = "SpringFestival"
     case custom = "Custom"
 
@@ -104,7 +106,7 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
 
 /// A holiday theme's ornament style (Yingxia `FestivalFeed.Style`,
 /// Sources/TVCore/FestivalFeed.swift:66-67; raw values verbatim, they seed the scatter).
-enum FestivalStyle: String, Sendable {
+enum FestivalStyle: String, CaseIterable, Sendable {
     case christmas, newYear, springFestival
 
     /// The theme wearing this style (Yingxia `ColorTheme.init(_:)`, App/ColorThemes.swift:81-88).
@@ -434,9 +436,13 @@ struct ThemeRGB: Equatable, Sendable {
 // MARK: - The theme in use, read from PluginSettings
 
 extension PluginSettings {
-    /// The theme in use; an unknown stored raw value falls back
-    /// to Classic, the original look.
-    var theme: ColorTheme { ColorTheme(rawValue: colorTheme) ?? .classic }
+    /// The theme the viewer picked; an unknown stored raw
+    /// value falls back to Classic, the original look.
+    var chosenTheme: ColorTheme { ColorTheme(rawValue: colorTheme) ?? .classic }
+    /// The theme in use: a holiday's while the app wears one,
+    /// else the viewer's own (Yingxia `ColorThemes.current`,
+    /// App/ColorThemes.swift:407).
+    var theme: ColorTheme { AlohaFestivals.shared.wornTheme ?? chosenTheme }
     /// Custom's colours by element, as picked; the rest are
     /// Violet's (via `CustomThemeElement.fallback`).
     var customThemeElements: [CustomThemeElement: ThemeRGB] {
@@ -671,6 +677,7 @@ extension PluginSettingsStore {
     /// in use.
     func setCustomThemeColor(_ element: CustomThemeElement, to color: ThemeRGB) {
         guard settings.customThemeColors[element.rawValue] != color.saved || settings.colorTheme != ColorTheme.custom.rawValue else { return }
+        AlohaFestivals.shared.declineCurrent()
         settings.customThemeColors[element.rawValue] = color.saved
         settings.colorTheme = ColorTheme.custom.rawValue
     }
@@ -678,12 +685,14 @@ extension PluginSettingsStore {
     /// Starts Custom again from `theme`'s colours as they look in
     /// light or dark mode, and makes it the theme in use.
     func startCustomTheme(from theme: ColorTheme, dark: Bool) {
+        AlohaFestivals.shared.declineCurrent()
         let elements = theme.palette.customElements(dark: dark)
         settings.customThemeColors = Dictionary(uniqueKeysWithValues: elements.map { ($0.key.rawValue, $0.value.saved) })
         settings.colorTheme = ColorTheme.custom.rawValue
     }
 
     func chooseColorTheme(_ theme: ColorTheme) {
+        AlohaFestivals.shared.declineCurrent()
         guard theme.rawValue != settings.colorTheme else { return }
         settings.colorTheme = theme.rawValue
     }
@@ -698,6 +707,7 @@ struct ColorThemeSettingsView: View {
     var body: some View {
         Form {
             Group {
+                HolidayThemesGroup()
                 Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: ColorThemeTile.width), spacing: 12, alignment: .top)], spacing: 18) {
                         ForEach(ColorTheme.choices) { theme in
@@ -775,8 +785,8 @@ struct ThemeCanvas: View {
     /// the canvas with `FestivalOrnaments` overlaid when the theme has a festival). Nil — the
     /// picker swatches, which Yingxia draws plain (`ColorThemeSwatch`, App/ColorThemes.swift:644) —
     /// draws the canvas alone. In Yingxia a feed can turn a worn holiday's ornaments off
-    /// (`Festivals.drawsOrnaments`, App/Festivals.swift:117-120); Aloha has no festival feed and
-    /// the theme is the one the user picked, which Yingxia always draws (`guard ... else { return true }`).
+    /// (`Festivals.drawsOrnaments`, App/Festivals.swift:117-120): a holiday theme the viewer
+    /// picked always draws; a worn holiday's as its feed says.
     var festival: FestivalStyle? = nil
     var body: some View {
         Group {
@@ -787,7 +797,7 @@ struct ThemeCanvas: View {
             }
         }
         .overlay {
-            if let festival {
+            if let festival, AlohaFestivals.shared.drawsOrnaments(festival.theme) {
                 FestivalOrnaments(style: festival, dark: dark)
             }
         }
@@ -1417,5 +1427,1396 @@ private struct ColorThemeTile: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: - Holidays (Yingxia `Festivals`, App/Festivals.swift; `FestivalFeed`, Sources/TVCore/FestivalFeed.swift)
+//
+// The holidays Aloha itself publishes on GitHub
+// (`festival.json` in its own repository,
+// TheSkyAloha/Aloha-festival, main branch — Jack edits
+// that one file on GitHub to publish, apart from the
+// code's dev/main; Jack 2026-12-30:
+// the page is ours, music only, not Yingxia's website feed
+// with its films and branding). The form is Yingxia's
+// (FestivalFeed.swift:86-160): while one lasts the app wears
+// its colour theme and decorations (unless Holiday Themes is
+// off), snow or confetti falls over the home page once a
+// launch (App/Festivals.swift:4-7), and its own Holidays
+// tab (in More unless Holiday Page puts it elsewhere)
+// opens its page (FestivalViews.swift:
+// 80-101, 165-291) — banner, greeting, background and
+// colours from the published file, then its songs. Films,
+// live channels, subscriptions and the Holidays tab /
+// Holiday Page placement are not ported: Aloha is music
+// only, the row on the music page is the page's place.
+// State lives in UserDefaults under `aloha.` keys, like the
+// theme choice; the feed is cached with its validator and
+// re-asked at most every quarter hour (FeedCache,
+// App/Festivals.swift:316-421), so a holiday starts and ends
+// on time from the saved copy without the network.
+
+/// The published holidays, the fields the wear reads
+/// (Yingxia `FestivalFeed.Festival` / `AppTheme`,
+/// FestivalFeed.swift:86-160, lenient per entry :326-335).
+struct AlohaFestivalFeed: Codable, Equatable, Sendable {
+    struct AppTheme: Codable, Equatable, Sendable {
+        var platforms: [String]?
+        var ornaments: Bool?
+        var snowfall: Bool?
+        /// Whether iOS wears it by default, or nil when the
+        /// feed leaves that to the app (FestivalFeed.swift:154).
+        var wornOnIOS: Bool? { platforms.map { $0.contains("ios") } }
+    }
+    /// A greeting in the interface language, or one text
+    /// for all (Yingxia `LocalizedText`,
+    /// Sources/TVCore/ReleaseFeed.swift:167-184: a plain
+    /// string, or texts by language).
+    struct Text: Codable, Equatable, Sendable {
+        var values: [String: String]
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let text = try? container.decode(String.self) { values = ["en": text] }
+            else { values = try container.decode([String: String].self) }
+        }
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(values)
+        }
+        /// The text in the interface language, else English,
+        /// else whatever was published.
+        var text: String {
+            values[AppLanguage.resolvedLanguage()] ?? values["en"] ?? values.values.first ?? ""
+        }
+    }
+    /// The page's colours as `#RRGGBB` (Yingxia
+    /// `FestivalFeed.Colors`, FestivalFeed.swift:214-243).
+    struct Colors: Codable, Equatable, Sendable {
+        var accent: String?
+        var background: String?
+        var text: String?
+        var secondaryText: String?
+        /// The greeting's text colour and its glow
+        /// (FestivalFeed.swift:225-228).
+        var title: String?
+        var titleGlow: String?
+    }
+    /// A looping clip and its still (Yingxia
+    /// `FestivalFeed.Media`, FestivalFeed.swift:187-212).
+    struct Media: Codable, Equatable, Sendable {
+        var video: String?
+        var poster: String?
+        var width: Int?
+        var height: Int?
+        var aspect: Double? {
+            guard let width, let height, width > 0, height > 0 else { return nil }
+            return Double(width) / Double(height)
+        }
+    }
+    /// The page's own look (Yingxia `FestivalFeed.Scene`,
+    /// FestivalFeed.swift:163-185): a clip or picture behind
+    /// the whole page, ornaments over its top, its weather.
+    struct Scene: Codable, Equatable, Sendable {
+        var background: Media?
+        var backgroundPortrait: Media?
+        var overlay: Media?
+        var overlayPortrait: Media?
+        var weather: String?
+        func background(upright: Bool) -> Media? { upright ? backgroundPortrait ?? background : background }
+        func overlay(upright: Bool) -> Media? { upright ? overlayPortrait ?? overlay : overlay }
+    }
+    /// A clip at the top of the page (Yingxia
+    /// `FestivalFeed.Hero`, FestivalFeed.swift:153-170).
+    /// A hero is a clip only — Yingxia has no poster big
+    /// picture here (its 2027 new year feed publishes no
+    /// heroes at all). The holiday's big picture is the
+    /// scene's overlay, transparent around the artwork,
+    /// over the scene's background behind the whole page
+    /// (FestivalFeed.swift:172-195; Jack 2026-12-30
+    /// 19:45 HST: the greeting has a big picture above
+    /// it, not a full-background big picture — batchNG
+    /// had invented a hero poster and filled the hero
+    /// with one tall photo, which is removed).
+    struct Hero: Codable, Equatable, Sendable, Identifiable {
+        var id: String
+        var video: String?
+        var portraitVideo: String?
+        var title: Text?
+        var subtitle: Text?
+        func video(upright: Bool) -> String? { upright ? portraitVideo ?? video : video }
+    }
+    /// The greeting as artwork (Yingxia
+    /// `FestivalFeed.TitleImage`, FestivalFeed.swift:214-243
+    /// in the Colors block's numbering; the struct itself
+    /// follows Media).
+    struct TitleImage: Codable, Equatable, Sendable {
+        var url: Text
+        var width: Int?
+        var height: Int?
+        var aspect: Double? {
+            guard let width, let height, width > 0, height > 0 else { return nil }
+            return Double(width) / Double(height)
+        }
+    }
+    /// A playlist for the holiday: a real catalog playlist,
+    /// not a published list of song names (Jack 2026-12-30
+    /// 19:41 HST: the songs-only form was a fake playlist
+    /// opening an invented page). Published either as the
+    /// playlist itself — `platform` ("qq" / "netease") and
+    /// its `collectionID` in that catalog — or as a `query`
+    /// the page resolves to the catalogs' best-matching
+    /// real playlist when it opens; either way tapping the
+    /// card opens Aloha's own playlist page
+    /// (`MusicCollectionView`), the same framework every
+    /// other playlist opens in, with its real cover, songs
+    /// and count fetched from the catalog. `title` /
+    /// `subtitle` / `cover` are what the card shows until
+    /// the real playlist lands (and for a published
+    /// platform + id, whose page fetches the rest).
+    /// `songs` is the old form, read only so an old file
+    /// still opens a real playlist by its title.
+    struct Playlist: Codable, Equatable, Sendable, Identifiable {
+        var id: String
+        var title: Text
+        var subtitle: Text?
+        var cover: String?
+        var platform: String?
+        var collectionID: String?
+        var query: String?
+        var songs: [Song]?
+
+        /// The published playlist itself, when the file
+        /// names its catalog and id.
+        var publishedCollection: MusicCollection? {
+            guard let platform, let collectionID, !collectionID.isEmpty,
+                  let catalog = MusicPlatform(rawValue: platform),
+                  catalog == .qq || catalog == .netease else { return nil }
+            return MusicCollection(kind: .playlist, platform: catalog,
+                                   collectionID: collectionID, title: title.text,
+                                   subtitle: subtitle?.text, artworkURLString: cover)
+        }
+        /// What to ask the catalogs for when the file does
+        /// not name the playlist itself.
+        var searchQuery: String { query ?? title.text }
+    }
+    /// A song for the holiday, matched by title and artist
+    /// as an imported playlist's songs are (Yingxia
+    /// `FestivalFeed.Song`, FestivalFeed.swift:292-309).
+    struct Song: Codable, Equatable, Sendable, Identifiable {
+        var title: String
+        var artists: [String]
+        var album: String?
+        /// Shown until the song is found; the catalog's
+        /// cover after that.
+        var cover: String?
+        var id: String { ([title] + artists).joined(separator: "|") }
+        var importSong: MusicImportSong { MusicImportSong(title: title, artists: artists, album: album) }
+    }
+    struct Festival: Codable, Equatable, Sendable, Identifiable {
+        var id: String
+        var style: FestivalStyle
+        /// The greeting ("Happy New Year") and a line under
+        /// it (FestivalFeed.swift:95-97).
+        var title: Text?
+        var subtitle: Text?
+        /// The page's own background picture, an https
+        /// address Jack publishes with the file (the scene
+        /// background's still, FestivalFeed.swift:103-105,
+        /// 187-212); without it the style's ornaments over
+        /// the theme canvas.
+        var background: String?
+        /// Big pictures or clips at the top of the page,
+        /// one after another (FestivalFeed.swift:99-101).
+        var heroes: [Hero]?
+        /// The page's own look (FestivalFeed.swift:102-105).
+        var scene: Scene?
+        /// The greeting as artwork (FestivalFeed.swift:106-108).
+        var titleImage: TitleImage?
+        var colors: Colors?
+        var appTheme: AppTheme?
+        /// Songs for the holiday (FestivalFeed.swift:114-115).
+        var music: [Song]?
+        /// Playlists for the holiday (Jack 2026-12-30).
+        var playlists: [Playlist]?
+        /// The page has its own background, so the style's
+        /// drawn scene stays away (App/FestivalScene.swift:
+        /// 25-28).
+        var hasOwnBackground: Bool { scene?.background != nil || background != nil }
+        var start: String?
+        var end: String?
+        var greeting: String { title?.text ?? style.theme.title }
+        /// Shown from `start` until `end`; a holiday without
+        /// an end never shows (FestivalFeed.swift:309-312,
+        /// FeedAudience.applies :354-367; Aloha is iOS and
+        /// direct, so platform/channel/version aims for other
+        /// builds are not read).
+        func isOn(at now: Date) -> Bool {
+            guard let end, let endDate = Self.date(end), now < endDate else { return false }
+            if let start { guard let startDate = Self.date(start), now >= startDate else { return false } }
+            return true
+        }
+        /// ISO 8601 times or dates (FestivalFeed.swift:349).
+        static func date(_ text: String) -> Date? {
+            let formatter = ISO8601DateFormatter()
+            if let date = formatter.date(from: text) { return date }
+            formatter.formatOptions = [.withFullDate]
+            return formatter.date(from: text)
+        }
+    }
+    var festivals: [Festival]
+    init(festivals: [Festival] = []) { self.festivals = festivals }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        festivals = try values.decode([Lenient<Festival>].self, forKey: .festivals).compactMap(\.value)
+    }
+    private struct Lenient<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+    }
+    /// The holiday on now: the first in the feed's order.
+    func current(at now: Date = Date()) -> Festival? { festivals.first { $0.isOn(at: now) } }
+}
+
+extension FestivalStyle: Codable {}
+
+/// The holiday on now and whether the app wears it
+/// (Yingxia `Festivals`, App/Festivals.swift:8-48, 108-121,
+/// 262-301; `ColorThemes.wear/choose/allowHoliday`,
+/// App/ColorThemes.swift:481-512).
+/// Not `@MainActor` as Yingxia's is: `PluginSettings.theme`
+/// reads the worn theme from nonisolated contexts all over
+/// Aloha. Writes happen on the main actor (the switches,
+/// `check`); reads are the worn theme and switches.
+@Observable final class AlohaFestivals: @unchecked Sendable {
+    static let shared = AlohaFestivals()
+    private static let address = URL(string: "https://raw.githubusercontent.com/TheSkyAloha/Aloha-festival/main/festival.json")!
+
+    /// The holiday on now; nil with Holidays switched off.
+    private(set) var current: AlohaFestivalFeed.Festival?
+    /// Settings › Color Theme › Holidays: off, there is no
+    /// holiday anywhere in the app.
+    var enabled: Bool {
+        didSet {
+            guard enabled != oldValue else { return }
+            defaults.set(enabled, forKey: Keys.enabled)
+            refresh()
+        }
+    }
+    /// Settings › Color Theme › Holiday Themes: whether the
+    /// app wears a holiday's look while it lasts. The
+    /// viewer's own choice once they make one; until then
+    /// the holiday's `appTheme.platforms`, or on (iOS).
+    var dressesUp: Bool {
+        get { savedDressesUp ?? current?.appTheme?.wornOnIOS ?? true }
+        set {
+            savedDressesUp = newValue
+            defaults.set(newValue, forKey: Keys.dressesUp)
+            // Switched back on, it means this holiday too,
+            // even after a theme was picked over it.
+            if newValue { defaults.removeObject(forKey: Keys.declined) }
+            refresh()
+        }
+    }
+    private var savedDressesUp: Bool?
+    /// Settings › Color Theme › Holiday Page: where the
+    /// holiday's page goes while it lasts (Yingxia
+    /// `placement`, App/Festivals.swift:41-50). Aloha has
+    /// no Watch Now, so that place is not offered — the
+    /// page is its own tab, in More by default, or nowhere
+    /// (Jack 2026-12-30: not a row on the music page).
+    var placement: FestivalPlacement {
+        get { chosenPlacement ?? .more }
+        set {
+            chosenPlacement = newValue
+            defaults.set(newValue.rawValue, forKey: Keys.placement)
+        }
+    }
+    private var chosenPlacement: FestivalPlacement?
+    /// The last holiday whose page was opened
+    /// (App/Festivals.swift:20-21,132-136).
+    private var opened: String?
+    /// The holiday whose theme the viewer took off by
+    /// picking one of their own; stays off until the next.
+    private var declined: String?
+    /// The holidays that have already celebrated since launch.
+    private var celebrated: Set<String> = []
+    /// Songs found in the catalogs, by the published song's
+    /// id; the ones not found; the one being looked for
+    /// (App/Festivals.swift:54-61).
+    private(set) var foundSongs: [String: PlaylistTrack] = [:]
+    private(set) var missingSongs: Set<String> = []
+    private(set) var findingSong: String?
+    /// Holiday playlists resolved to real catalog
+    /// playlists, by the published entry's id; the ones
+    /// being looked for; the ones no catalog answered
+    /// (Jack 2026-12-30: real playlists, own framework).
+    private(set) var resolvedPlaylists: [String: MusicCollection] = [:]
+    private(set) var resolvingPlaylists: Set<String> = []
+    private(set) var missingPlaylists: Set<String> = []
+    private var playing: Task<Void, Never>?
+    private let matcher = MusicPlaylistMatcher()
+    private var feed: AlohaFestivalFeed
+    private var checking = false
+    private var lastChecked: Date?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        feed = defaults.data(forKey: Keys.feed)
+            .flatMap { try? JSONDecoder().decode(AlohaFestivalFeed.self, from: $0) } ?? AlohaFestivalFeed()
+        savedDressesUp = defaults.object(forKey: Keys.dressesUp) as? Bool
+        declined = defaults.string(forKey: Keys.declined)
+        chosenPlacement = defaults.string(forKey: Keys.placement)
+            .flatMap(FestivalPlacement.init(rawValue:))
+        opened = defaults.string(forKey: Keys.opened)
+        enabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
+        lastChecked = defaults.object(forKey: Keys.lastChecked) as? Date
+        refresh()
+    }
+
+    /// The holiday theme worn over the viewer's own now.
+    var wornTheme: ColorTheme? {
+        guard dressesUp, let current, declined != current.id else { return nil }
+        return current.style.theme
+    }
+    /// Whether `theme`'s ornaments go over page backgrounds:
+    /// always for a holiday theme the viewer picked, as the
+    /// feed says while the app wears the holiday's
+    /// (App/Festivals.swift:117-120).
+    func drawsOrnaments(_ theme: ColorTheme) -> Bool {
+        guard wornTheme == theme, let current else { return true }
+        return current.appTheme?.ornaments != false
+    }
+    /// Picking a theme while a holiday's is on means wanting
+    /// that one: the holiday's comes off until the next
+    /// (App/ColorThemes.swift:501-507).
+    func declineCurrent() {
+        guard wornTheme != nil, let current else { return }
+        declined = current.id
+        defaults.set(current.id, forKey: Keys.declined)
+    }
+    /// Whether the home page should celebrate the holiday
+    /// now: once a launch (App/Festivals.swift:275-281).
+    func celebrates(_ festival: AlohaFestivalFeed.Festival) -> Bool {
+        guard dressesUp, festival.appTheme?.snowfall != false, !celebrated.contains(festival.id) else { return false }
+        celebrated.insert(festival.id)
+        return true
+    }
+    /// Where the Holidays tab is now: nowhere outside a
+    /// holiday, or when Holiday Page puts it nowhere
+    /// (Yingxia `tab`, App/Festivals.swift:122-125).
+    var tab: FestivalPlacement? {
+        current == nil || placement == .off ? nil : placement
+    }
+    /// Whether the holiday's page hasn't been opened yet,
+    /// for the badge on More (App/Festivals.swift:126-127).
+    var isNew: Bool { current != nil && current?.id != opened }
+    func markOpened(_ festival: AlohaFestivalFeed.Festival) {
+        guard opened != festival.id else { return }
+        opened = festival.id
+        defaults.set(festival.id, forKey: Keys.opened)
+    }
+    /// Resolves one published holiday playlist to the real
+    /// catalog playlist it names or best matches, so its
+    /// card shows the real cover and count and tapping it
+    /// opens Aloha's own playlist page. The catalogs are
+    /// asked the way search asks them (MusicSearchView:
+    /// qq + netease playlist search, `MusicCollections
+    /// .rank`); a published platform + id needs no asking.
+    @MainActor func resolvePlaylist(_ playlist: AlohaFestivalFeed.Playlist) {
+        if let published = playlist.publishedCollection {
+            if resolvedPlaylists[playlist.id] != published {
+                resolvedPlaylists[playlist.id] = published
+            }
+            return
+        }
+        guard resolvedPlaylists[playlist.id] == nil,
+              !resolvingPlaylists.contains(playlist.id),
+              !missingPlaylists.contains(playlist.id) else { return }
+        resolvingPlaylists.insert(playlist.id)
+        let query = playlist.searchQuery
+        Task { @MainActor in
+            var found: [MusicCollection] = []
+            await withTaskGroup(of: [MusicCollection].self) { group in
+                for id in ["qq", "netease"] {
+                    group.addTask { @MainActor in
+                        (try? await AlohaChannelPlugin.searchCollections(
+                            id, query: query, kind: .playlist)) ?? []
+                    }
+                }
+                for await items in group { found += items }
+            }
+            resolvingPlaylists.remove(playlist.id)
+            if let best = MusicCollections.rank(found, query: query).first {
+                resolvedPlaylists[playlist.id] = best
+            } else {
+                missingPlaylists.insert(playlist.id)
+            }
+        }
+    }
+    /// Plays the holiday's songs from `start`: each is
+    /// looked for in the catalogs as it comes up, the first
+    /// found starts, the rest join the queue
+    /// (App/Festivals.swift:224-255; Aloha's queue append is
+    /// `enqueue(tracks:)`).
+    @MainActor func playSongs(_ list: [AlohaFestivalFeed.Song], from start: Int,
+                              festival: AlohaFestivalFeed.Festival, on player: PlayerViewModel) {
+        playSongs(list, from: start, queueId: "festival." + festival.id,
+                  queueTitle: festival.greeting, on: player)
+    }
+    /// The same, for a holiday playlist's own queue.
+    @MainActor func playSongs(_ list: [AlohaFestivalFeed.Song], from start: Int,
+                              queueId: String, queueTitle: String, on player: PlayerViewModel) {
+        playing?.cancel()
+        playing = Task { @MainActor in
+            var first: PlaylistTrack?
+            for song in list[start...] {
+                let found = await track(for: song)
+                if Task.isCancelled { return }
+                guard let track = found else { continue }
+                if let first {
+                    guard player.queue?.tracks.contains(first) == true else { return }
+                    player.enqueue(tracks: [track])
+                } else {
+                    player.play(playlist: SavedPlaylist(
+                        playlistId: queueId, title: queueTitle,
+                        sourceInput: "", isComplete: true, tracks: [track],
+                        source: track.source), at: 0)
+                    first = track
+                }
+            }
+        }
+    }
+    @MainActor private func track(for song: AlohaFestivalFeed.Song) async -> PlaylistTrack? {
+        if let track = foundSongs[song.id] { return track }
+        guard !missingSongs.contains(song.id) else { return nil }
+        findingSong = song.id
+        let match = await matcher.match(song.importSong)
+        if findingSong == song.id { findingSong = nil }
+        guard let track = match.track, match.state == .matched || match.state == .unsure else {
+            missingSongs.insert(song.id)
+            return nil
+        }
+        foundSongs[song.id] = track
+        return track
+    }
+    /// Asks whether the feed changed at most every quarter
+    /// hour. Between checks the saved copy decides
+    /// (App/Festivals.swift:262-268, FeedCache :316-421).
+    @MainActor func check() async {
+        if let lastChecked, Date().timeIntervalSince(lastChecked) < 15 * 60 { refresh(); return }
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
+        do {
+            var request = URLRequest(url: Self.address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            if defaults.data(forKey: Keys.feed) != nil {
+                if let etag = defaults.string(forKey: Keys.etag) { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+                if let modified = defaults.string(forKey: Keys.lastModified) { request.setValue(modified, forHTTPHeaderField: "If-Modified-Since") }
+            }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = response as? HTTPURLResponse
+            if http?.statusCode != 304 {
+                if let http, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+                let fetched = try JSONDecoder().decode(AlohaFestivalFeed.self, from: data)
+                if fetched != feed { feed = fetched }
+                defaults.set(data, forKey: Keys.feed)
+                defaults.set(http?.value(forHTTPHeaderField: "ETag"), forKey: Keys.etag)
+                defaults.set(http?.value(forHTTPHeaderField: "Last-Modified"), forKey: Keys.lastModified)
+            }
+            lastChecked = Date()
+            defaults.set(lastChecked, forKey: Keys.lastChecked)
+        } catch {
+            // The saved copy decides until the next check.
+        }
+        refresh()
+    }
+    private func refresh() {
+        let next = enabled ? feed.current() : nil
+        if next != current { current = next }
+    }
+    private enum Keys {
+        static let enabled = "aloha.festivals.enabled"
+        static let dressesUp = "aloha.festivals.dressUp"
+        static let declined = "aloha.colorTheme.declinedFestival"
+        static let feed = "aloha.festivals.feed"
+        static let etag = "aloha.festivals.etag"
+        static let lastModified = "aloha.festivals.lastModified"
+        static let lastChecked = "aloha.festivals.lastChecked"
+        static let placement = "aloha.festivals.placement"
+        static let opened = "aloha.festivals.opened"
+    }
+}
+
+/// Settings › Color Theme › Holiday Page: a tab of its
+/// own, first or last; in More; or nowhere (Yingxia
+/// `FestivalPlacement`, App/Festivals.swift:389-422,
+/// without On Watch Now — Aloha has no Watch Now and the
+/// page is not a row on the music page, Jack 2026-12-30).
+enum FestivalPlacement: String, CaseIterable, Identifiable {
+    case first, last, more, off
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .first: L.string("First Tab")
+        case .last: L.string("Last Tab")
+        case .more: L.string("In More")
+        case .off: L.string("Off")
+        }
+    }
+}
+
+/// Settings › Color Theme › Holidays / Holiday Themes /
+/// Holiday Page (Yingxia `HolidayThemesGroup`,
+/// App/FestivalViews.swift:529-570, iOS branch).
+struct HolidayThemesGroup: View {
+    @State private var festivals = AlohaFestivals.shared
+    var body: some View {
+        Section {
+            Toggle(isOn: $festivals.enabled) {
+                SettingsFormLabel(symbol: "gift.fill", tint: Color(red: 0.95, green: 0.38, blue: 0.42),
+                                  title: L.string("Holidays"))
+            }
+            .accessibilityIdentifier("colorTheme.holidaysOn")
+            if festivals.enabled {
+                Toggle(isOn: $festivals.dressesUp) {
+                    SettingsFormLabel(symbol: "paintpalette.fill", tint: .purple,
+                                      title: L.string("Holiday Themes"))
+                }
+                .accessibilityIdentifier("colorTheme.holidays")
+                Picker(selection: $festivals.placement) {
+                    ForEach(FestivalPlacement.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    SettingsFormLabel(symbol: "dock.rectangle", tint: .gray,
+                                      title: L.string("Holiday Page"))
+                }
+                .accessibilityIdentifier("colorTheme.holidayPage")
+            }
+        } footer: {
+            Text(L.string("For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one.")
+                 + " " + L.string("Holiday Page puts the holiday's music in a Holidays tab.")
+                 + " " + L.string("Turn Holidays off to hide all of it."))
+        }
+    }
+}
+
+extension View {
+    /// Snow, confetti or sparks falling over the view for a
+    /// few seconds when the holiday is first seen this launch
+    /// (Yingxia `festivalCelebration`, App/FestivalDecor.swift:
+    /// 80-84, over Watch Now App/HomeView.swift:115 — Aloha's
+    /// home page).
+    func festivalCelebration() -> some View { modifier(FestivalCelebration()) }
+}
+
+private struct FestivalCelebration: ViewModifier {
+    @State private var festivals = AlohaFestivals.shared
+    @State private var startedAt: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if let startedAt, let style = festivals.current?.style, festivals.wornTheme != nil {
+                    TimelineView(.animation) { timeline in
+                        FestivalFall(style: style, time: timeline.date.timeIntervalSince(startedAt), outlined: scheme == .light)
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                    .task {
+                        try? await Task.sleep(for: .seconds(FestivalFall.duration))
+                        self.startedAt = nil
+                    }
+                }
+            }
+            .task {
+                await festivals.check()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await festivals.check() }
+            }
+            .task(id: festivals.current?.id) {
+                guard !reduceMotion, let festival = festivals.current, festivals.celebrates(festival) else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { startedAt = .now }
+            }
+    }
+}
+
+/// One frame of the fall (Yingxia `FestivalFall`,
+/// App/FestivalDecor.swift:118-209, verbatim; iOS piece
+/// count 70, only the style type is Aloha's).
+private struct FestivalFall: View {
+    static let duration: TimeInterval = 8
+    let style: FestivalStyle
+    let time: TimeInterval
+    let outlined: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let fade = min(1, max(0, (Self.duration - time) / 1.2))
+            guard fade > 0 else { return }
+            let colors = Self.colors(style)
+            let symbols = colors.map { color -> GraphicsContext.ResolvedImage in
+                var image = context.resolve(Image(systemName: style == .christmas ? "snowflake" : "sparkle"))
+                image.shading = .color(color)
+                return image
+            }
+            if outlined && style == .christmas { context.addFilter(.shadow(color: .black.opacity(0.28), radius: 1.2)) }
+            for piece in Self.pieces[style] ?? [] {
+                let t = time - piece.delay
+                guard t > 0 else { continue }
+                let y = -30 + t * piece.speed * (size.height + 60) / 5
+                guard y < size.height + 30 else { continue }
+                let x = piece.x * size.width + sin(t * piece.sway + piece.phase) * piece.drift
+                let color = piece.tone % colors.count
+                context.opacity = piece.alpha * fade
+                switch piece.kind {
+                case .dot:
+                    context.fill(Path(ellipseIn: CGRect(x: x - piece.size / 2, y: y - piece.size / 2, width: piece.size, height: piece.size)),
+                                 with: .color(colors[color]))
+                case .symbol:
+                    var turned = context
+                    turned.translateBy(x: x, y: y)
+                    turned.rotate(by: .radians(t * piece.spin))
+                    let side = piece.size * 2.4
+                    turned.draw(symbols[color], in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
+                case .ribbon:
+                    var turned = context
+                    turned.translateBy(x: x, y: y)
+                    turned.rotate(by: .radians(t * piece.spin))
+                    turned.scaleBy(x: max(0.15, abs(cos(t * piece.spin * 1.7 + piece.phase))), y: 1)
+                    turned.fill(Path(CGRect(x: -piece.size * 0.5, y: -piece.size, width: piece.size, height: piece.size * 2)),
+                                with: .color(colors[color]))
+                }
+            }
+        }
+    }
+
+    private static func colors(_ style: FestivalStyle) -> [Color] {
+        let decor = style.theme.palette.regions?.decorDark ?? ThemeRegions.standardDecor
+        switch style {
+        case .christmas: return [.white, Color(red: 0.88, green: 0.95, blue: 1)]
+        case .newYear: return decor
+        case .springFestival: return [decor[0], decor[1], decor[1], decor[2]]
+        }
+    }
+
+    private struct Piece {
+        enum Kind { case dot, symbol, ribbon }
+        var kind: Kind
+        var x: Double, delay: Double, speed: Double, size: Double
+        var sway: Double, phase: Double, drift: Double, spin: Double
+        var alpha: Double, tone: Int
+    }
+
+    private static let pieces: [FestivalStyle: [Piece]] = Dictionary(uniqueKeysWithValues: FestivalStyle.allCases.map { style in
+        var random = SeededRandom(seed: style.rawValue.stableHash &+ 7)
+        let pieces = (0..<70).map { _ -> Piece in
+            let roll = random.unit()
+            let kind: Piece.Kind = style == .christmas ? (roll < 0.22 ? .symbol : .dot) : (roll < 0.2 ? .symbol : .ribbon)
+            return Piece(kind: kind, x: random.unit(), delay: random.unit() * 3.2,
+                         speed: 5 / (3 + random.unit() * 2.5),
+                         size: kind == .dot ? 3 + random.unit() * 5 : 4 + random.unit() * 4,
+                         sway: 0.8 + random.unit() * 1.6, phase: random.unit() * .pi * 2, drift: 8 + random.unit() * 22,
+                         spin: (random.unit() - 0.5) * 4, alpha: 0.55 + random.unit() * 0.45, tone: Int(random.unit() * 8))
+        }
+        return (style, pieces)
+    })
+}
+
+// MARK: - Holiday page (Yingxia App/FestivalViews.swift, music only)
+
+extension Color {
+    /// A published `#RRGGBB` / `#RRGGBBAA` colour, nil for
+    /// anything else (Yingxia `FestivalFeed.Colors.rgba`,
+    /// FestivalFeed.swift:233-242).
+    init?(festival hex: String?) {
+        guard let hex else { return nil }
+        let digits = hex.trimmingCharacters(in: .whitespaces)
+        guard digits.hasPrefix("#"), digits.count == 7 || digits.count == 9,
+              digits.dropFirst().allSatisfy(\.isHexDigit),
+              let value = UInt64(digits.dropFirst(), radix: 16) else { return nil }
+        let full = digits.count == 7 ? value << 8 | 0xFF : value
+        self.init(red: Double(full >> 24 & 0xFF) / 255, green: Double(full >> 16 & 0xFF) / 255,
+                  blue: Double(full >> 8 & 0xFF) / 255, opacity: Double(full & 0xFF) / 255)
+    }
+}
+
+/// The holiday's card on its page: its background
+/// picture (or the style's ornaments over the theme canvas)
+/// with the greeting over it (Yingxia `FestivalBanner`,
+/// FestivalViews.swift:8-76, iOS metrics; Aloha has no
+/// scene artwork, so the published background still stands
+/// in for the scene poster. The gift glyph is both icon
+/// sets: Kubai k-gift-red artwork (Yingxia
+/// App/Assets.xcassets/Kubai, static-only there) and
+/// gift.fill in the system style).
+struct FestivalBanner: View {
+    let festival: AlohaFestivalFeed.Festival
+    var large = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var metrics: (icon: CGFloat, title: CGFloat, subtitle: CGFloat, height: CGFloat, padding: CGFloat) {
+        large ? (64, 30, 15, 150, 20) : (50, 23, 13, 110, 16)
+    }
+
+    var body: some View {
+        let m = metrics
+        HStack(spacing: m.padding * 0.75) {
+            GlyphTile(symbol: "k-gift-red", tint: .primary, size: m.icon, bold: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(festival.greeting)
+                    .font(.system(size: m.title, weight: .bold))
+                    .lineLimit(2)
+                if let subtitle = festival.subtitle?.text, !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: m.subtitle, weight: .medium))
+                        .foregroundStyle(Color(festival: festival.colors?.secondaryText) ?? .white.opacity(0.88))
+                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundStyle(Color(festival: festival.colors?.text) ?? .white)
+        .padding(m.padding)
+        .frame(maxWidth: .infinity, minHeight: m.height, alignment: .leading)
+        .background {
+            if let background = festival.background, let url = URL(string: background) {
+                CachedCoverImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ThemeCanvas(palette: festival.style.theme.palette, dark: true, festival: festival.style)
+                }
+                .overlay { LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing) }
+            } else {
+                ThemeCanvas(palette: festival.style.theme.palette, dark: scheme == .dark, festival: festival.style)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5) }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The holiday's page, laid out as Yingxia's is, in its
+/// layers (Yingxia `FestivalPage`, App/FestivalViews
+/// .swift:171-291): behind the whole page the scene's
+/// background picture under its veil
+/// (`FestivalBackground`, App/FestivalScene.swift:
+/// 96-153); over the top of the hero the scene's
+/// overlay — the holiday's big picture, transparent
+/// around the artwork, as wide as the page at its own
+/// shape, scrolling away with the hero
+/// (`FestivalOverlay`, App/FestivalScene.swift:139-153,
+/// hung over the pager at App/FestivalViews.swift:
+/// 220-229); the greeting and its line at the hero's
+/// foot (`FestivalHeroPager`, App/FestivalHero.swift:
+/// 194-270); then rows of its songs and its playlists
+/// (music only: no films, live channels or
+/// subscriptions, and Holiday Playlists in their place,
+/// Jack 2026-12-30). A hero clip, when one is
+/// published, plays in the hero backdrop over the
+/// background (`FestivalHeroBackdrop`, App/FestivalHero
+/// .swift:134-173); with no clip and no background of
+/// its own the hero is the style's theme canvas with
+/// its ornaments (scenery, App/FestivalViews.swift:214).
+/// Everything on it — the big picture, the background,
+/// the colours, the songs and the playlists — is
+/// whatever Jack publishes in `festival.json` on
+/// GitHub, re-asked every quarter hour, so it is
+/// dynamic, not fixed in the package. Yingxia's songs
+/// are the same: the published few, matched by name in
+/// the music sources as they come up
+/// (FestivalFeed.swift:82-151, App/Festivals.swift:
+/// 224-255). Yingxia's drawn scene
+/// (FestivalAtmosphere.swift and its Metal sky) and
+/// drifting weather are not ported — Aloha has no such
+/// shader; the published background and overlay are
+/// the page's picture, as in Yingxia's own feed.
+struct FestivalPageView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @State private var festivals = AlohaFestivals.shared
+    @State private var selection = 0
+    @State private var scrollY: CGFloat = 0
+    @State private var onScreen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var foreground = AlohaForegroundState.shared
+
+    /// Discover's hero height on iOS (Yingxia
+    /// App/DiscoverTVLayout.swift:32-43).
+    private static func heroHeight(_ width: CGFloat) -> CGFloat {
+        width < 600 ? width * 1.5 : min(720, width * 0.65)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let heroHeight = Self.heroHeight(width)
+            if let festival = festivals.current {
+                let heroes = festival.heroes ?? []
+                let hero = heroes.indices.contains(selection) ? heroes[selection] : nil
+                ZStack(alignment: .top) {
+                    FestivalHeroBackdrop(festival: festival, hero: hero, scrollY: scrollY,
+                                         size: CGSize(width: width, height: heroHeight),
+                                         playing: onScreen && foreground.isActive && !reduceMotion)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 30) {
+                            FestivalHeroPager(festival: festival, heroes: heroes,
+                                              selection: $selection, playing: onScreen && foreground.isActive)
+                                .frame(width: width, height: heroHeight)
+                                .overlay(alignment: .top) {
+                                    if let overlay = festival.scene?.overlay(upright: proxy.size.height > width) {
+                                        FestivalOverlay(media: overlay, width: width, maxHeight: heroHeight,
+                                                        playing: onScreen && foreground.isActive && !reduceMotion)
+                                    }
+                                }
+                            FestivalRows(festival: festival, viewModel: viewModel)
+                        }
+                        .padding(.bottom, 28)
+                        .background {
+                            GeometryReader { inner in
+                                Color.clear.preference(key: FestivalScrollKey.self,
+                                                       value: -inner.frame(in: .named("festivalScroll")).minY)
+                            }
+                        }
+                    }
+                    .coordinateSpace(name: "festivalScroll")
+                    .onPreferenceChange(FestivalScrollKey.self) { value in
+                        // Past the hero nothing follows the
+                        // scroll, so the offset stops there
+                        // (FestivalViews.swift:218-222).
+                        let y = min(value, heroHeight)
+                        if scrollY != y { scrollY = y }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .background { FestivalBackground(festival: festival, scrollY: scrollY, heroHeight: heroHeight,
+                                                 playing: onScreen && foreground.isActive && !reduceMotion) }
+                .foregroundStyle(Color(festival: festival.colors?.text) ?? .white)
+                .tint(Color(festival: festival.colors?.accent))
+                .environment(\.colorScheme, .dark)
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .alohaPlayerInset(player: viewModel.player)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .onAppear {
+            onScreen = true
+            if let festival = festivals.current { festivals.markOpened(festival) }
+        }
+        .onDisappear { onScreen = false }
+        .task { await festivals.check() }
+    }
+}
+
+private struct FestivalScrollKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// The hero's backdrop: a published clip when there is
+/// one, else the style's scene until a clip plays —
+/// and nothing at all when the page has a background
+/// of its own, so the background shows behind the
+/// overlay's big picture (Yingxia
+/// `FestivalHeroBackdrop`, App/FestivalHero.swift:
+/// 134-173; scenery off with an own background,
+/// App/FestivalViews.swift:212-215). Fades into the
+/// page at its foot and drifts up as the page
+/// scrolls.
+private struct FestivalHeroBackdrop: View {
+    let festival: AlohaFestivalFeed.Festival
+    let hero: AlohaFestivalFeed.Hero?
+    let scrollY: CGFloat
+    let size: CGSize
+    let playing: Bool
+
+    var body: some View {
+        let y = max(0, scrollY)
+        ZStack {
+            if let video = hero?.video(upright: size.height > size.width) {
+                FestivalMediaView(video: video, poster: nil,
+                                  playing: playing && y < size.height * 0.35)
+            } else if !festival.hasOwnBackground {
+                ThemeCanvas(palette: festival.style.theme.palette, dark: true, festival: festival.style)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .mask {
+            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+                                   .init(color: .black.opacity(0.85), location: 0.7),
+                                   .init(color: .black.opacity(0.35), location: 0.87),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        // Duo right rail: the hero backdrop is the one
+        // background view inside the safe area and the
+        // system mirrors it, blurred, under the vertical
+        // native bar — Apple's documented form
+        // (backgroundExtensionEffect(), Preparing your
+        // app for iPhone Duo), the same as the detail
+        // cover plate (AlohaPluginBrowse.swift:10578).
+        // The scene background itself fills the whole
+        // window behind the rail and the overlay's big
+        // picture stays inside the safe area, so the two
+        // never meet in a seam or duplicate the subject
+        // under the rail (Jack 2026-12-30 19:41 HST).
+        .alohaBackgroundExtension(isEnabled: true)
+        .offset(y: -y * 0.6)
+        .opacity(max(0, 1 - y / max(size.height, 1)))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// What the hero shows over its picture: the greeting
+/// (its artwork, or its text in the published colour and
+/// glow), its line and the page dots; a swipe moves
+/// between big pictures (Yingxia `FestivalHeroPager` /
+/// `FestivalTitle`, App/FestivalHero.swift:186-290,
+/// App/FestivalScene.swift:129-155, iOS metrics; the
+/// metal lettering is not ported, the published colour
+/// or white stands in).
+private struct FestivalHeroPager: View {
+    let festival: AlohaFestivalFeed.Festival
+    let heroes: [AlohaFestivalFeed.Hero]
+    @Binding var selection: Int
+    let playing: Bool
+
+    private var hero: AlohaFestivalFeed.Hero? { heroes.indices.contains(selection) ? heroes[selection] : nil }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer(minLength: 0)
+            VStack(spacing: 10) {
+                title
+                if let subtitle = (hero?.subtitle ?? festival.subtitle)?.text, !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color(festival: festival.colors?.secondaryText) ?? .white.opacity(0.9))
+                        .multilineTextAlignment(.center).lineLimit(2)
+                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                }
+            }
+            .id(selection)
+            .transition(.opacity)
+            if heroes.count > 1 { dots }
+        }
+        .padding(.horizontal, 30).padding(.bottom, 34)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+            guard abs(value.translation.width) > abs(value.translation.height) * 1.5,
+                  abs(value.translation.width) > 50, heroes.count > 1 else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                selection = (selection + (value.translation.width < 0 ? 1 : -1) + heroes.count) % heroes.count
+            }
+        })
+        .accessibilityIdentifier("festival.hero")
+    }
+
+    @ViewBuilder private var title: some View {
+        if hero?.title == nil, let art = festival.titleImage, let url = URL(string: art.url.text) {
+            let aspect = CGFloat(art.aspect ?? 3)
+            let height: CGFloat = 40 * 2.2
+            CachedCoverImage(url: url) { image in
+                image.resizable().scaledToFit()
+            } placeholder: { Color.clear }
+            .aspectRatio(aspect, contentMode: .fit)
+            .frame(maxWidth: height * aspect, maxHeight: height)
+            .accessibilityElement()
+            .accessibilityLabel(festival.greeting)
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            let color = Color(festival: festival.colors?.title) ?? .white
+            let glow = Color(festival: festival.colors?.titleGlow) ?? color
+            Text(hero?.title?.text ?? festival.greeting)
+                .font(.system(size: 40, weight: .heavy, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(color)
+                .shadow(color: .black.opacity(0.55), radius: 0.5, y: 1.2)
+                .shadow(color: glow.opacity(0.5), radius: 40 * 0.35)
+        }
+    }
+
+    private var dots: some View {
+        HStack(spacing: 8) {
+            ForEach(heroes.indices, id: \.self) { index in
+                Capsule().fill(.white.opacity(index == selection ? 1 : 0.35))
+                    .frame(width: index == selection ? 18 : 7, height: 7)
+                    .frame(height: 24).contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeInOut(duration: 0.35)) { selection = index } }
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: selection)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Behind the page, filling the screen: the published
+/// background picture or clip under a veil of its colour
+/// that deepens as the rows scroll up; or its colour; or
+/// the style's theme canvas with its ornaments (Yingxia
+/// `FestivalBackground` / `FestivalVeil`,
+/// App/FestivalScene.swift:81-124).
+private struct FestivalBackground: View {
+    let festival: AlohaFestivalFeed.Festival
+    let scrollY: CGFloat
+    let heroHeight: CGFloat
+    let playing: Bool
+
+    var body: some View {
+        let color = Color(festival: festival.colors?.background)
+        GeometryReader { proxy in
+            ZStack {
+                if let media = festival.scene?.background(upright: proxy.size.height > proxy.size.width) {
+                    color ?? .black
+                    FestivalMediaView(video: media.video, poster: media.poster, playing: playing)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                    veil(color ?? .black)
+                } else if let background = festival.background {
+                    color ?? .black
+                    FestivalMediaView(video: nil, poster: background, playing: false)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                    veil(color ?? .black)
+                } else if let color {
+                    color
+                } else {
+                    ThemeCanvas(palette: festival.style.theme.palette, dark: true, festival: festival.style)
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func veil(_ color: Color) -> some View {
+        let share = heroHeight > 0 ? min(1, max(0, scrollY) / heroHeight) : 0
+        return LinearGradient(colors: [color.opacity(0.05 + 0.45 * share), color.opacity(0.4 + 0.3 * share)],
+                              startPoint: .top, endPoint: .bottom)
+    }
+}
+
+/// The holiday's ornaments over the top of its page, as
+/// wide as the page at the clip's own shape (Yingxia
+/// `FestivalOverlay`, App/FestivalScene.swift:114-124).
+private struct FestivalOverlay: View {
+    let media: AlohaFestivalFeed.Media
+    let width: CGFloat
+    let maxHeight: CGFloat
+    let playing: Bool
+
+    var body: some View {
+        let height = min(maxHeight, width / CGFloat(media.aspect ?? 4))
+        FestivalMediaView(video: media.video, poster: media.poster, playing: playing, fit: true)
+            .frame(width: width, height: height)
+            .clipped()
+            .allowsHitTesting(false)
+    }
+}
+
+/// A published picture, or a clip looping muted over its
+/// poster while `playing` (Yingxia `FestivalLoop` /
+/// `FestivalImage`, App/FestivalScene.swift:41-79; the
+/// clip streams, Aloha does not cache it to Caches as
+/// Yingxia's FestivalAssetCache does).
+private struct FestivalMediaView: View {
+    let video: String?
+    let poster: String?
+    let playing: Bool
+    /// The overlay's big picture keeps its whole shape
+    /// inside its frame (Yingxia `FestivalImage` fit,
+    /// App/FestivalScene.swift:41-79); a background
+    /// fills the screen.
+    var fit = false
+
+    var body: some View {
+        ZStack {
+            if let poster, let url = URL(string: poster) {
+                CachedCoverImage(url: url) { image in
+                    if fit { image.resizable().scaledToFit() }
+                    else { image.resizable().scaledToFill() }
+                } placeholder: { Color.clear }
+            }
+            if let video, let url = URL(string: video) {
+                FestivalVideoView(url: url, playing: playing)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One clip looping muted (Yingxia `FestivalClipPlayer` /
+/// `FestivalVideoLayer`, App/FestivalHero.swift:64-135,
+/// 330-355; no sound button — Aloha's page is music, the
+/// clip stays muted under it).
+private struct FestivalVideoView: UIViewRepresentable {
+    let url: URL
+    let playing: Bool
+
+    final class Host: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var video: AVPlayerLayer { layer as! AVPlayerLayer }
+        let player = AVQueuePlayer()
+        var looper: AVPlayerLooper?
+        var loaded: URL?
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isOpaque = false
+            backgroundColor = .clear
+            player.isMuted = true
+            player.allowsExternalPlayback = false
+            player.preventsDisplaySleepDuringVideoPlayback = false
+            video.videoGravity = .resizeAspectFill
+            video.player = player
+        }
+        required init?(coder: NSCoder) { nil }
+        func load(_ url: URL, playing: Bool) {
+            if loaded != url {
+                loaded = url
+                looper?.disableLooping()
+                player.removeAllItems()
+                looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+            }
+            if playing { player.play() } else { player.pause() }
+        }
+        func stop() {
+            player.pause()
+            looper?.disableLooping()
+            looper = nil
+            player.removeAllItems()
+            loaded = nil
+        }
+    }
+
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.load(url, playing: playing)
+        return host
+    }
+    func updateUIView(_ host: Host, context: Context) { host.load(url, playing: playing) }
+    static func dismantleUIView(_ host: Host, coordinator: ()) { host.stop() }
+}
+
+/// The page under the hero: its songs and its playlists,
+/// as rows of covers (Yingxia `FestivalRows`,
+/// App/FestivalViews.swift:294-362, music only).
+private struct FestivalRows: View {
+    let festival: AlohaFestivalFeed.Festival
+    @ObservedObject var viewModel: AlohaViewModel
+    @State private var festivals = AlohaFestivals.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            if let songs = festival.music, !songs.isEmpty {
+                FestivalMusicSection(title: L.string("Holiday Music"), songs: songs) { index in
+                    festivals.playSongs(songs, from: index, festival: festival, on: viewModel.player)
+                }
+            }
+            if let playlists = festival.playlists, !playlists.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    FestivalHeader(title: L.string("Holiday Playlists"))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 13) {
+                            ForEach(playlists) { playlist in
+                                // A real catalog playlist in
+                                // Aloha's own playlist framework
+                                // page, as every other playlist
+                                // opens (Jack 2026-12-30); until
+                                // it resolves the card is inert,
+                                // never an invented page.
+                                if let collection = festivals.resolvedPlaylists[playlist.id] {
+                                    NavigationLink {
+                                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                                    } label: {
+                                        FestivalPlaylistCard(playlist: playlist, collection: collection)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("festival.playlist." + playlist.id)
+                                } else {
+                                    FestivalPlaylistCard(playlist: playlist, collection: nil)
+                                        .accessibilityIdentifier("festival.playlist." + playlist.id)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 17)
+                    }
+                    .task {
+                        for playlist in playlists { festivals.resolvePlaylist(playlist) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A row's heading, as Discover's (Yingxia
+/// `FestivalHeader`, App/FestivalViews.swift:364-377;
+/// iOS gutter 17, heading 16/32, spacing 13,
+/// App/DiscoverTVLayout.swift:32-43).
+private struct FestivalHeader: View {
+    let title: String
+    var trailing: AnyView?
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 12)
+            trailing
+        }
+        .frame(height: 32, alignment: .top)
+        .padding(.horizontal, 17)
+    }
+}
+
+/// Songs as a row of covers: Play All, or one and the
+/// ones after it (Yingxia `FestivalMusicSection`,
+/// App/FestivalViews.swift:379-430).
+private struct FestivalMusicSection: View {
+    let title: String
+    let songs: [AlohaFestivalFeed.Song]
+    let play: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FestivalHeader(title: title, trailing: AnyView(playAll))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 13) {
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                        FestivalSongCard(song: song) { play(index) }
+                    }
+                }
+                .padding(.horizontal, 17)
+            }
+        }
+    }
+
+    private var playAll: some View {
+        Button { play(0) } label: {
+            Label(L.string("coda.playAll"), systemImage: "play.fill")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+        .accessibilityIdentifier("festival.music.playAll")
+    }
+}
+
+/// A real playlist's cover with its title and line under
+/// it, as the song cards are; until the catalog playlist
+/// resolves, the published cover and title stand in, a
+/// spinner over it, and no catalog answering says so
+/// (Jack 2026-12-30: a real playlist, not a fake one).
+private struct FestivalPlaylistCard: View {
+    let playlist: AlohaFestivalFeed.Playlist
+    let collection: MusicCollection?
+    @State private var festivals = AlohaFestivals.shared
+    private let side: CGFloat = 148
+
+    var body: some View {
+        let missing = festivals.missingPlaylists.contains(playlist.id)
+        VStack(alignment: .leading, spacing: 0) {
+            CachedCoverImage(url: (collection?.artworkURLString ?? playlist.cover).flatMap(URL.init(string:))) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                ThemeCanvas(palette: (festivals.current?.style.theme ?? .classic).palette, dark: true,
+                            festival: festivals.current?.style)
+                    .overlay { GlyphTile(symbol: "k-gift-red", tint: .primary, size: 44, bold: true) }
+            }
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+            .overlay {
+                if collection == nil && !missing {
+                    ProgressView().padding(10).glassSurface(.regular, in: Circle())
+                }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(collection?.title ?? playlist.title.text).font(.subheadline).lineLimit(1)
+                Text(line(missing: missing))
+                    .font(.caption).foregroundStyle(.white.opacity(0.56)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+        }
+        .frame(width: side)
+        .opacity(missing ? 0.55 : 1)
+    }
+
+    /// The real playlist's line: its creator, its song
+    /// count, its platform — as the collection page's
+    /// details line reads (MusicCollectionView).
+    private func line(missing: Bool) -> String {
+        if missing { return L.string("Not found in music sources") }
+        guard let collection else {
+            return playlist.subtitle?.text ?? L.string("Holiday Playlists")
+        }
+        var parts: [String] = []
+        if let subtitle = collection.subtitle, !subtitle.isEmpty { parts.append(subtitle) }
+        if let count = collection.trackCount {
+            parts.append(String(format: L.string("home.tracksCount"), count))
+        }
+        parts.append(L.platformName(collection.platform))
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// A song's cover with its title and artists under it;
+/// while it's being looked for, a spinner on it (Yingxia
+/// `FestivalSongCard`, FestivalViews.swift:398-430; Aloha's
+/// shelf card width and caption sizes).
+private struct FestivalSongCard: View {
+    let song: AlohaFestivalFeed.Song
+    let play: () -> Void
+    @State private var festivals = AlohaFestivals.shared
+    private let side: CGFloat = 148
+
+    var body: some View {
+        let missing = festivals.missingSongs.contains(song.id)
+        Button(action: play) {
+            VStack(alignment: .leading, spacing: 0) {
+                CachedCoverImage(url: coverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ThemeCanvas(palette: (festivals.current?.style.theme ?? .classic).palette, dark: true,
+                                festival: festivals.current?.style)
+                        .overlay { GlyphTile(symbol: "k-gift-red", tint: .primary, size: 44, bold: true) }
+                }
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+                .overlay {
+                    if festivals.findingSong == song.id {
+                        ProgressView().padding(10).glassSurface(.regular, in: Circle())
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(song.title).font(.system(size: 13)).lineLimit(1)
+                    Text(missing ? L.string("Not found in music sources") : song.artists.joined(separator: " / "))
+                        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.56)).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+            }
+            .frame(width: side)
+        }
+        .buttonStyle(.plain)
+        .disabled(missing)
+        .opacity(missing ? 0.55 : 1)
+        .accessibilityIdentifier("festival.song." + song.title)
+    }
+
+    private var coverURL: URL? {
+        if let found = festivals.foundSongs[song.id]?.coverURLString { return URL(string: found) }
+        return song.cover.flatMap(URL.init(string:))
     }
 }

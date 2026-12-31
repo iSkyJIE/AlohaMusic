@@ -13,8 +13,16 @@ extension PlayerStyle {
     /// offered/shown shape at :43-51; the immersive
     /// skin is offered only in immersive).
     static var offeredNow: [PlayerStyle] {
+        // Absent key = the AppStorage default `.coda`
+        // (same read as `restoreSavedSessionIfImmersive`):
+        // a fresh Gnoix plugin install has never written
+        // the style pick, and `== .coda` there dropped
+        // the immersive skin from every picker and fell
+        // the presented style back to standard — the
+        // plugin form missing the immersive player
+        // (Jack 2026-12-29).
         UserDefaults.standard.string(forKey: AlohaMiniBarStyle.key)
-            == AlohaMiniBarStyle.coda.rawValue
+            != AlohaMiniBarStyle.aloha.rawValue
             ? allCases
             : [.standard, .glass, .studio, .turntable]
     }
@@ -90,6 +98,11 @@ private final class PlayerObservationTokens {
     /// anything suspended resumes from its breakpoint.
     var backgroundObserver: NSObjectProtocol?
     var foregroundObserver: NSObjectProtocol?
+    /// Memory-warning observer (batchMZ): drop the
+    /// recreatable artwork caches before the system
+    /// jetsams the process (Apple,
+    /// UIApplication.didReceiveMemoryWarningNotification).
+    var memoryWarningObserver: NSObjectProtocol?
     /// (command, token) pairs from MPRemoteCommand.addTarget(handler:);
     /// the token is per-command, so it must be removed from the same
     /// command that issued it. Removing every target of a shared
@@ -106,6 +119,7 @@ private final class PlayerObservationTokens {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
         for (command, token) in remoteCommandTokens {
             command.removeTarget(token)
         }
@@ -524,9 +538,9 @@ public final class PlayerViewModel {
     /// once per next song.
     private var preparedFor: String?
     private var prepareTask: Task<Void, Never>?
-    /// When the current preparation started; an early
-    /// preparation (below) expires with the prepared
-    /// selection's lifetime and is refreshed, not kept stale.
+    /// When the current preparation started; inside the lead
+    /// window an aged preparation is refreshed once, not kept
+    /// stale against address expiry.
     private var preparedStartedAt: Date?
     /// The next own song's stream, found while this one ends
     /// (1.0.106): Yingxia prepares an own song's selection too
@@ -1269,6 +1283,26 @@ public final class PlayerViewModel {
                 self.setTickInBackground(false)
                 self.downloadQueue?.wake()
                 self.endDownloadBackgroundTask()
+            }
+        }
+        // batchMZ (Jack 2026-12-30 03:49 HST: 运行一会
+        // 闪退): no memory-warning handling existed
+        // anywhere; the lock-screen artwork/preview
+        // caches below only grew, one 768x1024 preview
+        // bitmap per album played. On the system's
+        // warning, drop every recreatable artwork
+        // cache; the next updateNowPlaying rebuilds
+        // the current track's.
+        observationTokens.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.artworkCache.removeAll()
+                self.lockMotionCache.removeAll()
+                self.lockMotionKeys.removeAll()
+                self.lockMotionPreview.removeAll()
             }
         }
         // The legacy remote-control registration the upstream
@@ -6325,30 +6359,27 @@ public final class PlayerViewModel {
         if AlohaAutoMixPreferences.shared.enabled {
             lead = max(lead, max(AlohaAutoMixPreferences.shared.preloadLeadTime, 60) + 12)
         }
-        // Coda prefetches the upcoming queue as soon as a song
-        // plays (PlayerService.updatePrefetch :2668-2685,
-        // held while buffering), so a manual switch mid-song
-        // is instant; Yingxia/Aloha only prepared in the last
-        // `lead` seconds, so every early switch resolved from
-        // scratch in silence. Prepare once this song is
-        // sounding and buffered ahead, refresh before the
-        // prepared selection's lifetime runs out.
-        let nearEnd = MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead)
-        let bufferedAhead = player.currentItem?.loadedTimeRanges.last
-            .map { CMTimeGetSeconds($0.timeRangeValue.end) - currentTime } ?? 0
-        let early = currentTime >= 5 && bufferedAhead >= 8
-        guard isPlaying, let queue, queue.repeatMode != .one, nearEnd || early else { return }
+        // Lead window only, as Yingxia (above). An early
+        // prepare at 5 s into the song (buffered 8 s ahead)
+        // was tried for instant manual switches and removed
+        // (Jack 2026-12-30: every song stalled a few seconds
+        // in, then went on): the next song's channel race —
+        // parallel routes, companion catalog lookup, stream
+        // probes — started at that same 5 s mark on every
+        // track and competed with the playing stream's
+        // 8 s forward buffer (`attachSound`) until it ran
+        // dry. Inside the lead window the playing song is
+        // nearly all buffered, so the race there costs the
+        // listener nothing.
+        guard isPlaying, let queue, queue.repeatMode != .one,
+              MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead)
+        else { return }
         var copy = queue
         guard let next = copy.next() else { return }
         if preparedFor == next.videoId {
-            // Heat (Jack 2026-12-27): the early prepare used
-            // to expire after 90 s and fully re-resolve the
-            // next song (all-channel race) two or three
-            // times per track. Mid-song the early result
-            // stands; only inside the lead window does an
-            // aged selection refresh once, against address
-            // expiry.
-            if !nearEnd { return }
+            // Inside the lead window an aged selection
+            // refreshes once, against address expiry; a
+            // fresh one stands (heat, Jack 2026-12-27).
             let fresh = preparedStartedAt.map { Date().timeIntervalSince($0) < 90 } ?? false
             if fresh { return }
         }
@@ -7605,6 +7636,12 @@ public final class PlayerViewModel {
         // lock screen on static artwork (Jack #636).
         // Square cache is interim only; still fetch tall.
         let tall = AlohaMotionCoverStore.shared.cachedLock(for: track)
+        // batchMZ: the attempted set also only grew;
+        // clearing it re-allows one bounded retry per
+        // album (the store negative-caches misses).
+        if lockMotionAttempted.count > 512 {
+            lockMotionAttempted.removeAll()
+        }
         if tall == nil, lockMotionAttempted.insert(baseID).inserted {
             Task { [weak self] in
                 let got = await AlohaMotionCoverStore.shared.lockVideo(for: track)
@@ -7634,6 +7671,15 @@ public final class PlayerViewModel {
                     let gen = AVAssetImageGenerator(asset: AVURLAsset(url: video))
                     gen.maximumSize = CGSize(width: 768, height: 1024)
                     if let frame = try? await gen.image(at: .zero).image {
+                        // batchMZ: cap like artworkCache
+                        // (8); unbounded previews were
+                        // ~3 MB decoded per album, kept
+                        // for the process life.
+                        if let self, self.lockMotionPreview.count >= 8 {
+                            self.lockMotionPreview.removeAll()
+                            self.lockMotionCache.removeAll()
+                            self.lockMotionKeys.removeAll()
+                        }
                         self?.lockMotionPreview[id] = UIImage(cgImage: frame)
                         self?.updateNowPlaying()
                     }

@@ -4556,6 +4556,11 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     // More. On the wide bar seven fit, so only settings
     // overflows.
     case home, playlists, search, history, favorites, cache, settings, recommend, explore, report, library, more
+    /// The holiday on now (Yingxia `AppSection.festival`,
+    /// App/RootView.swift:23): a tab only while one lasts,
+    /// in More unless Holiday Page says otherwise, and
+    /// never in a saved order (App/Festivals.swift:389-422).
+    case festival
     var id: String { rawValue }
     /// Yingxia `AppSection.launchChoices` (App/RootView.swift:
     /// 14-15): "Pages the app can open on: places one browses
@@ -4586,6 +4591,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .library: L.string("coda.library")
         case .settings: L.string("nav.settings")
         case .more: L.string("nav.more")
+        case .festival: L.string("Holidays")
         }
     }
     var symbol: String {
@@ -4603,6 +4609,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .library: "music.note.square.stack"
         case .settings: "slider.horizontal.3"
         case .more: "ellipsis"
+        case .festival: "gift.fill"
         }
     }
     /// Yingxia AppSection.kubai (MoreView.swift:116-134);
@@ -4628,6 +4635,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .report: "k-calendar-clock-purple"
         case .library: "k-grid-indigo"
         case .settings, .more: "k-settings-gray"
+        case .festival: "k-gift-red"
         }
     }
     /// Yingxia `AppSection.symbol(in:)` (App/MoreView.swift:
@@ -4673,6 +4681,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .history, .recommend: settings.themeAmber
         case .cache, .report: settings.themeTeal
         case .settings, .more: Color(white: 0.56)
+        case .festival: Color(red: 0.90, green: 0.22, blue: 0.27)
         }
     }
     /// Sections in the user's order (More itself is not a
@@ -4684,8 +4693,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         for tab in (UserDefaults.standard.string(forKey: "aloha.tabOrder") ?? "")
             .split(whereSeparator: { $0 == "," || $0 == "|" })
             .compactMap({ AlohaMainTab(rawValue: String($0)) })
-        where tab != .more && !stored.contains(tab) { stored.append(tab) }
-        return stored + allCases.filter { $0 != .more && !stored.contains($0) }
+        where tab != .more && tab != .festival && !stored.contains(tab) { stored.append(tab) }
+        return stored + allCases.filter { $0 != .more && $0 != .festival && !stored.contains($0) }
     }
     /// Bar places for these size classes (Yingxia
     /// `PhoneTabs.slots`, MoreView.swift:31-33).
@@ -4707,21 +4716,41 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         let trimmed = barRaw.last == "more"
         var bar: [AlohaMainTab] = []
         for tab in barRaw.compactMap(AlohaMainTab.init(rawValue:))
-        where tab != .more && !bar.contains(tab) && bar.count < 7 { bar.append(tab) }
+        where tab != .more && tab != .festival && !bar.contains(tab) && bar.count < 7 { bar.append(tab) }
         var more: [AlohaMainTab] = []
         let rest = halves[1].split(separator: ",").compactMap { AlohaMainTab(rawValue: String($0)) }
-        for tab in bar + rest + allCases where tab != .more && !bar.contains(tab) && !more.contains(tab) {
+        for tab in bar + rest + allCases where tab != .more && tab != .festival && !bar.contains(tab) && !more.contains(tab) {
             more.append(tab)
         }
         let all = bar + more
         let places = bar.count < 4 || trimmed ? min(bar.count, slots) : slots
         return (Array(all.prefix(places)), Array(all.dropFirst(places)))
     }
+    /// The bar and More with the Holidays tab where
+    /// Holiday Page puts it (Yingxia `placing` /
+    /// `HolidayTab.arrange`, App/Festivals.swift:143-158,
+    /// Sources/TVCore/HolidayTab.swift:10-24): in More it
+    /// leads More; first/last it takes a bar place and a
+    /// full bar's last tab leads More meanwhile.
+    static func placed(slots: Int) -> (bar: [AlohaMainTab], more: [AlohaMainTab]) {
+        var (bar, more) = arranged(slots: slots)
+        switch AlohaFestivals.shared.tab {
+        case .more:
+            more.insert(.festival, at: 0)
+        case .first, .last:
+            if bar.count >= slots, !bar.isEmpty { more.insert(bar.removeLast(), at: 0) }
+            if AlohaFestivals.shared.tab == .first { bar.insert(.festival, at: 0) }
+            else { bar.append(.festival) }
+        case .off, nil:
+            break
+        }
+        return (bar, more)
+    }
     static func barTabs(slots: Int) -> [AlohaMainTab] {
-        arranged(slots: slots).bar + [.more]
+        placed(slots: slots).bar + [.more]
     }
     static func moreTabs(slots: Int) -> [AlohaMainTab] {
-        arranged(slots: slots).more
+        placed(slots: slots).more
     }
 }
 
@@ -4746,9 +4775,10 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
 /// book-open-orange, book-green, rss-orange, grid-violet,
 /// pin-amber, megaphone-orange, eye-off-violet; the other
 /// 14 are static-only in that Yingxia and stay static).
-/// The 46th, k-gift-red, has no artwork in Yingxia 1.8.46
-/// (only k-gift-cyan, SettingsView.swift:651) and is not
-/// drawn, recoloured or substituted — stated gap. Order
+/// The 46th, k-gift-red, had no artwork in Yingxia 1.8.46;
+/// current Yingxia ships it (App/Assets.xcassets/Kubai,
+/// static-only, no `-motion` strip) and Aloha now ships it
+/// downscaled the same way for the Holidays tab. Order
 /// follows the palette's own symbol order below, colour
 /// variants beside their glyph; Yingxia 1.8.46 predates
 /// `TabIconPalette`, so the exact interleaving of variants
@@ -4769,7 +4799,7 @@ enum TabIconPalette {
         "k-grid-indigo", "k-grid-violet", "k-layers-indigo", "k-folder-blue", "k-cloud-blue",
         "k-hard-drive-indigo", "k-image-blue", "k-history-amber", "k-heart-rose", "k-heart-pink",
         "k-pin-amber", "k-download-teal", "k-inbox-blue", "k-home-green", "k-user-round-blue",
-        "k-megaphone-orange", "k-eye-off-violet", "k-zap-yellow", "k-sliders-indigo", "k-settings-gray",
+        "k-megaphone-orange", "k-eye-off-violet", "k-zap-yellow", "k-gift-red", "k-sliders-indigo", "k-settings-gray",
         "k-calendar-clock-purple",
     ]
     static let symbols: [String] = [
@@ -5187,7 +5217,7 @@ struct AlohaTabBarEditorPage: View {
         #endif
     }
     private var standard: [AlohaMainTab] {
-        AlohaMainTab.allCases.filter { $0 != .more }
+        AlohaMainTab.allCases.filter { $0 != .more && $0 != .festival }
     }
     private var footerText: String {
         L.string(sidebar ? "settings.appearance.editTabBarFooterSidebar"

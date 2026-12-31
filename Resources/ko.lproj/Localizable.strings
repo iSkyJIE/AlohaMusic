@@ -2303,3 +2303,22 @@
 "nowplaying.instrumental.finding" = "반주 버전을 찾는 중…";
 "nowplaying.instrumental.none" = "이 노래의 반주 버전을 찾지 못했습니다.";
 "nowplaying.instrumental.title" = "반주 버전";
+"Holidays" = "명절";
+"Holiday Themes" = "명절 테마";
+"Holiday Page" = "명절 페이지";
+"First Tab" = "첫 번째 탭";
+"Last Tab" = "마지막 탭";
+"In More" = "‘더 보기’에 있음";
+"Off" = "끔";
+"New" = "신규";
+"Holiday Page puts the holiday's music in a Holidays tab." = "‘명절 페이지’에서 명절 음악을 ‘명절’ 탭에 표시할 수 있습니다.";
+"For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one." = "크리스마스, 새해, 춘절 같은 명절 동안 앱이 명절의 색과 장식으로 바뀌고, 명절이 끝나면 내 테마로 돌아옵니다. 아래에서 테마를 고르면 다음 명절까지 명절 테마가 꺼집니다.";
+"Turn Holidays off to hide all of it." = "‘명절’을 끄면 모두 숨겨집니다.";
+
+"Holiday Playlists" = "명절 플레이리스트";
+"Holiday Music" = "명절 음악";
+
+"Hide Holiday Row" = "명절 행 숨기기";
+
+"Not found in music sources" = "음악 소스에서 찾을 수 없음";
+

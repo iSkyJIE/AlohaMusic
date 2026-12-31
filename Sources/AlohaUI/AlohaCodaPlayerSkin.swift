@@ -295,6 +295,14 @@ struct CodaPlayerSkinView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
+    /// Motion-cover foreground gate: application
+    /// state, not scenePhase (AlohaForegroundState
+    /// in AlohaMotionCover.swift -- scenePhase
+    /// never reads active inside the Gnoix host,
+    /// so the plugin's immersive-player dynamic
+    /// cover never moved, Jack 2026-12-29).
+    @ObservedObject private var foreground =
+        AlohaForegroundState.shared
     @Environment(\.duoCorner) private var duoCorner
 
     private var accent: Color { player.themeAccent }
@@ -720,11 +728,13 @@ struct CodaPlayerSkinView: View {
                     // Mounted but paused behind the lyrics, so
                     // returning to the artwork shows a frame at
                     // once (Coda :221-230). Background stops it:
-                    // scenePhase must be active.
+                    // the app must be active (application
+                    // state via AlohaForegroundState, not
+                    // scenePhase -- see there).
                     AlohaNowPlayingMotionCover(
                         cover: cover,
                         playing: immersive && player.isPlaying
-                            && scenePhase == .active,
+                            && foreground.isActive,
                         onReady: { motionCover.markReady(cover) })
                         .opacity(immersive ? 1 : 0)
                         .animation(.easeInOut(duration: 0.45),

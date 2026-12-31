@@ -1149,6 +1149,7 @@ struct AlohaRootView: View {
             AlohaHomeView(viewModel: viewModel, browseStackID: browseStackID)
             #endif
         }
+            .festivalCelebration()
             .id(language.tick)
             #if !ALOHA_APP
             // Plugin root, exactly Coda's window root
@@ -1535,6 +1536,7 @@ private struct AlohaPluginNavigationPage: View {
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    @State private var festivals = AlohaFestivals.shared
     @State private var historyCount: Int?
     @State private var showsTabBarEditor = false
 
@@ -1549,7 +1551,18 @@ private struct AlohaPluginNavigationPage: View {
     /// sections into, so all of them list here; the app
     /// More page shows only its overflow (AppMorePage).
     private var sections: [AlohaMainTab] {
-        AlohaMainTab.storedOrder.filter { $0 != .home && $0 != .more }
+        // The Holidays tab in the plugin's More list, where
+        // Holiday Page puts it (Yingxia `placing`,
+        // App/Festivals.swift:143-158): the plugin has no
+        // tab bar of its own, so First Tab and In More both
+        // lead this list and Last Tab ends it.
+        var sections = AlohaMainTab.storedOrder.filter { $0 != .home && $0 != .more }
+        switch festivals.tab {
+        case .first, .more: sections.insert(.festival, at: 0)
+        case .last: sections.append(.festival)
+        case .off, nil: break
+        }
+        return sections
     }
 
     /// Same counts as the app More page (App/AlohaApp.swift
@@ -1670,7 +1683,14 @@ private struct AlohaPluginNavigationPage: View {
             glyph(tab, size: 30, symbolSize: 26)
             Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
-            if let count = count(tab) {
+            if tab == .festival, AlohaFestivals.shared.isNew {
+                Image(systemName: "gift.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(viewModel.settingsStore.settings.themePalette.onAccent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(viewModel.settingsStore.settings.themeAccent, in: Capsule())
+                    .accessibilityLabel(L.string("New"))
+            } else if let count = count(tab) {
                 Text(count, format: .number).font(.subheadline).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -1693,7 +1713,14 @@ private struct AlohaPluginNavigationPage: View {
             HStack(alignment: .top, spacing: 8) {
                 glyph(tab, size: 42, symbolSize: 38, alignment: .topLeading)
                 Spacer(minLength: 0)
-                if let count = count(tab) {
+                if tab == .festival, AlohaFestivals.shared.isNew {
+                    Image(systemName: "gift.fill")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(tint, in: Capsule())
+                        .accessibilityLabel(L.string("New"))
+                } else if let count = count(tab) {
                     Text(count, format: .number)
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .monospacedDigit().lineLimit(1)
@@ -1772,6 +1799,7 @@ private struct AlohaPluginSectionDestination: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
+        case .festival: FestivalPageView(viewModel: viewModel)
         case .settings: SettingsView(
             settingsStore: viewModel.settingsStore,
             subscription: viewModel.subscription,
@@ -5894,6 +5922,24 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     /// capsule (`AlohaLandscapeState`).
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     private var landscape: Bool { orientation.isLandscape }
+    /// Side margin of the drawn portrait capsule.
+    /// IPA (pre-26 fallback only; iOS 26+ uses the
+    /// system slot): Coda legacyOverlay margin 12,
+    /// Duo outer portrait content column 20. Plugin:
+    /// the IPA system accessory capsule's side inset
+    /// within the host tab bar's content column,
+    /// the host tab bar treated as the plugin's own
+    /// (Jack 2026-12-30 02:27 HST;
+    /// AlohaLandscapeState.drawnAccessorySideInset).
+    #if ALOHA_APP
+    private var codaCapsuleMargin: CGFloat {
+        orientation.isRailPortrait ? 20 : 12
+    }
+    #else
+    private var codaCapsuleMargin: CGFloat {
+        orientation.drawnAccessorySideInset
+    }
+    #endif
 
     func body(content: Content) -> some View {
         content
@@ -5951,8 +5997,75 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                     // 2026-12-27 沉浸就是按 Coda).
                     VStack(spacing: 0) {
                         Color.clear.frame(height: contentGap)
+                        // Group so the padding below chains
+                        // onto the #if/#else branches as one
+                        // view; bare, .padding after #endif
+                        // is an orphan statement (cannot
+                        // infer contextual base 'padding').
+                        Group {
+                        // IPA form (Jack 2026-12-29
+                        // 22:50 HST: 迷你播放条也不是
+                        // ipa版的迷你播放条): the IPA
+                        // portrait bar at rest is the
+                        // system accessory's expanded
+                        // form (App/AlohaApp.swift
+                        // AlohaMiniAccessoryContent,
+                        // placement expanded ->
+                        // .bottomAccessory): cover 40,
+                        // title + artist, prev/play/
+                        // next, padding 12/6, 52pt
+                        // tall (Coda GlassTabBar.swift
+                        // :227-237,266-292; docked
+                        // legacyOverlay height 52,
+                        // margin 12, spacing 8,
+                        // IOSMainWindow.swift
+                        // MiniPlayerAccessoryModifier
+                        // .docked, Theme.swift
+                        // FloatingChrome). The plugin
+                        // has no system tab accessory,
+                        // so it draws that same
+                        // expanded form itself
+                        // (legacyOverlay: expanded
+                        // metrics + own glass), in
+                        // both forms alike. batchMS
+                        // drew the inline minimized
+                        // form instead (48pt, cover
+                        // 30, no artist, no transport)
+                        // -- that is the bar beside a
+                        // collapsed tab bar, not the
+                        // IPA bar at rest, and Jack
+                        // rejected it. The one gap
+                        // that remained -- length and
+                        // height not following the IPA
+                        // slot (Jack 2026-12-30
+                        // 00:12 HST) -- is closed by
+                        // drawing the slot geometry:
+                        // 48pt tall, slot side insets
+                        // (drawnAccessory +
+                        // codaCapsuleMargin), expanded
+                        // metrics unchanged. The IPA
+                        // pre-26 fallback keeps Coda's
+                        // docked 52pt/12 form. Plugin
+                        // length: centred in the host
+                        // tab bar's content column at
+                        // the IPA slot's side inset in
+                        // that column -- the host tab
+                        // bar treated as the plugin's
+                        // own (Jack 2026-12-30 02:27
+                        // HST). batchMW's window length
+                        // + centre offset pushed the
+                        // leading end off screen.
+                        #if ALOHA_APP
                         AlohaCoverFlowMiniPlayer(player: player)
                             .frame(height: 52)
+                            .padding(.horizontal, codaCapsuleMargin)
+                        #else
+                        AlohaCoverFlowMiniPlayer(
+                            player: player,
+                            presentation: .drawnAccessory)
+                            .frame(height: 48)
+                            .padding(.horizontal, codaCapsuleMargin)
+                        #endif
                             // Duo outer portrait (rail form):
                             // the page-inset capsule aligns
                             // with the content column (Coda
@@ -5965,9 +6078,8 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                             // vertical rail on the right
                             // (Jack 2026-12-27). Other forms
                             // keep 12.
-                            .padding(.horizontal,
-                                     orientation.isRailPortrait ? 20 : 12)
-                            .padding(.bottom, 8)
+                        }
+                        .padding(.bottom, 8)
                     }
                 } else if classicAccessoryUsed {
                     // 经典 compact on iOS 26.1+: the system
@@ -6074,8 +6186,40 @@ struct PlayerStrip: View {
                     NowPlayingPanel(player: player)
                         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
                 } else {
-                    PlayerBar(player: player)
-                        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+                    // Same expanded form both
+                    // forms (Jack 2026-12-29):
+                    // the IPA classic bar at rest
+                    // is the accessory expanded
+                    // form (App/AlohaApp.swift
+                    // AlohaClassicAccessoryContent,
+                    // placement expanded ->
+                    // inline false): cover 34,
+                    // title + artist, play/next/
+                    // stop. The drawn floating
+                    // capsule (56pt, Yingxia
+                    // App/MusicPlayerViews.swift
+                    // :27-29) is that form with
+                    // its own glass; batchMS's
+                    // drawn inline form (48pt,
+                    // cover 28, no artist, no
+                    // stop) was the minimized-bar
+                    // form, not the IPA bar.
+                    // Plugin: drawn at the IPA system
+                    // accessory slot's size/length
+                    // in the host tab bar's column
+                    // (48pt; Jack 2026-12-30). IPA
+                    // inset form
+                    // (rail portrait / pre-26.1) keeps
+                    // Yingxia's floating 56pt/16.
+                    Group {
+                        #if ALOHA_APP
+                        PlayerBar(player: player)
+                        #else
+                        PlayerBar(player: player,
+                                  accessorySized: true)
+                        #endif
+                    }
+                    .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
                 }
             }
         }
@@ -6538,6 +6682,15 @@ struct PlayerBar: View {
     /// accessory (Jack 2026-12-26 16:21); nil — the
     /// floating form — follows the scheme as before.
     var ink: Color? = nil
+    /// Plugin drawn form at the IPA system accessory
+    /// slot's geometry: 48pt capsule at the slot's
+    /// side inset in the host tab bar's column,
+    /// expanded metrics (cover 34, title +
+    /// artist, play/next/stop) unchanged. False --
+    /// IPA floating form and the landscape Cover
+    /// Flow capsule both forms share -- keeps
+    /// Yingxia's 56pt/16 (Jack 2026-12-30).
+    var accessorySized = false
     /// Detail cover verdict (Jack 2026-12-26 16:45):
     /// the floating strip takes the Yingxia on-demand
     /// scheme while a detail shows, as the accessory
@@ -6550,7 +6703,7 @@ struct PlayerBar: View {
         detailVerdict.isDark.map { $0 ? .white : .black }
             ?? ink
     }
-    private var floating: Bool { !inline && !inAccessory }
+    private var floating: Bool { !inAccessory && !inline }
     private var coverSize: CGFloat { inline ? 28 : 34 }
     /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
     /// `max(4, size * 0.12)`, continuous — 4.08 at 34pt,
@@ -6723,7 +6876,8 @@ struct PlayerBar: View {
         .padding(.leading, 14)
         .padding(.trailing, inline ? 4 : 8)
         .frame(maxHeight: .infinity)
-        .modifier(PlayerBarCapsule(floating: floating))
+        .modifier(PlayerBarCapsule(floating: floating,
+                                   height: accessorySized ? 48 : 56))
         // A tap anywhere on the strip opens Now Playing
         // (Yingxia `MusicMiniPlayer`, `App/MusicMiniPlayer.swift:92-94`:
         // `.contentShape(.rect)` + `onTapGesture` on the whole
@@ -6782,7 +6936,10 @@ struct PlayerBar: View {
         // Outermost, as the inset caller applies it in
         // Yingxia: the gutter/bottom space is outside the
         // strip's tap/swipe/menu area.
-        .modifier(PlayerBarOuterPadding(floating: floating))
+        .modifier(PlayerBarOuterPadding(
+            floating: floating,
+            horizontal: 16,
+            accessorySized: accessorySized))
         .environment(\.colorScheme,
                      detailVerdict.isDark.map {
                          $0 ? ColorScheme.dark : .light
@@ -6797,12 +6954,13 @@ struct PlayerBar: View {
 /// the capsule and this is identity.
 private struct PlayerBarCapsule: ViewModifier {
     let floating: Bool
+    var height: CGFloat = 56
     func body(content: Content) -> some View {
         if !floating {
             content
         } else {
             content
-                .frame(height: 56)
+                .frame(height: height)
                 .glassSurface(.regular.interactive(), in: Capsule())
         }
     }
@@ -6814,12 +6972,27 @@ private struct PlayerBarCapsule: ViewModifier {
 /// accessory slot places the strip.
 private struct PlayerBarOuterPadding: ViewModifier {
     let floating: Bool
+    var horizontal: CGFloat = 16
+    /// Plugin drawn form: centred in the host tab
+    /// bar's content column at the IPA accessory
+    /// slot's side inset in that column, the host
+    /// tab bar treated as the plugin's own (Jack
+    /// 2026-12-30 02:27 HST). Never window-sized:
+    /// batchMW's window length + offset pushed the
+    /// leading end off the screen edge.
+    var accessorySized = false
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     func body(content: Content) -> some View {
         if !floating {
             content
+        } else if accessorySized {
+            content
+                .padding(.horizontal,
+                         orientation.drawnAccessorySideInset)
+                .padding(.bottom, 8)
         } else {
             content
-                .padding(.horizontal, 16)
+                .padding(.horizontal, horizontal)
                 .padding(.bottom, 8)
         }
     }

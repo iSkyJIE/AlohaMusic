@@ -568,8 +568,19 @@ private struct NowPlayingMiniHost: View {
                 // restores the capsule with the track.
                 if miniBarStyle == .coda {
                     if !orientation.isLandscape {
-                        AlohaCoverFlowMiniPlayer(player: viewModel.player)
-                            .frame(height: 52)
+                        // Same drawn-accessory form
+                        // as the page inset: IPA
+                        // system slot geometry
+                        // (48pt, cover 40, artist,
+                        // prev/play/next; Jack
+                        // 2026-12-29, size/length
+                        // 2026-12-30).
+                        AlohaCoverFlowMiniPlayer(
+                            player: viewModel.player,
+                            presentation: .drawnAccessory)
+                            .frame(height: 48)
+                            .padding(.horizontal,
+                                     orientation.drawnAccessorySideInset)
                     }
                 } else {
                     PlayerStrip(player: viewModel.player)

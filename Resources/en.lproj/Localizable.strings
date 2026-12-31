@@ -2330,3 +2330,22 @@
 "nowplaying.instrumental.finding" = "Looking for an instrumental version…";
 "nowplaying.instrumental.none" = "No instrumental version of this song was found.";
 "nowplaying.instrumental.title" = "Instrumental Versions";
+"Holidays" = "Holidays";
+"Holiday Themes" = "Holiday Themes";
+"Holiday Page" = "Holiday Page";
+"First Tab" = "First Tab";
+"Last Tab" = "Last Tab";
+"In More" = "In More";
+"Off" = "Off";
+"New" = "New";
+"Holiday Page puts the holiday's music in a Holidays tab." = "Holiday Page puts the holiday's music in a Holidays tab.";
+"For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one." = "For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one.";
+"Turn Holidays off to hide all of it." = "Turn Holidays off to hide all of it.";
+
+"Holiday Playlists" = "Holiday Playlists";
+"Holiday Music" = "Holiday Music";
+
+"Hide Holiday Row" = "Hide Holiday Row";
+
+"Not found in music sources" = "Not found in music sources";
+
