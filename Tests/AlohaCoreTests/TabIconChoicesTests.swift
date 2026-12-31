@@ -149,11 +149,11 @@ final class TabIconChoicesTests: XCTestCase {
         let settings = try source("Sources/AlohaUI/SettingsView.swift")
         let kubai = strings(in: try block(after: "static let kubai: [String] = [", in: settings))
         let symbols = strings(in: try block(after: "static let symbols: [String] = [", in: settings))
-        // 45 of Yingxia's 46 palette artworks (k-gift-red has no
-        // artwork in Yingxia 1.8.46, stated gap) + Aloha's own
-        // k-calendar-clock-purple.
-        XCTAssertEqual(kubai.count, 46)
-        XCTAssertFalse(kubai.contains("k-gift-red"))
+        // Yingxia's 46 palette artworks (k-gift-red ships in
+        // current Yingxia, static-only, for the Holidays tab)
+        // + Aloha's own k-calendar-clock-purple.
+        XCTAssertEqual(kubai.count, 47)
+        XCTAssertTrue(kubai.contains("k-gift-red"))
         XCTAssertGreaterThanOrEqual(symbols.count, 30)
         XCTAssertEqual(Set(kubai).count, kubai.count, "the palette lists an icon twice")
         XCTAssertEqual(Set(symbols).count, symbols.count, "the palette lists an icon twice")
