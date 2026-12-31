@@ -1525,20 +1525,25 @@ struct AlohaFestivalFeed: Codable, Equatable, Sendable {
         func background(upright: Bool) -> Media? { upright ? backgroundPortrait ?? background : background }
         func overlay(upright: Bool) -> Media? { upright ? overlayPortrait ?? overlay : overlay }
     }
-    /// A big picture or clip at the top of the page
-    /// (Yingxia `FestivalFeed.Hero`, FestivalFeed.swift:
-    /// 140-161; Aloha also takes a poster alone, so Jack can
-    /// publish a still big image without a clip).
+    /// A clip at the top of the page (Yingxia
+    /// `FestivalFeed.Hero`, FestivalFeed.swift:153-170).
+    /// A hero is a clip only — Yingxia has no poster big
+    /// picture here (its 2027 new year feed publishes no
+    /// heroes at all). The holiday's big picture is the
+    /// scene's overlay, transparent around the artwork,
+    /// over the scene's background behind the whole page
+    /// (FestivalFeed.swift:172-195; Jack 2026-12-30
+    /// 19:45 HST: the greeting has a big picture above
+    /// it, not a full-background big picture — batchNG
+    /// had invented a hero poster and filled the hero
+    /// with one tall photo, which is removed).
     struct Hero: Codable, Equatable, Sendable, Identifiable {
         var id: String
         var video: String?
         var portraitVideo: String?
-        var poster: String?
-        var portraitPoster: String?
         var title: Text?
         var subtitle: Text?
         func video(upright: Bool) -> String? { upright ? portraitVideo ?? video : video }
-        func poster(upright: Bool) -> String? { upright ? portraitPoster ?? poster : poster }
     }
     /// The greeting as artwork (Yingxia
     /// `FestivalFeed.TitleImage`, FestivalFeed.swift:214-243
@@ -2197,27 +2202,41 @@ struct FestivalBanner: View {
     }
 }
 
-/// The holiday's page, laid out as Yingxia's is: a hero
-/// as wide as the screen with the holiday's big pictures
-/// or clips, then rows of its songs and its playlists
-/// (Yingxia `FestivalPage` / `FestivalRows`,
-/// App/FestivalViews.swift:165-291, 294-430; hero
-/// App/FestivalHero.swift; background App/FestivalScene
-/// .swift:81-112 — music only: no films, live channels or
+/// The holiday's page, laid out as Yingxia's is, in its
+/// layers (Yingxia `FestivalPage`, App/FestivalViews
+/// .swift:171-291): behind the whole page the scene's
+/// background picture under its veil
+/// (`FestivalBackground`, App/FestivalScene.swift:
+/// 96-153); over the top of the hero the scene's
+/// overlay — the holiday's big picture, transparent
+/// around the artwork, as wide as the page at its own
+/// shape, scrolling away with the hero
+/// (`FestivalOverlay`, App/FestivalScene.swift:139-153,
+/// hung over the pager at App/FestivalViews.swift:
+/// 220-229); the greeting and its line at the hero's
+/// foot (`FestivalHeroPager`, App/FestivalHero.swift:
+/// 194-270); then rows of its songs and its playlists
+/// (music only: no films, live channels or
 /// subscriptions, and Holiday Playlists in their place,
-/// Jack 2026-12-30). Everything on it — the big image,
-/// the background, the colours, the songs and the
-/// playlists — is whatever Jack publishes in
-/// `festival.json` on GitHub, re-asked every quarter
-/// hour, so it is dynamic, not fixed in the package.
-/// Yingxia's songs are the same: the published few,
-/// matched by name in the music sources as they come up
-/// (FestivalFeed.swift:114-115, App/Festivals.swift:
-/// 224-255). Without a published picture the hero is the
-/// style's theme canvas with its ornaments; Yingxia's
-/// drawn scene (FestivalAtmosphere.swift and its Metal
-/// sky) is not ported — Aloha has no such shader, and
-/// the published big image is the page's picture.
+/// Jack 2026-12-30). A hero clip, when one is
+/// published, plays in the hero backdrop over the
+/// background (`FestivalHeroBackdrop`, App/FestivalHero
+/// .swift:134-173); with no clip and no background of
+/// its own the hero is the style's theme canvas with
+/// its ornaments (scenery, App/FestivalViews.swift:214).
+/// Everything on it — the big picture, the background,
+/// the colours, the songs and the playlists — is
+/// whatever Jack publishes in `festival.json` on
+/// GitHub, re-asked every quarter hour, so it is
+/// dynamic, not fixed in the package. Yingxia's songs
+/// are the same: the published few, matched by name in
+/// the music sources as they come up
+/// (FestivalFeed.swift:82-151, App/Festivals.swift:
+/// 224-255). Yingxia's drawn scene
+/// (FestivalAtmosphere.swift and its Metal sky) and
+/// drifting weather are not ported — Aloha has no such
+/// shader; the published background and overlay are
+/// the page's picture, as in Yingxia's own feed.
 struct FestivalPageView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @State private var festivals = AlohaFestivals.shared
@@ -2301,10 +2320,16 @@ private struct FestivalScrollKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// The hero's picture: the published big image or clip,
-/// fading into the page at its foot and drifting up as
-/// the page scrolls (Yingxia `FestivalHeroBackdrop`,
-/// App/FestivalHero.swift:137-170).
+/// The hero's backdrop: a published clip when there is
+/// one, else the style's scene until a clip plays —
+/// and nothing at all when the page has a background
+/// of its own, so the background shows behind the
+/// overlay's big picture (Yingxia
+/// `FestivalHeroBackdrop`, App/FestivalHero.swift:
+/// 134-173; scenery off with an own background,
+/// App/FestivalViews.swift:212-215). Fades into the
+/// page at its foot and drifts up as the page
+/// scrolls.
 private struct FestivalHeroBackdrop: View {
     let festival: AlohaFestivalFeed.Festival
     let hero: AlohaFestivalFeed.Hero?
@@ -2315,9 +2340,8 @@ private struct FestivalHeroBackdrop: View {
     var body: some View {
         let y = max(0, scrollY)
         ZStack {
-            if let hero {
-                FestivalMediaView(video: hero.video(upright: size.height > size.width),
-                                  poster: hero.poster(upright: size.height > size.width),
+            if let video = hero?.video(upright: size.height > size.width) {
+                FestivalMediaView(video: video, poster: nil,
                                   playing: playing && y < size.height * 0.35)
             } else if !festival.hasOwnBackground {
                 ThemeCanvas(palette: festival.style.theme.palette, dark: true, festival: festival.style)
@@ -2332,18 +2356,18 @@ private struct FestivalHeroBackdrop: View {
                                    .init(color: .clear, location: 1)],
                            startPoint: .top, endPoint: .bottom)
         }
-        // Duo right rail: the hero is the one background
-        // view inside the safe area and the system mirrors
-        // it, blurred, under the vertical native bar —
-        // Apple's documented form (backgroundExtension
-        // Effect(), Preparing your app for iPhone Duo), the
-        // same as the detail cover plate
-        // (AlohaPluginBrowse.swift:10578). Without it the
-        // hero ended at the rail's safe-area edge over the
-        // full-window background picture, two scalings of
-        // one image meeting in a seam with the subject
-        // duplicated under the rail (Jack 2026-12-30
-        // 19:41 HST screenshot).
+        // Duo right rail: the hero backdrop is the one
+        // background view inside the safe area and the
+        // system mirrors it, blurred, under the vertical
+        // native bar — Apple's documented form
+        // (backgroundExtensionEffect(), Preparing your
+        // app for iPhone Duo), the same as the detail
+        // cover plate (AlohaPluginBrowse.swift:10578).
+        // The scene background itself fills the whole
+        // window behind the rail and the overlay's big
+        // picture stays inside the safe area, so the two
+        // never meet in a seam or duplicate the subject
+        // under the rail (Jack 2026-12-30 19:41 HST).
         .alohaBackgroundExtension(isEnabled: true)
         .offset(y: -y * 0.6)
         .opacity(max(0, 1 - y / max(size.height, 1)))
@@ -2493,7 +2517,7 @@ private struct FestivalOverlay: View {
 
     var body: some View {
         let height = min(maxHeight, width / CGFloat(media.aspect ?? 4))
-        FestivalMediaView(video: media.video, poster: media.poster, playing: playing)
+        FestivalMediaView(video: media.video, poster: media.poster, playing: playing, fit: true)
             .frame(width: width, height: height)
             .clipped()
             .allowsHitTesting(false)
@@ -2509,12 +2533,18 @@ private struct FestivalMediaView: View {
     let video: String?
     let poster: String?
     let playing: Bool
+    /// The overlay's big picture keeps its whole shape
+    /// inside its frame (Yingxia `FestivalImage` fit,
+    /// App/FestivalScene.swift:41-79); a background
+    /// fills the screen.
+    var fit = false
 
     var body: some View {
         ZStack {
             if let poster, let url = URL(string: poster) {
                 CachedCoverImage(url: url) { image in
-                    image.resizable().scaledToFill()
+                    if fit { image.resizable().scaledToFit() }
+                    else { image.resizable().scaledToFill() }
                 } placeholder: { Color.clear }
             }
             if let video, let url = URL(string: video) {
