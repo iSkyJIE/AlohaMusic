@@ -320,6 +320,8 @@ struct MusicSkinLyrics: View {
 
 struct GlassSkinView: View {
     let player: PlayerViewModel
+    /// Opens 收藏到歌单 from the heart (Jack 2026-12-30).
+    var onCollect: (() -> Void)? = nil
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
     /// (1.0.45) The concrete `NowPlayingMoreMenu` again — Yingxia's plain SwiftUI `Menu`. The 1.0.44
     /// UIKit replacement is gone: the player is `@Observable` now, so the parent body that builds
@@ -762,7 +764,8 @@ struct GlassSkinView: View {
                 Spacer(minLength: 12)
                 LyricsTranslationButton(player: player, ink: .white, frame: 38)
                 LikeCurrentButton(player: player, size: 17, frame: 38,
-                                  on: player.themeAccent, off: .white.opacity(0.8)) {
+                                  on: player.themeAccent, off: .white.opacity(0.8),
+                                  onCollect: onCollect) {
                     Circle().fill(.white.opacity(0.1))
                 }
             }
@@ -998,12 +1001,21 @@ struct LikeCurrentButton<Plate: View>: View {
     var hitFrame: CGFloat? = nil
     var on: Color = Color(red: 0.95, green: 0.38, blue: 0.42)
     var off: Color = .secondary
+    /// Jack 2026-12-30: the four Yingxia skins' heart
+    /// opens 收藏到歌单 (the same collect sheet the
+    /// immersive star opens, platform sections and
+    /// local 我喜欢 inside), instead of only toggling
+    /// the local like. Nil keeps the toggle.
+    var onCollect: (() -> Void)? = nil
     @ViewBuilder var plate: () -> Plate
 
     var body: some View {
         if player.currentTrack != nil {
             let liked = player.isCurrentTrackLiked
-            Button { player.toggleLikeCurrentTrack() } label: {
+            Button {
+                if let onCollect { onCollect() }
+                else { player.toggleLikeCurrentTrack() }
+            } label: {
                 Image(systemName: liked ? "heart.fill" : "heart")
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(liked ? on : off)
@@ -1014,7 +1026,9 @@ struct LikeCurrentButton<Plate: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L.string(liked ? "favorites.unlike" : "favorites.like"))
+            .accessibilityLabel(onCollect != nil
+                ? L.string("coda.playlist.title")
+                : L.string(liked ? "favorites.unlike" : "favorites.like"))
         }
     }
 }
@@ -1127,6 +1141,8 @@ enum StudioPalette {
 
 struct StudioSkinView: View {
     let player: PlayerViewModel
+    /// Opens 收藏到歌单 from the heart (Jack 2026-12-30).
+    var onCollect: (() -> Void)? = nil
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
     /// (1.0.45) The concrete `NowPlayingMoreMenu` again — Yingxia's plain SwiftUI `Menu`. The 1.0.44
     /// UIKit replacement is gone: the player is `@Observable` now, so the parent body that builds
@@ -1534,7 +1550,7 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: hit, on: studioAccent, off: ink) {
+            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: hit, on: studioAccent, off: ink, onCollect: onCollect) {
                 StudioKnobView(diameter: 36)
             }
             StudioRoutePickerView(accent: studioAccent)
@@ -2526,6 +2542,8 @@ private struct TurntableStageSync: View {
 
 struct TurntableSkinView: View {
     let player: PlayerViewModel
+    /// Opens 收藏到歌单 from the heart (Jack 2026-12-30).
+    var onCollect: (() -> Void)? = nil
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
     /// (1.0.45) The concrete `NowPlayingMoreMenu` again — Yingxia's plain SwiftUI `Menu`. The 1.0.44
     /// UIKit replacement is gone: the player is `@Observable` now, so the parent body that builds
@@ -3173,7 +3191,7 @@ struct TurntableSkinView: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                LikeCurrentButton(player: player, size: 20, frame: 40, off: .white.opacity(0.8)) {
+                LikeCurrentButton(player: player, size: 20, frame: 40, off: .white.opacity(0.8), onCollect: onCollect) {
                     Circle().fill(.clear).glassSurface(.regular, in: Circle())
                 }
             }
@@ -3239,7 +3257,7 @@ struct TurntableSkinView: View {
                 .frame(minWidth: 74, maxWidth: .infinity)
                 .layoutPriority(1)
                 .padding(.top, 14)
-            LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
+            LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55), onCollect: onCollect)
             if panelState == "lyrics" {
                 LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
             }

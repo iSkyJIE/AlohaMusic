@@ -584,10 +584,24 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         return try await stream(match, quality: quality)
     }
 
+    /// Coda `RecordingMatcher.normalized`
+    /// (RecordingMatcher.swift:92-98): case, width,
+    /// accents, Traditional/Simplified script and
+    /// punctuation do not distinguish two titles or
+    /// names. Aloha's old lowercase-alphanumerics form
+    /// kept 愛琴海/周杰倫 and QQ's 爱琴海/周杰伦 apart,
+    /// so every cross-platform collect match on a
+    /// Traditional-metadata track read 未找到这首歌
+    /// (Jack 2026-12-30).
     static func normalized(_ text: String) -> String {
-        String(text.lowercased().unicodeScalars.filter {
-            CharacterSet.alphanumerics.contains($0)
-        })
+        let simplified = text.applyingTransform(
+            StringTransform("Traditional-Simplified"),
+            reverse: false) ?? text
+        return simplified.folding(
+            options: [.caseInsensitive, .diacriticInsensitive,
+                      .widthInsensitive],
+            locale: Locale(identifier: "en_US_POSIX"))
+            .filter { $0.isLetter || $0.isNumber }
     }
 
     /// Same-recording pick: title must match (equal or

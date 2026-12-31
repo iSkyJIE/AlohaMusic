@@ -411,6 +411,18 @@ struct NowPlayingView: View {
                 ChannelsSheet(player: player)
             case .sourcePicker:
                 AlohaSourcePickerSheet(player: player)
+            case .collect:
+                // 收藏到歌单 for the four Yingxia skins
+                // (Jack 2026-12-30): the same collect
+                // sheet the immersive star's panel and
+                // the long-press 收藏… open — platform
+                // sections (QQ/NetEase…), local 我喜欢
+                // and local playlists in one place.
+                if let track = player.currentTrack {
+                    AlohaCodaAddToPlaylistSheet(
+                        track: track, viewModel: viewModel,
+                        accent: player.themeAccent)
+                }
             case .sound:
                 NavigationStack {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
@@ -498,13 +510,16 @@ struct NowPlayingView: View {
             standardPage(corner: corner)
         case .glass:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 34pt).
-            GlassSkinView(player: player, menu: moreMenu(labelStyle: .glass))
+            GlassSkinView(player: player, onCollect: { menuSheet = .collect },
+                          menu: moreMenu(labelStyle: .glass))
         case .studio:
             // Yingxia passes the same `moreMenu` in with the skin's own label (15pt in 36pt).
-            StudioSkinView(player: player, menu: moreMenu(labelStyle: .studio))
+            StudioSkinView(player: player, onCollect: { menuSheet = .collect },
+                           menu: moreMenu(labelStyle: .studio))
         case .turntable:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 40pt).
-            TurntableSkinView(player: player, menu: moreMenu(labelStyle: .turntable))
+            TurntableSkinView(player: player, onCollect: { menuSheet = .collect },
+                              menu: moreMenu(labelStyle: .turntable))
         case .coda:
             // Coda's own label: title3 semibold ellipsis in 40pt (NowPlayingView.swift:1625-1635).
             CodaPlayerSkinView(player: player, viewModel: viewModel, menu: moreMenu(labelStyle: .coda))
@@ -1067,7 +1082,10 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                player.toggleLikeCurrentTrack()
+                // Jack 2026-12-30: the standard heart
+                // opens 收藏到歌单 like the immersive
+                // star; local 我喜欢 toggles inside.
+                menuSheet = .collect
             } label: {
                 Image(systemName: player.isCurrentTrackLiked ? "heart.fill" : "heart")
                     .font(.system(size: compact ? 22 : 24))
@@ -1087,7 +1105,7 @@ struct NowPlayingView: View {
                     .contentShape(.rect)
             }
             .disabled(player.currentTrack == nil)
-            .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
+            .accessibilityLabel(L.string("coda.playlist.title"))
             // Yingxia's standard label: the 20/22pt glyph in
             // a 40pt white-0.16 circle, whole round button
             // tappable (explicit content shape). The 40pt
@@ -2546,6 +2564,9 @@ enum MoreMenuSheet: Identifiable {
     /// Coda's 音源优选 picker, for the four Yingxia skins
     /// (the 简约 skin opens it from its quality badge).
     case sourcePicker
+    /// 收藏到歌单 (the four Yingxia skins' heart and
+    /// menu item, Jack 2026-12-30).
+    case collect
 
     var id: Self { self }
 }
@@ -2846,23 +2867,14 @@ struct NowPlayingMoreMenu: View, Equatable {
             items.append(action(L.string("nowplaying.menu.songInfo"), "info.circle") {
                 sheet.wrappedValue = .songInfo
             })
-            // Add to Playlist (`MusicPlaylistMenu`): New
-            // Playlist… closes the player first, then each
-            // playlist adds the track.
-            var playlistItems: [UIMenuElement] = [
-                action(L.string("search.newPlaylist"), "plus") {
-                    player.nowPlayingPresented = false
-                    viewModel.playlistPrompt = MusicPlaylistPrompt(.create([track], moveFrom: nil))
-                }
-            ]
-            for playlist in viewModel.playlists {
-                playlistItems.append(action(playlist.displayTitle, "music.note.list") {
-                    Task { _ = await viewModel.addTrack(track, to: playlist) }
-                })
-            }
-            items.append(UIMenu(title: L.string("search.addToPlaylist"),
-                                image: MenuIcon.uiImage("text.badge.plus"),
-                                children: playlistItems))
+            // Add to Playlist opens 收藏到歌单
+            // (platform + local), as in
+            // `yingxiaContent(coda: false)` (Jack
+            // 2026-12-30); the glass menu mirrors it.
+            items.append(action(L.string("search.addToPlaylist"),
+                                "text.badge.plus") {
+                sheet.wrappedValue = .collect
+            })
             // Go to Artist (`artistItems`): one item, or a
             // submenu naming each singer.
             let artists = MusicMatching.artistNames(track).reduce(into: [String]()) { names, name in
@@ -3153,7 +3165,22 @@ struct NowPlayingMoreMenu: View, Equatable {
             // sheet stays for the row menus that still use it.
             // New Playlist… closes the player first: the name
             // prompt is asked at the root, under this cover.
-            MusicPlaylistMenu(tracks: [track], viewModel: viewModel, onCreate: { player.nowPlayingPresented = false })
+            if coda {
+                MusicPlaylistMenu(tracks: [track], viewModel: viewModel, onCreate: { player.nowPlayingPresented = false })
+            } else {
+                // Jack 2026-12-30: the four Yingxia
+                // skins' 添加到歌单 opens 收藏到歌单
+                // (platform + local), not only the
+                // local-playlist submenu. The immersive
+                // menu keeps Yingxia's submenu; its star
+                // already opens the collect panel.
+                Button {
+                    menuSheet = .collect
+                } label: {
+                    Label(L.string("search.addToPlaylist"),
+                          menuIcon: "text.badge.plus")
+                }
+            }
             if !coda {
                 artistItems(track)
             }

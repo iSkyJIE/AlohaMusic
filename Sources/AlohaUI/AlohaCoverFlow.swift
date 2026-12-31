@@ -3501,6 +3501,12 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 ChannelsSheet(player: player)
             case .sourcePicker:
                 AlohaSourcePickerSheet(player: player)
+            case .collect:
+                if let track = player.currentTrack, let viewModel {
+                    AlohaCodaAddToPlaylistSheet(
+                        track: track, viewModel: viewModel,
+                        accent: accent)
+                }
             case .sound:
                 NavigationStack {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
