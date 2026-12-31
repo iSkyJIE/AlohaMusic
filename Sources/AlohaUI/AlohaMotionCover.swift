@@ -361,8 +361,15 @@ enum MotionCoverPlaylist {
 /// release must match and the song must be on it.
 enum AlohaMotionCoverMatcher {
     enum Outcome { case video(albumID: String, playlist: URL), noVideo, unmatched }
+    /// The shared cross-catalog form (Coda
+    /// `RecordingMatcher.normalized`,
+    /// RecordingMatcher.swift:79-84, plus variant
+    /// characters): this copy only lowercased, so a
+    /// Traditional or variant title (一翦梅) never
+    /// equalled Apple's 一剪梅 and the dynamic cover
+    /// stayed unmatched (Jack 2026-12-31).
     static func normalized(_ s: String) -> String {
-        s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+        AlohaPluginStreamProvider.normalized(s)
     }
     /// YouTube titles carry presentation suffixes
     /// Apple never has -- "(Official Music Video)",
@@ -450,12 +457,14 @@ enum AlohaMotionCoverMatcher {
             return nil
         }
         if !albumName.isEmpty,
-           let hits = AppleMusicPage.search(try await searchPage("\(albumName) \(artist)")) {
+           let hits = AppleMusicPage.search(try await searchPage(
+               AlohaPluginStreamProvider.simplified("\(albumName) \(artist)"))) {
             let albums = hits.albums.filter { sameRelease($0.title, albumName) && credits($0.artists, artist) }
             if let f = try await open(albums.map(\.id)) { return f }
         }
         if matched { return .noVideo }
-        if let hits = AppleMusicPage.search(try await searchPage("\(cleanedTitle(track.title)) \(artist)")) {
+        if let hits = AppleMusicPage.search(try await searchPage(
+            AlohaPluginStreamProvider.simplified("\(cleanedTitle(track.title)) \(artist)"))) {
             let songs = hits.songs.filter { normalized(cleanedTitle($0.title)) == normalized(cleanedTitle(track.title)) && credits($0.artists, artist) }
             if let f = try await open(songs.map(\.albumID)) { return f }
         }

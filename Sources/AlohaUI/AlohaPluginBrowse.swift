@@ -600,10 +600,38 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
             .filter { $0.isLetter || $0.isNumber }
     }
 
+    /// Variant and Japanese forms the
+    /// Traditional-Simplified transform leaves alone:
+    /// catalogs write the same song 一翦梅 and 一剪梅
+    /// (费玉清), and with 翦 unconverted the QQ search
+    /// keyword named a title QQ does not list and the
+    /// hit it did list failed the base-title gate, so
+    /// the collect sheet read 未找到这首歌 on QQ
+    /// (Jack 2026-12-31). The shinjitai half is Coda
+    /// `RecordingArtistName.shinjitai`
+    /// (RecordingTitle.swift:149-160) verbatim, which
+    /// Coda applies to artist keys and search keywords
+    /// (`key`/`chineseScript`, :125-147); Aloha had
+    /// left that table unported (batchNO gap).
+    private static let variantCharacters: [Character: Character] = [
+        "翦": "剪", "峯": "峰", "巖": "岩", "檯": "台", "牀": "床",
+        "衞": "卫", "麪": "面", "麺": "面", "麽": "么", "凈": "净",
+        "纔": "才", "覇": "霸", "遙": "遥", "巔": "巅", "嶺": "岭",
+        "譲": "让", "沢": "泽", "浜": "滨", "広": "广", "歩": "步", "竜": "龙", "桜": "樱",
+        "恵": "惠", "斎": "斋", "斉": "齐", "辺": "边", "邉": "边", "渕": "渊", "栄": "荣",
+        "亜": "亚", "円": "圆", "駅": "驿", "嶋": "岛", "嶌": "岛", "徳": "德", "瀬": "濑",
+        "滝": "泷", "鉄": "铁", "塚": "冢", "剣": "剑", "薫": "薰", "黒": "黑", "涼": "凉",
+        "霊": "灵", "聡": "聪", "伝": "传", "継": "继", "続": "续", "対": "对", "単": "单",
+        "戦": "战", "鶴": "鹤", "亀": "龟", "髙": "高", "﨑": "崎", "実": "实", "穂": "穗",
+        "県": "县", "険": "险", "検": "检", "験": "验", "楽": "乐", "気": "气", "帰": "归",
+        "団": "团", "様": "样", "経": "经", "総": "总", "読": "读", "顕": "显", "芸": "艺",
+    ]
+
     static func simplified(_ text: String) -> String {
-        text.applyingTransform(
+        let converted = text.applyingTransform(
             StringTransform("Traditional-Simplified"),
             reverse: false) ?? text
+        return String(converted.map { variantCharacters[$0] ?? $0 })
     }
 
     /// Search keyword for a foreign catalog: Coda
@@ -744,8 +772,9 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
 
     /// Coda `RecordingMatcher.credits` (:87-90) and
     /// `RecordingArtistName.spellings`
-    /// (RecordingTitle.swift:133-143, without its
-    /// shinjitai table): each credited artist, and the
+    /// (RecordingTitle.swift:133-143; its shinjitai
+    /// table rides in `simplified` above): each
+    /// credited artist, and the
     /// spellings it answers to ("Taylor Swift
     /// (泰勒·斯威夫特)" is also each half alone).
     private static func creditSpellings(_ text: String) -> [Set<String>] {
@@ -803,18 +832,6 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
                 && target.versions == ["live"]
             guard found.versions == target.versions
                     || untaggedLive else { continue }
-            var score = 0
-            if found.base == target.base {
-                score += 4
-                if normalized(song.title) == normalized(track.title) {
-                    score += 1
-                }
-            } else if !found.names.isDisjoint(with: target.names) {
-                score += 3
-            } else if found.base.contains(target.base)
-                        || target.base.contains(found.base) {
-                score += 2
-            } else { continue }
             let foundCredits = creditSpellings(song.artists)
             let artistMatches = targetCredits.contains { wanted in
                 foundCredits.contains { credited in
@@ -827,6 +844,27 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
                         }
                 }
             }
+            var score = 0
+            if found.base == target.base {
+                score += 4
+                if normalized(song.title) == normalized(track.title) {
+                    score += 1
+                }
+            } else if !found.names.isDisjoint(with: target.names) {
+                score += 3
+            } else if found.base.contains(target.base)
+                        || target.base.contains(found.base) {
+                score += 2
+            } else if artistMatches,
+                      Self.oneCharacterApart(found.base, target.base) {
+                // A variant character the table above does
+                // not know (一翦梅/一剪梅 before it did):
+                // same length, one character apart, same
+                // credited artist. Without the artist this
+                // never passes, and a length gap over 20 s
+                // still drops it under the threshold below.
+                score += 3
+            } else { continue }
             if artistMatches { score += 2 }
             if let want = track.durationSeconds, song.duration > 0 {
                 let gap = abs(want - song.duration)
@@ -841,6 +879,17 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
             }
         }
         return best.flatMap { $0.score >= 4 ? $0.song : nil }
+    }
+
+    /// Equal length (at least three characters, so a
+    /// two-character title differing in half its name
+    /// never qualifies) with exactly one character
+    /// different.
+    private static func oneCharacterApart(_ a: String,
+                                          _ b: String) -> Bool {
+        let x = Array(a), y = Array(b)
+        guard x.count == y.count, x.count >= 3 else { return false }
+        return zip(x, y).filter { $0 != $1 }.count == 1
     }
 
     private func stream(_ song: AlohaPluginSong,

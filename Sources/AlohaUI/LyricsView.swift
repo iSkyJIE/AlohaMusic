@@ -262,15 +262,15 @@ final class LyricsStore: ObservableObject {
     }
 
     /// Coda `RecordingMatcher.normalized`
-    /// (`RecordingMatcher.swift:84-90`): Traditional/Simplified,
+    /// (`RecordingMatcher.swift:79-84`): Traditional/Simplified,
     /// case, width and accents do not distinguish titles.
+    /// The shared form, not a second copy: this copy
+    /// lacked the variant-character folding, so a
+    /// 一翦梅 track would miss 一剪梅 lyrics the same
+    /// way it missed the QQ collect match
+    /// (Jack 2026-12-31).
     private static func lyricNormalized(_ text: String) -> String {
-        let simplified = text.applyingTransform(
-            StringTransform("Traditional-Simplified"), reverse: false) ?? text
-        return simplified.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: Locale(identifier: "en_US_POSIX"))
-            .filter { $0.isLetter || $0.isNumber }
+        AlohaPluginStreamProvider.normalized(text)
     }
 
     /// Title without bracketed annotations (Coda
