@@ -1,0 +1,69 @@
+{
+    "festivals": [
+        {
+            "appTheme": {
+                "ornaments": true,
+                "platforms": [
+                    "ios"
+                ],
+                "snowfall": true
+            },
+            "end": "2027-01-04T23:59:59+08:00",
+            "id": "new-year-2027",
+            "music": [
+                {
+                    "artists": [
+                        "卓依婷"
+                    ],
+                    "title": "恭喜恭喜"
+                },
+                {
+                    "artists": [
+                        "祖海"
+                    ],
+                    "title": "好运来"
+                },
+                {
+                    "artists": [
+                        "孙悦"
+                    ],
+                    "title": "欢乐中国年"
+                },
+                {
+                    "artists": [
+                        "李谷一"
+                    ],
+                    "title": "难忘今宵"
+                },
+                {
+                    "artists": [
+                        "卓依婷"
+                    ],
+                    "title": "新年好"
+                },
+                {
+                    "artists": [
+                        "卓依婷"
+                    ],
+                    "title": "迎春花"
+                }
+            ],
+            "start": "2026-12-30T00:00:00+08:00",
+            "style": "newYear",
+            "subtitle": {
+                "en": "Songs for the New Year",
+                "ja": "新年の歌",
+                "ko": "새해의 노래",
+                "zh-Hans": "新年的歌",
+                "zh-Hant": "新年的歌"
+            },
+            "title": {
+                "en": "Happy New Year",
+                "ja": "明けましておめでとう",
+                "ko": "새해 복 많이 받으세요",
+                "zh-Hans": "新年快乐",
+                "zh-Hant": "新年快樂"
+            }
+        }
+    ]
+}

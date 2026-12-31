@@ -1374,6 +1374,9 @@ enum AlohaHomeRoute: Hashable {
     case playlist(SavedPlaylist)
     case collection(MusicCollection)
     case browseGrid(MusicBrowseSection)
+    /// The holiday's page, from the music page's holiday
+    /// row (Yingxia `FestivalPage`, FestivalViews.swift:165).
+    case festival
 }
 
 extension View {
@@ -1464,6 +1467,8 @@ private struct AlohaHomeRouteDestination: View {
             MusicCollectionView(collection: collection, viewModel: viewModel)
         case .browseGrid(let section):
             MusicCollectionsPage(section: section, viewModel: viewModel)
+        case .festival:
+            FestivalPageView(viewModel: viewModel)
         }
     }
 
@@ -2718,6 +2723,12 @@ struct AlohaHomeView: View {
                 sectionView(.resume)
                     .padding(.bottom, sectionBottomPadding(.resume))
             }
+            // The holiday's row above the library group
+            // while one lasts (Yingxia `FestivalShelf` on
+            // Watch Now, FestivalViews.swift:80-101; Jack
+            // 2026-12-30: our own page, published on GitHub,
+            // music only). Nothing when no holiday is on.
+            FestivalShelf(viewModel: viewModel)
             // No padding here: the group carries its own
             // bottom spacing, as Yingxia's does
             // (App/MusicView.swift:552 adds none;
