@@ -1035,8 +1035,10 @@ struct LikeCurrentButton<Plate: View>: View {
 
 extension LikeCurrentButton where Plate == EmptyView {
     init(player: PlayerViewModel, size: CGFloat = 15, frame: CGFloat = 30,
-         on: Color = Color(red: 0.95, green: 0.38, blue: 0.42), off: Color = .secondary) {
-        self.init(player: player, size: size, frame: frame, on: on, off: off) { EmptyView() }
+         on: Color = Color(red: 0.95, green: 0.38, blue: 0.42), off: Color = .secondary,
+         onCollect: (() -> Void)? = nil) {
+        self.init(player: player, size: size, frame: frame, on: on, off: off,
+                  onCollect: onCollect) { EmptyView() }
     }
 }
 
