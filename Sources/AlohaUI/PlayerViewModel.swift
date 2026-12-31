@@ -5134,8 +5134,7 @@ public final class PlayerViewModel {
         let toMatch = AlohaPluginManager.shared.browsingPlatforms.filter {
             !knownExt.contains("plugin:\($0.provider)") && $0.provider != "youtube"
         }
-        let keyword = [track.title, track.artist ?? ""]
-            .filter { !$0.isEmpty }.joined(separator: " ")
+        let keyword = AlohaPluginStreamProvider.searchKeyword(track: track)
         let matched = await withTaskGroup(
             of: (String, AlohaPluginSong?).self
         ) { group in

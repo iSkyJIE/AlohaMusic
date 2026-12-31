@@ -574,9 +574,8 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
                                        fee: 0, data: [:], provider: platform.provider)
             if let stream = try? await stream(song, quality: quality) { return stream }
         }
-        let keyword = [track.title, track.artist ?? ""]
-            .filter { !$0.isEmpty }.joined(separator: " ")
-        let songs = try await platform.searchSongs(keyword: keyword, limit: 10)
+        let songs = try await platform.searchSongs(
+            keyword: Self.searchKeyword(track: track), limit: 10)
         guard let match = Self.bestMatch(songs, track: track) else {
             throw SourceError.noResource
         }
@@ -585,7 +584,7 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     }
 
     /// Coda `RecordingMatcher.normalized`
-    /// (RecordingMatcher.swift:92-98): case, width,
+    /// (RecordingMatcher.swift:79-84): case, width,
     /// accents, Traditional/Simplified script and
     /// punctuation do not distinguish two titles or
     /// names. Aloha's old lowercase-alphanumerics form
@@ -594,38 +593,252 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     /// Traditional-metadata track read 未找到这首歌
     /// (Jack 2026-12-30).
     static func normalized(_ text: String) -> String {
-        let simplified = text.applyingTransform(
-            StringTransform("Traditional-Simplified"),
-            reverse: false) ?? text
-        return simplified.folding(
+        simplified(text).folding(
             options: [.caseInsensitive, .diacriticInsensitive,
                       .widthInsensitive],
             locale: Locale(identifier: "en_US_POSIX"))
             .filter { $0.isLetter || $0.isNumber }
     }
 
-    /// Same-recording pick: title must match (equal or
-    /// contained), artist overlap and duration closeness
-    /// break ties; a weak match never plays.
+    static func simplified(_ text: String) -> String {
+        text.applyingTransform(
+            StringTransform("Traditional-Simplified"),
+            reverse: false) ?? text
+    }
+
+    /// Search keyword for a foreign catalog: Coda
+    /// `RecordingTitle.searchKeyword`
+    /// (RecordingTitle.swift:105-114) -- title without
+    /// brackets or dash suffix, because catalogs that
+    /// match keywords literally find nothing for
+    /// "错过缘分也错过了你 (错过了缘分错过你) 宸枫" --
+    /// plus Simplified script for both halves: the
+    /// collect sheet searched the Traditional original
+    /// (愛琴海 周杰倫) on Simplified catalogs and every
+    /// other platform read 匹配不到这首歌 even after
+    /// the matcher learned Traditional/Simplified
+    /// (Jack 2026-12-31). A YouTube "Artist - Topic"
+    /// credit names the channel, not the artist
+    /// (AlohaMotionCover.swift:387-390).
+    static func searchKeyword(track: PlaylistTrack) -> String {
+        var title = track.title.replacingOccurrences(
+            of: #"[(（\[【〔][^)）\]】〕]*[)）\]】〕]"#, with: " ",
+            options: .regularExpression)
+        if let dash = title.range(
+            of: #"\s+[-–—－]\s+"#, options: .regularExpression) {
+            title = String(title[..<dash.lowerBound])
+        }
+        title = simplified(title)
+            .trimmingCharacters(in: .whitespaces)
+        var artist = track.displayArtist ?? ""
+        artist = artist.replacingOccurrences(
+            of: #"\s+-\s+Topic$"#, with: "",
+            options: [.regularExpression, .caseInsensitive])
+        artist = simplified(artist)
+            .trimmingCharacters(in: .whitespaces)
+        return [title.isEmpty ? simplified(track.title) : title,
+                artist]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Coda `RecordingTitle` (RecordingTitle.swift:11-62):
+    /// base title with brackets, dash suffixes and
+    /// featured artists removed, canonical version tags
+    /// (Live, 伴奏, Remix …), and annotation segments
+    /// (translations, sources). Only recognised version
+    /// tags take part in identity; every other bracket
+    /// is an annotation (:7-10).
+    private struct TitleParts {
+        let base: String
+        let versions: Set<String>
+        let annotations: [String]
+        /// Every name this title answers to (:118-120).
+        var names: Set<String> {
+            Set([base] + annotations).subtracting([""])
+        }
+    }
+
+    private static func titleParts(_ raw: String) -> TitleParts {
+        var outside = ""
+        var segments: [String] = []
+        var depth = 0
+        var current = ""
+        for character in raw {
+            if "([（【〔".contains(character) {
+                if depth == 0 { current = "" }
+                else { current.append(character) }
+                depth += 1
+            } else if ")]）】〕".contains(character), depth > 0 {
+                depth -= 1
+                if depth == 0 { segments.append(current) }
+                else { current.append(character) }
+            } else if depth > 0 {
+                current.append(character)
+            } else {
+                outside.append(character)
+            }
+        }
+        if depth > 0 { outside += current }
+        if let dash = outside.range(
+            of: #"\s+[-–—－]\s+"#, options: .regularExpression) {
+            segments.append(String(outside[dash.upperBound...]))
+            outside = String(outside[..<dash.lowerBound])
+        }
+        if let feat = outside.range(
+            of: #"\s+(feat\.?|ft\.?|featuring)\s+"#,
+            options: [.regularExpression, .caseInsensitive]) {
+            segments.append(String(outside[feat.lowerBound...]))
+            outside = String(outside[..<feat.lowerBound])
+        }
+        var versions = Set<String>()
+        var annotations: [String] = []
+        for segment in segments {
+            let tags = versionTags(in: segment)
+            if tags.isEmpty {
+                let key = normalized(segment)
+                if !key.isEmpty { annotations.append(key) }
+            } else {
+                versions.formUnion(tags)
+            }
+        }
+        return TitleParts(base: normalized(outside),
+                          versions: versions,
+                          annotations: annotations)
+    }
+
+    /// Coda `RecordingTitle.tagPatterns` / `versionTags`
+    /// (RecordingTitle.swift:70-100), verbatim.
+    private static let tagPatterns: [(tag: String, pattern: String)] = [
+        ("live", #"\blive\b|现场|現場|演唱会|演唱會|音乐会|ライブ"#),
+        ("inst", #"伴奏|\binst\b|\binst\.|instrumental|karaoke|off\s*vocal|オフボーカル|纯音乐版|純音樂版|消音"#),
+        ("remix", #"remix|\brmx\b|\bmix\b"#),
+        ("dj", #"\bdj\b|dj版|慢摇|慢搖"#),
+        ("acoustic", #"acoustic|不插电|不插電|unplugged"#),
+        ("piano", #"钢琴|鋼琴|piano"#),
+        ("guitar", #"吉他|guitar"#),
+        ("orchestra", #"交响|交響|orchestra|symphon"#),
+        ("female", #"女声|女聲|女生版|female"#),
+        ("male", #"男声|男聲|男生版|(?<!fe)\bmale\b"#),
+        ("chorus", #"合唱版|对唱版|對唱版|duet"#),
+        ("demo", #"\bdemo\b|小样|小樣"#),
+        ("cover", #"\bcover\b|翻唱|翻自"#),
+        ("speed", #"加速|降速|减速|慢速|倍速|sped\s*up|slowed|nightcore|\d(\.\d+)?\s*x\b"#),
+        ("extended", #"extended|加长|加長"#),
+        ("edit", #"radio\s*edit|\bedit\b|剪辑版|剪輯版"#),
+        ("short", #"tv\s*size|tv版|short\s*ver|片段"#),
+        ("lang:yue", #"粤语|粵語"#),
+        ("lang:zh", #"国语|國語|普通话|普通話"#),
+        ("lang:ja", #"日语版|日語版|日文版|japanese\s*ver"#),
+        ("lang:en", #"英文版|英语版|英語版|english\s*ver"#),
+        ("lang:ko", #"韩语版|韓語版|韩文版|korean\s*ver"#),
+    ]
+
+    private static func versionTags(in segment: String) -> Set<String> {
+        let text = segment.lowercased()
+        return Set(tagPatterns.compactMap { item in
+            text.range(of: item.pattern,
+                       options: .regularExpression) == nil
+                ? nil : item.tag
+        })
+    }
+
+    /// Coda `RecordingMatcher.credits` (:87-90) and
+    /// `RecordingArtistName.spellings`
+    /// (RecordingTitle.swift:133-143, without its
+    /// shinjitai table): each credited artist, and the
+    /// spellings it answers to ("Taylor Swift
+    /// (泰勒·斯威夫特)" is also each half alone).
+    private static func creditSpellings(_ text: String) -> [Set<String>] {
+        let cleaned = text.replacingOccurrences(
+            of: #"\s+-\s+Topic$"#, with: "",
+            options: [.regularExpression, .caseInsensitive])
+        let parts = cleaned.components(
+            separatedBy: CharacterSet(charactersIn: "/、,，;；&＆"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return (parts.isEmpty ? [cleaned] : parts).map { name in
+            var outside = "", inside = ""
+            var depth = 0
+            for character in name {
+                if "(（[【".contains(character) {
+                    depth += 1; inside.append(" ")
+                } else if ")）]】".contains(character) {
+                    depth = max(0, depth - 1)
+                } else if depth > 0 {
+                    inside.append(character)
+                } else {
+                    outside.append(character)
+                }
+            }
+            return Set([name, outside, inside].map(normalized))
+                .subtracting([""])
+        }.filter { !$0.isEmpty }
+    }
+
+    /// Same-recording pick. Identity follows Coda
+    /// `RecordingMatcher.titleMatch` (:129-139): equal
+    /// base titles (or an annotation naming the other)
+    /// and exactly the same version tags; an untagged
+    /// title may name a Live target only with a
+    /// near-identical length (:164-167). Aloha's old
+    /// whole-title comparison scored a bare catalog
+    /// title against a YouTube title carrying its
+    /// annotation -- "错过缘分也错过了你" inside
+    /// "错过缘分也错过了你 (错过了缘分错过你)" -- as
+    /// mere containment, so artist or duration
+    /// disagreement dropped it under the threshold and
+    /// every other platform read 匹配不到这首歌
+    /// (Jack 2026-12-31). Artist overlap and duration
+    /// closeness still break ties; a weak match never
+    /// plays or collects.
     static func bestMatch(_ songs: [AlohaPluginSong], track: PlaylistTrack) -> AlohaPluginSong? {
-        let title = normalized(track.title)
-        guard !title.isEmpty else { return nil }
-        let artist = normalized(track.artist ?? "")
+        let target = titleParts(track.title)
+        guard !target.base.isEmpty else { return nil }
+        let targetCredits = creditSpellings(track.artist ?? "")
         var best: (song: AlohaPluginSong, score: Int)?
         for song in songs {
-            let candidate = normalized(song.title)
+            let found = titleParts(song.title)
+            guard !found.base.isEmpty else { continue }
+            let untaggedLive = found.versions.isEmpty
+                && target.versions == ["live"]
+            guard found.versions == target.versions
+                    || untaggedLive else { continue }
             var score = 0
-            if candidate == title { score += 4 }
-            else if candidate.contains(title) || title.contains(candidate) { score += 2 }
-            else { continue }
-            let singer = normalized(song.artists)
-            if !artist.isEmpty, !singer.isEmpty,
-               singer.contains(artist) || artist.contains(singer) { score += 2 }
+            if found.base == target.base {
+                score += 4
+                if normalized(song.title) == normalized(track.title) {
+                    score += 1
+                }
+            } else if !found.names.isDisjoint(with: target.names) {
+                score += 3
+            } else if found.base.contains(target.base)
+                        || target.base.contains(found.base) {
+                score += 2
+            } else { continue }
+            let foundCredits = creditSpellings(song.artists)
+            let artistMatches = targetCredits.contains { wanted in
+                foundCredits.contains { credited in
+                    !credited.isDisjoint(with: wanted)
+                        || credited.contains { spelling in
+                            wanted.contains {
+                                spelling.contains($0)
+                                    || $0.contains(spelling)
+                            }
+                        }
+                }
+            }
+            if artistMatches { score += 2 }
             if let want = track.durationSeconds, song.duration > 0 {
                 let gap = abs(want - song.duration)
-                if gap <= 3 { score += 1 } else if gap > 20 { score -= 2 }
+                if untaggedLive, gap > 2 { continue }
+                if gap <= 3 { score += 1 }
+                else if gap > 20 { score -= 2 }
+            } else if untaggedLive {
+                continue
             }
-            if best == nil || score > best!.score { best = (song, score) }
+            if best == nil || score > best!.score {
+                best = (song, score)
+            }
         }
         return best.flatMap { $0.score >= 4 ? $0.song : nil }
     }

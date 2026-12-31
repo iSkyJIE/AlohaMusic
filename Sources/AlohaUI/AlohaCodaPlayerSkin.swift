@@ -6349,8 +6349,9 @@ final class AlohaSongCommentsStore: ObservableObject {
             missing.insert(platform.provider)
             throw notFound(platform)
         }
-        let keyword = [track.title, track.displayArtist].compactMap { $0 }.joined(separator: " ")
-        let hits = try await platform.searchSongs(keyword: keyword, limit: 20)
+        let hits = try await platform.searchSongs(
+            keyword: AlohaPluginStreamProvider.searchKeyword(track: track),
+            limit: 20)
         // Ranked same-recording pick, never the first hit
         // (SongCommentSources.swift search: identity, then
         // ranked hits; Aloha's bestMatch is that ranking).
@@ -7498,13 +7499,17 @@ private struct AlohaCodaAddToPlaylistColumn: View {
             unmatched.insert(platform.provider)
             return nil
         }
-        let keyword = [track.title, track.displayArtist]
-            .compactMap { $0 }.joined(separator: " ")
         // candidateLimit 10 + strict same-recording pick
-        // (NowPlayingAddToPlaylistColumn.swift:380-395,
-        // AudioSourceTrackMatcher.swift:9-17; Aloha's
-        // bestMatch is that ranking).
-        let hits = (try? await platform.searchSongs(keyword: keyword, limit: 10)) ?? []
+        // (NowPlayingAddToPlaylistColumn.swift:381-402,
+        // AudioSourceTrackMatcher.swift:9-16; Aloha's
+        // bestMatch is that ranking, and its keyword is
+        // the base title in Simplified script -- the raw
+        // annotated/Traditional title searched literally
+        // found nothing on the other platforms, Jack
+        // 2026-12-31).
+        let hits = (try? await platform.searchSongs(
+            keyword: AlohaPluginStreamProvider.searchKeyword(track: track),
+            limit: 10)) ?? []
         guard let best = AlohaPluginStreamProvider.bestMatch(hits, track: track) else {
             unmatched.insert(platform.provider)
             return nil
