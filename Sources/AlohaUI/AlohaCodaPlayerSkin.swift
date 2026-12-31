@@ -6186,19 +6186,35 @@ final class AlohaSongCommentsStore: ObservableObject {
         let all = AlohaPluginManager.shared.browsingPlatforms
             .filter { $0.descriptor.supports("comments") }
         let own = Self.ownProviderID(for: track)
-        providers = all.sorted { ($0.provider == own ? 0 : 1) < ($1.provider == own ? 0 : 1) }
+        providers = all.sorted {
+            (Self.canonicalProviderID($0.provider) == own ? 0 : 1)
+                < (Self.canonicalProviderID($1.provider) == own ? 0 : 1)
+        }
         provider = providers.first
     }
 
+    /// "aloha-qq" and "qq" are the same channel
+    /// (AlohaPluginBrowse.swift canonical provider note);
+    /// the QQ plugin's provider is "qq", so an own id of
+    /// "aloha-qq" never equalled it and the collect sheet
+    /// treated a QQ song's own QQ section as foreign,
+    /// header 未找到这首歌 and all (Jack 2026-12-31).
+    static func canonicalProviderID(_ provider: String) -> String {
+        provider.hasPrefix("aloha-")
+            ? String(provider.dropFirst(6)) : provider
+    }
+
     static func ownProviderID(for track: PlaylistTrack) -> String? {
-        if let ext = track.catalogIDs?[.ext] {
-            return ext.split(separator: "\u{1}", maxSplits: 1).first.map(String.init)
+        if let ext = track.catalogIDs?[.ext],
+           let provider = ext.split(separator: "\u{1}", maxSplits: 1)
+               .first.map(String.init) {
+            return canonicalProviderID(provider)
         }
         switch track.effectiveSource {
-        case .qq: return "aloha-qq"
-        case .netease: return "aloha-netease"
-        case .kuwo: return "aloha-kuwo"
-        case .migu: return "aloha-migu"
+        case .qq: return "qq"
+        case .netease: return "netease"
+        case .kuwo: return "kuwo"
+        case .migu: return "migu"
         // A YouTube track's own platform is the YouTube
         // plugin itself (provider "youtube", videoId is
         // its song id -- AlohaPluginSong.playlistTrack
@@ -6311,14 +6327,13 @@ final class AlohaSongCommentsStore: ObservableObject {
     /// else a title+artist search (SongCommentSources.swift).
     private func resolveSong(on platform: AlohaScriptPlatform) async throws -> AlohaPluginSong {
         if let known = songs[platform.provider] { return known }
-        if missing.contains(platform.provider) { throw notFound(platform) }
-        let channel = platform.provider.hasPrefix("aloha-")
-            ? String(platform.provider.dropFirst(6)) : platform.provider
+        let channel = Self.canonicalProviderID(platform.provider)
         var knownID: String?
         if let ext = track.catalogIDs?[.ext],
            ext.hasPrefix(platform.provider + "\u{1}") {
             knownID = String(ext.dropFirst(platform.provider.count + 1))
-        } else if track.effectiveSource.rawValue == platform.provider {
+        } else if track.effectiveSource.rawValue == platform.provider
+                    || track.effectiveSource.rawValue == channel {
             // Own platform, no search: a YouTube track
             // carries no .ext catalog id (playlistTrack
             // drops it for direct playback) and "youtube"
@@ -6349,16 +6364,17 @@ final class AlohaSongCommentsStore: ObservableObject {
             missing.insert(platform.provider)
             throw notFound(platform)
         }
-        let hits = try await platform.searchSongs(
-            keyword: AlohaPluginStreamProvider.searchKeyword(track: track),
-            limit: 20)
         // Ranked same-recording pick, never the first hit
         // (SongCommentSources.swift search: identity, then
         // ranked hits; Aloha's bestMatch is that ranking).
-        guard let best = AlohaPluginStreamProvider.bestMatch(hits, track: track) else {
+        // A failed search throws its own error and is not
+        // remembered as missing (Jack 2026-12-31).
+        guard let best = try await AlohaPluginStreamProvider.searchMatch(
+            on: platform, track: track, limit: 20) else {
             missing.insert(platform.provider)
             throw notFound(platform)
         }
+        missing.remove(platform.provider)
         AlohaPluginSongRegistry.shared.remember([best])
         songs[platform.provider] = best
         return best
@@ -6995,12 +7011,20 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 && ($0.descriptor.supports("favoriteChanges")
                     || $0.descriptor.supports("playlistTrackAddition"))
         }
-        return all.filter { $0.provider == ownProvider }
-            + all.filter { $0.provider != ownProvider }
+        return all.filter {
+            AlohaSongCommentsStore.canonicalProviderID($0.provider)
+                == ownProvider
+        } + all.filter {
+            AlohaSongCommentsStore.canonicalProviderID($0.provider)
+                != ownProvider
+        }
     }
 
     private var showsPlatformHeaders: Bool {
-        platforms.count > 1 || platforms.first?.provider != ownProvider
+        platforms.count > 1
+            || platforms.first.map {
+                AlohaSongCommentsStore.canonicalProviderID($0.provider)
+            } != ownProvider
     }
 
     /// Signed-in platforms that can create a playlist and add
@@ -7174,7 +7198,8 @@ private struct AlohaCodaAddToPlaylistColumn: View {
             Text(platform.descriptor.name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(foreground)
-            if platform.provider != ownProvider {
+            if AlohaSongCommentsStore.canonicalProviderID(platform.provider)
+                != ownProvider {
                 Text(unmatched.contains(platform.provider)
                      ? L.string("coda.playlist.notFoundSong")
                      : matches[platform.provider] == nil
@@ -7431,6 +7456,12 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     // MARK: Platform loading / matching (:342-478)
 
     private func loadPlatforms() async {
+        // Lists + same-recording match for every platform
+        // first, membership after: the match used to wait
+        // behind the previous platform's playlistSongs
+        // membership loads (a 1051-song YouTube list before
+        // QQ was even searched), so a cancelled/restarted
+        // load left QQ 未找到这首歌 (Jack 2026-12-31).
         for platform in platforms {
             guard !Task.isCancelled else { return }
             if platformLists[platform.provider] == nil,
@@ -7439,7 +7470,11 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                     (try? await platform.userPlaylists()) ?? []
             }
             platformLoaded.insert(platform.provider)
-            guard let target = await target(on: platform) else { continue }
+            _ = await target(on: platform)
+        }
+        for platform in platforms {
+            guard !Task.isCancelled else { return }
+            guard let target = matches[platform.provider] else { continue }
             if let likedList = likedPlaylist(on: platform),
                let songs = try? await platform.playlistSongs(likedList),
                songs.contains(where: { $0.id == target.id }) {
@@ -7460,22 +7495,32 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     /// comments store resolves it).
     private func target(on platform: AlohaScriptPlatform) async -> AlohaPluginSong? {
         if let match = matches[platform.provider] { return match }
-        if unmatched.contains(platform.provider) { return nil }
-        let channel = platform.provider.hasPrefix("aloha-")
-            ? String(platform.provider.dropFirst(6)) : platform.provider
+        // No unmatched short-circuit: Coda's target
+        // searches again on every call until it matches
+        // (NowPlayingAddToPlaylistColumn.swift:381-402);
+        // Aloha returned nil forever after one failed or
+        // cancelled search, so tapping a playlist never
+        // retried and the header stayed 未找到这首歌
+        // (Jack 2026-12-31).
+        let channel = AlohaSongCommentsStore
+            .canonicalProviderID(platform.provider)
         var knownID: String?
         if let ext = track.catalogIDs?[.ext],
            ext.hasPrefix(platform.provider + "\u{1}") {
             knownID = String(ext.dropFirst(platform.provider.count + 1))
-        } else if track.effectiveSource.rawValue == platform.provider {
+        } else if track.effectiveSource.rawValue == platform.provider
+                    || track.effectiveSource.rawValue == channel {
             // Own platform, no search: a YouTube track
             // carries no .ext catalog id (playlistTrack
             // drops it for direct playback) and "youtube"
             // is no MusicPlatform, so it fell through to
             // searching YouTube for its own song and read
             // 未在 YouTube 找到这首歌 (Jack 2026-12-31).
-            // videoId already is this platform's song id
-            // (Models.swift songID(for:) contract).
+            // A host QQ track likewise already carries
+            // the QQ id in videoId even when catalogIDs
+            // is absent. videoId already is this
+            // platform's song id (Models.swift
+            // songID(for:) contract).
             knownID = track.videoId
         } else if let platformID = MusicPlatform(rawValue: channel) {
             knownID = track.songID(for: platformID)
@@ -7493,6 +7538,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                                        ? ["videoId": .string(knownID)] : [:],
                                    provider: platform.provider)
             matches[platform.provider] = song
+            unmatched.remove(platform.provider)
             return song
         }
         guard platform.descriptor.supports("searchSongs") else {
@@ -7501,19 +7547,25 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         }
         // candidateLimit 10 + strict same-recording pick
         // (NowPlayingAddToPlaylistColumn.swift:381-402,
-        // AudioSourceTrackMatcher.swift:9-16; Aloha's
-        // bestMatch is that ranking, and its keyword is
-        // the base title in Simplified script -- the raw
-        // annotated/Traditional title searched literally
-        // found nothing on the other platforms, Jack
-        // 2026-12-31).
-        let hits = (try? await platform.searchSongs(
-            keyword: AlohaPluginStreamProvider.searchKeyword(track: track),
-            limit: 10)) ?? []
-        guard let best = AlohaPluginStreamProvider.bestMatch(hits, track: track) else {
+        // AudioSourceTrackMatcher.swift:9-16). A search
+        // that throws or is cancelled is not 未找到:
+        // Coda marks unmatched only when the search
+        // returned (songs != nil, :396-400); Aloha's
+        // try? turned every error into an empty result
+        // and marked it, permanently (Jack 2026-12-31).
+        let best: AlohaPluginSong?
+        do {
+            best = try await AlohaPluginStreamProvider.searchMatch(
+                on: platform, track: track, limit: 10)
+        } catch {
+            return nil
+        }
+        guard !Task.isCancelled else { return nil }
+        guard let best else {
             unmatched.insert(platform.provider)
             return nil
         }
+        unmatched.remove(platform.provider)
         AlohaPluginSongRegistry.shared.remember([best])
         matches[platform.provider] = best
         return best

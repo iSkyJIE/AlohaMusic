@@ -648,7 +648,11 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     /// (Jack 2026-12-31). A YouTube "Artist - Topic"
     /// credit names the channel, not the artist
     /// (AlohaMotionCover.swift:387-390).
-    static func searchKeyword(track: PlaylistTrack) -> String {
+    /// The base title alone, Simplified: the keyword the
+    /// search page proves a catalog answers (Jack
+    /// 2026-12-31: QQ 搜索「一剪梅」第一首就是费玉清，
+    /// while the collect sheet read 未找到这首歌).
+    static func searchKeywordTitle(track: PlaylistTrack) -> String {
         var title = track.title.replacingOccurrences(
             of: #"[(（\[【〔][^)）\]】〕]*[)）\]】〕]"#, with: " ",
             options: .regularExpression)
@@ -658,14 +662,18 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         }
         title = simplified(title)
             .trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? simplified(track.title) : title
+    }
+
+    static func searchKeyword(track: PlaylistTrack) -> String {
+        let title = searchKeywordTitle(track: track)
         var artist = track.displayArtist ?? ""
         artist = artist.replacingOccurrences(
             of: #"\s+-\s+Topic$"#, with: "",
             options: [.regularExpression, .caseInsensitive])
         artist = simplified(artist)
             .trimmingCharacters(in: .whitespaces)
-        return [title.isEmpty ? simplified(track.title) : title,
-                artist]
+        return [title, artist]
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
 
@@ -879,6 +887,32 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
             }
         }
         return best.flatMap { $0.score >= 4 ? $0.song : nil }
+    }
+
+    /// Cross-platform same-recording search for the
+    /// collect sheet / comments: title+artist first
+    /// (Coda AudioSourceQuery.keyword, AudioSource.swift
+    /// :141-143), then the base title alone -- the exact
+    /// keyword the search page answers with (Jack
+    /// 2026-12-31). Throws when a search itself fails so
+    /// the caller never marks the platform unmatched on
+    /// an error or a cancelled task (Coda target only
+    /// marks unmatched when the search returned,
+    /// NowPlayingAddToPlaylistColumn.swift:381-402);
+    /// nil only when both searches returned and neither
+    /// held the same recording.
+    static func searchMatch(on platform: AlohaScriptPlatform,
+                            track: PlaylistTrack,
+                            limit: Int) async throws -> AlohaPluginSong? {
+        let keyword = searchKeyword(track: track)
+        let hits = try await platform.searchSongs(
+            keyword: keyword, limit: limit)
+        if let best = bestMatch(hits, track: track) { return best }
+        let titleOnly = searchKeywordTitle(track: track)
+        guard titleOnly != keyword, !titleOnly.isEmpty else { return nil }
+        let retry = try await platform.searchSongs(
+            keyword: titleOnly, limit: limit)
+        return bestMatch(retry, track: track)
     }
 
     /// Equal length (at least three characters, so a
