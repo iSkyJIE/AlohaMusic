@@ -2305,6 +2305,13 @@
 "nowplaying.instrumental.title" = "インスト版";
 "Holidays" = "祝日";
 "Holiday Themes" = "祝日のテーマ";
+"Holiday Page" = "祝日のページ";
+"First Tab" = "先頭のタブ";
+"Last Tab" = "最後のタブ";
+"In More" = "「その他」内";
+"Off" = "オフ";
+"New" = "NEW";
+"Holiday Page puts the holiday's music in a Holidays tab." = "「祝日のページ」で、祝日の音楽を「祝日」タブに表示できます。";
 "For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one." = "クリスマス、新年、春節などの祝日のあいだ、アプリはその祝日の色と飾りになり、終わるとあなたのテーマに戻ります。下でテーマを選ぶと、次の祝日まで祝日のテーマはオフになります。";
 "Turn Holidays off to hide all of it." = "「祝日」をオフにすると、すべて非表示になります。";
 
@@ -2314,4 +2321,3 @@
 
 "Not found in music sources" = "音楽ソースに見つかりません";
 
-"The holiday's music sits in a row on the music page while it lasts." = "祝日の間、祝日の音楽が音楽ページの行に表示されます。";

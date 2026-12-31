@@ -1374,9 +1374,6 @@ enum AlohaHomeRoute: Hashable {
     case playlist(SavedPlaylist)
     case collection(MusicCollection)
     case browseGrid(MusicBrowseSection)
-    /// The holiday's page, from the music page's holiday
-    /// row (Yingxia `FestivalPage`, FestivalViews.swift:165).
-    case festival
 }
 
 extension View {
@@ -1467,8 +1464,6 @@ private struct AlohaHomeRouteDestination: View {
             MusicCollectionView(collection: collection, viewModel: viewModel)
         case .browseGrid(let section):
             MusicCollectionsPage(section: section, viewModel: viewModel)
-        case .festival:
-            FestivalPageView(viewModel: viewModel)
         }
     }
 
@@ -1541,6 +1536,7 @@ private struct AlohaPluginNavigationPage: View {
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    @State private var festivals = AlohaFestivals.shared
     @State private var historyCount: Int?
     @State private var showsTabBarEditor = false
 
@@ -1555,7 +1551,18 @@ private struct AlohaPluginNavigationPage: View {
     /// sections into, so all of them list here; the app
     /// More page shows only its overflow (AppMorePage).
     private var sections: [AlohaMainTab] {
-        AlohaMainTab.storedOrder.filter { $0 != .home && $0 != .more }
+        // The Holidays tab in the plugin's More list, where
+        // Holiday Page puts it (Yingxia `placing`,
+        // App/Festivals.swift:143-158): the plugin has no
+        // tab bar of its own, so First Tab and In More both
+        // lead this list and Last Tab ends it.
+        var sections = AlohaMainTab.storedOrder.filter { $0 != .home && $0 != .more }
+        switch festivals.tab {
+        case .first, .more: sections.insert(.festival, at: 0)
+        case .last: sections.append(.festival)
+        case .off, nil: break
+        }
+        return sections
     }
 
     /// Same counts as the app More page (App/AlohaApp.swift
@@ -1676,7 +1683,14 @@ private struct AlohaPluginNavigationPage: View {
             glyph(tab, size: 30, symbolSize: 26)
             Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
-            if let count = count(tab) {
+            if tab == .festival, AlohaFestivals.shared.isNew {
+                Image(systemName: "gift.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(viewModel.settingsStore.settings.themePalette.onAccent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(viewModel.settingsStore.settings.themeAccent, in: Capsule())
+                    .accessibilityLabel(L.string("New"))
+            } else if let count = count(tab) {
                 Text(count, format: .number).font(.subheadline).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -1699,7 +1713,14 @@ private struct AlohaPluginNavigationPage: View {
             HStack(alignment: .top, spacing: 8) {
                 glyph(tab, size: 42, symbolSize: 38, alignment: .topLeading)
                 Spacer(minLength: 0)
-                if let count = count(tab) {
+                if tab == .festival, AlohaFestivals.shared.isNew {
+                    Image(systemName: "gift.fill")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(tint, in: Capsule())
+                        .accessibilityLabel(L.string("New"))
+                } else if let count = count(tab) {
                     Text(count, format: .number)
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .monospacedDigit().lineLimit(1)
@@ -1778,6 +1799,7 @@ private struct AlohaPluginSectionDestination: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
+        case .festival: FestivalPageView(viewModel: viewModel)
         case .settings: SettingsView(
             settingsStore: viewModel.settingsStore,
             subscription: viewModel.subscription,
@@ -2723,12 +2745,6 @@ struct AlohaHomeView: View {
                 sectionView(.resume)
                     .padding(.bottom, sectionBottomPadding(.resume))
             }
-            // The holiday's row above the library group
-            // while one lasts (Yingxia `FestivalShelf` on
-            // Watch Now, FestivalViews.swift:80-101; Jack
-            // 2026-12-30: our own page, published on GitHub,
-            // music only). Nothing when no holiday is on.
-            FestivalShelf(viewModel: viewModel)
             // No padding here: the group carries its own
             // bottom spacing, as Yingxia's does
             // (App/MusicView.swift:552 adds none;

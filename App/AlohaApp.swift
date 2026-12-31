@@ -164,6 +164,9 @@ private struct AlohaMainNavigation: View {
     /// froze at landscape, so turning back left the
     /// chrome bar up and the tab bar/sidebar hidden.
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// The Holidays tab comes and goes with the holiday
+    /// and Holiday Page (Yingxia RootView.swift:362).
+    @State private var festivals = AlohaFestivals.shared
     private var landscape: Bool { orientation.isLandscape }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
@@ -402,6 +405,9 @@ private struct AlohaMainNavigation: View {
         // classic's sidebar form has no bar to
         // minimize, so the watcher follows the
         // accessory's phone-form gate below.
+        .onChange(of: festivals.tab) { _, tab in
+            if tab == nil && selection == .festival { selection = .home }
+        }
         .modifier(AlohaTabBarTint(settingsStore: viewModel.settingsStore))
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar && !showsChromeBar))
         .background {
@@ -1036,6 +1042,7 @@ private struct AlohaMainNavigation: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
+        case .festival: FestivalPageView(viewModel: viewModel)
         case .settings: settingsPage(path: path)
         case .more: EmptyView()
         }
@@ -1103,6 +1110,8 @@ private struct AlohaMainNavigation: View {
             tabStack(.report, path: pathBinding(.report)) { AlohaListeningReportView(viewModel: viewModel) }
         case .library:
             tabStack(.library, path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
+        case .festival:
+            tabStack(.festival, path: pathBinding(.festival)) { FestivalPageView(viewModel: viewModel) }
         case .settings:
             tabStack(.settings, path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
         case .more:
@@ -1325,6 +1334,7 @@ private struct AppMorePage: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
+        case .festival: FestivalPageView(viewModel: viewModel)
         case .more: EmptyView()
         case .settings: SettingsView(
             settingsStore: model.settingsStore,
@@ -1359,6 +1369,7 @@ private struct AppMorePage: View {
                  kubai: entry.tileGlyph(in: TabIconChoices(stored: storedIcons)),
                  tint: tint(entry),
                  count: count(entry),
+                 badge: entry == .festival && AlohaFestivals.shared.isNew,
                  version: entry == .settings && wide
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
                          .map { String(format: L.string("more.version"), $0) }
@@ -1375,7 +1386,16 @@ private struct AppMorePage: View {
             MoreRowGlyph(entry: entry, tint: tint(entry))
             Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
-            if let count = count(entry) {
+            if entry == .festival, AlohaFestivals.shared.isNew {
+                // Yingxia NewBadge gift (App/MoreView.swift:
+                // 469,495; App/Updates.swift:774-784).
+                Image(systemName: "gift.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(settings.themePalette.onAccent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(settings.themeAccent, in: Capsule())
+                    .accessibilityLabel(L.string("New"))
+            } else if let count = count(entry) {
                 Text(count, format: .number).font(.subheadline).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -1495,6 +1515,7 @@ private struct MoreTile: View {
     let tint: Color
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     let count: Int?
+    var badge = false
     var version: String? = nil
 
     var body: some View {
@@ -1511,7 +1532,14 @@ private struct MoreTile: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if let version {
+                if badge {
+                    Image(systemName: "gift.fill")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(tint, in: Capsule())
+                        .accessibilityLabel(L.string("New"))
+                } else if let version {
                     Text(version).font(.subheadline.weight(.medium)).monospacedDigit()
                         .foregroundStyle(.secondary).lineLimit(1)
                 } else if let count {
