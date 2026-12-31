@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchNJ-bootstrap.zip', 'batchNJ-bootstrap.zip']
+    paths: ['**/batchNK-bootstrap.zip', 'batchNK-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchNJ-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchNK-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -37,7 +37,7 @@ jobs:
           echo "a4cb058c82693e06c82c45d5b1fd8f06262034671ce84a8ce94d4c33e8cd1ed7  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
           echo "da80f9f17533eb7a13acefcaf61f4c1949776df220aca1a9bbe759fa1806d0bd  Sources/AlohaUI/AlohaLibraryView.swift" | sha256sum -c -
           echo "254eaa25342fe79a7bcbf3dbea1382c89cd29decb760c06b56fa1f9062db0072  Sources/AlohaUI/AlohaListeningReport.swift" | sha256sum -c -
-          echo "670799fc92a04eab7793cbe6edb00be210ae0b22524f4216bda7e3a8ad00ac10  Sources/AlohaUI/AlohaModule.swift" | sha256sum -c -
+          echo "47256d258b4e34e45de28d326ac58ae251c72befa5a2dc06a2b1bbb3f4d7446c  Sources/AlohaUI/AlohaModule.swift" | sha256sum -c -
           echo "ac21c455d11a3f7fb851d2a7ee30d0fa19d74c0c8d90d86d06a584463688642c  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
           echo "42de4da78a96ebbe1142982e62597b10a068552a8a1007286e314b347301b823  Sources/AlohaUI/AlohaMusicVideos.swift" | sha256sum -c -
           echo "58181ea02d7eaa58308eb510eea4b38b7a5e3cebe37670a7ff2a723646b6bc79  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
@@ -69,11 +69,15 @@ jobs:
           echo "a8b68daf12e879982d9c6cb19cd7521b6280f9a8364e3fbcb2a19dcb0b5d9ece  Sources/AlohaUI/MusicServerViews.swift" | sha256sum -c -
           echo "97800e74efcdf1f0ff947ac7ce4c89b5c69e6f1f252a01b816c75fe1709260d8  Sources/AlohaUI/NowPlayingView.swift" | sha256sum -c -
           echo "23ab79844ac065ae74a6365d4b1aa015a4b58dba03b2179156497e572475f76d  Sources/AlohaUI/PlayerViewModel.swift" | sha256sum -c -
-          echo "f1ed2b0295c38fb4b0d558bd2e52c0f47b4e27de5fbb79dbd70432a3a719e77b  Sources/AlohaUI/SettingsView.swift" | sha256sum -c -
+          echo "0f7a58beaedffb6759c4f2d824dc1ce65eb3071dcb4b3ef9f7a1bd4018d52122  Sources/AlohaUI/SettingsView.swift" | sha256sum -c -
           echo "5c1763b998daad3fbfd2381f52e903b91df0af6998b1456d3e817f927bc4c25f  Sources/AlohaCore/MusicLyrics.swift" | sha256sum -c -
           echo "638b88cd8c272b535f06dc1dd38044604d0372e30f58f923ba80faf828da9e53  Resources/Kubai.xcassets/k-gift-red.imageset/Contents.json" | sha256sum -c -
           echo "0b79373e07234fb46e3dfb5bdaaafdd8d4e87650eacbd83a6f116c49211b4736  Resources/Kubai.xcassets/k-gift-red.imageset/k-gift-red.png" | sha256sum -c -
           echo "9b9acba6e99460ad9985390e3bc4fb7a93f5add3fc8e2b3676c2819436fd7684  Tests/AlohaCoreTests/TabIconChoicesTests.swift" | sha256sum -c -
+          echo "e945e0b031b51a22bded63fcdf2e7c0ccfcd848041bf1997611891b5cf8073c5  Aloha.xcodeproj/project.pbxproj" | sha256sum -c -
+          echo "d22355485cb25e6b326d6cbab7b5b8480649f11c8b3bc4ea1c42fbc760bb6902  manifest.json" | sha256sum -c -
+          echo "c294447d4622448b3fcc54b28ed6cbac96eeff475813e03e69aa2bd5e40d69a9  GnoixPlugin-Info.plist" | sha256sum -c -
+          echo "de664a1029d090c6f92f2f8c94c1405260a85d12a43b447ddd4c24ecc1bce30d  scripts/gen-xcodeproj.py" | sha256sum -c -
           git config user.name iSkyJIE
           git config user.email xpcity@msn.com
           git add -A -- . ':!.github'
@@ -82,7 +86,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "FestivalHeroScene"
+          git commit -m "Release2270101"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev

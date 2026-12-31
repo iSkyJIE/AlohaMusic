@@ -8574,7 +8574,7 @@ enum AlohaAboutInfo {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         #else
         // Keep in sync with AlohaModule's manifest version.
-        "1.26.1222"
+        "2.27.0101"
         #endif
     }
     static var build: String {
