@@ -166,7 +166,15 @@ final class AlohaViewModel: ObservableObject {
     /// as the playlists file). The same store is handed to the
     /// player, so Now Playing can like the current track.
     private let favoritesStore: FavoritesStore
-    @Published var favorites = Favorites()
+    @Published var favorites = Favorites() {
+        didSet { likedTrackKeys = nil }
+    }
+    /// Liked-song keys, rebuilt lazily after `favorites`
+    /// changes: `isLikedSync` runs per visible row (heart
+    /// and classic menu), and scanning the liked list
+    /// building a key per entry made long playlists
+    /// hitch while scrolling (Jack 2026-12-31).
+    private var likedTrackKeys: Set<String>?
     /// A collection pushed from "Go to Album" (a track row's
     /// context menu) or an artist page: the root list owns the
     /// navigation destination, any pushed page can set it.
@@ -714,7 +722,13 @@ final class AlohaViewModel: ObservableObject {
     /// Synchronous liked check against the published list (for row
     /// menus — the async store read would need a Task per row).
     func isLikedSync(track: PlaylistTrack) -> Bool {
-        favorites.tracks.contains { FavoritesStore.trackKey($0) == FavoritesStore.trackKey(track) }
+        if likedTrackKeys == nil {
+            likedTrackKeys = Set(favorites.tracks.map {
+                FavoritesStore.trackKey($0)
+            })
+        }
+        return likedTrackKeys?.contains(
+            FavoritesStore.trackKey(track)) == true
     }
 
     /// Synchronous liked check for a collection.
@@ -4867,8 +4881,18 @@ private struct RowDownloadMark: View {
 private extension View {
     func alohaTrackRowMenu(_ menu: TrackRowMenu,
                            primary: @escaping () -> Void) -> some View {
-        alohaSongMenu(spec: menu.songMenuSpec, primary: primary,
-                      fallback: menu.fallbackMenu)
+        // The fallback is built only when there is no spec
+        // (Jack 2026-12-31: an added YouTube public
+        // playlist scrolled 一卡一卡): building it
+        // unconditionally constructed the whole Yingxia
+        // menu tree -- two isLikedSync scans of the liked
+        // list included -- for every row of a long list,
+        // then threw it away in 沉浸, where the spec
+        // menu is the one that shows.
+        let spec = menu.songMenuSpec
+        return alohaSongMenu(spec: spec, primary: primary,
+                             fallback: spec == nil
+                                 ? menu.fallbackMenu : nil)
     }
 }
 
@@ -5108,6 +5132,12 @@ struct TrackListView: View {
         // Split into one section per computed view (Build #263:
         // one giant List expression is the shape that made the
         // compiler give up type-checking `homeSections`).
+        // Shown songs computed once per body pass: the
+        // sections, Cover Flow items and picker bar each
+        // re-derived them before, and on a long added
+        // YouTube playlist that repeated work landed in
+        // scroll frames (Jack 2026-12-31 一卡一卡).
+        let shown = shownTracks
         List {
             if immersive {
                 codaHeaderSection
@@ -5116,8 +5146,8 @@ struct TrackListView: View {
                 playlistHeaderSection
             }
             noteSections
-            emptyStateSection
-            tracksSection
+            emptyStateSection(shown)
+            tracksSection(shown)
         }
         // The theme canvas (1.0.39, Yingxia `screenBackdrop`):
         // this page never had one — a bare List, so it drew the
@@ -5169,7 +5199,7 @@ struct TrackListView: View {
         // tap does (tracksSection).
         .alohaPhoneCoverFlow(
             title: currentPlaylist.displayTitle,
-            items: shownTracks.enumerated().map { index, track in
+            items: shown.enumerated().map { index, track in
                 AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
                                    coverURL: track.coverURLString.flatMap(URL.init(string:)),
                                    title: track.title, subtitle: track.displayArtist ?? "")
@@ -5179,8 +5209,8 @@ struct TrackListView: View {
             player: viewModel.player, current: nil,
             isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { shownIndex in
-                guard shownTracks.indices.contains(shownIndex) else { return }
-                playShown(shownTracks[shownIndex])
+                guard shown.indices.contains(shownIndex) else { return }
+                playShown(shown[shownIndex])
             })
         // (1.0.116) The filter field (Yingxia
         // `.musicOwnSearch(text:prompt:)`,
@@ -5189,7 +5219,7 @@ struct TrackListView: View {
         .modifier(TrackListSearchGate(active: !immersive, text: $filter))
         // (1.0.99) The picker bar (G3, Yingxia `.musicPickerBar`, `MusicSongPicker.swift:234-268`):
         // pinned to the bottom while the list is in edit mode, above the mini player strip.
-        .musicPickerBar(picker, tracks: shownTracks, viewModel: viewModel, player: player)
+        .musicPickerBar(picker, tracks: shown, viewModel: viewModel, player: player)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -5527,12 +5557,13 @@ struct TrackListView: View {
     /// Yingxia `MusicPlaylistView` empty state
     /// (App/MusicPlaylistViews.swift:200-203): "No Songs Yet" at
     /// `EmptyResults` section scale.
-    @ViewBuilder private var emptyStateSection: some View {
+    @ViewBuilder private func emptyStateSection(
+        _ shown: [PlaylistTrack]) -> some View {
         // (1.0.116) Filtered to nothing is its own empty state
         // (Yingxia `App/MusicPlaylistViews.swift:270-274`):
         // "No Matching Songs" with a magnifying glass, no
         // message.
-        if currentPlaylist.tracks.isEmpty || shownTracks.isEmpty {
+        if currentPlaylist.tracks.isEmpty || shown.isEmpty {
             let noSongs = currentPlaylist.tracks.isEmpty
             Section {
                 VStack(spacing: 16) {
@@ -5563,25 +5594,33 @@ struct TrackListView: View {
         }
     }
 
-    private var tracksSection: some View {
-        Section {
+    private func tracksSection(
+        _ shown: [PlaylistTrack]) -> some View {
+        // Downloaded ids and the last row id, once for the
+        // whole section: per row they were a linear scan
+        // of the downloads list and a `shownTracks`
+        // re-derivation, multiplied by every row of a
+        // long playlist (Jack 2026-12-31).
+        let downloadedIDs = Set(downloadsStore.tracks.map(\.id))
+        let lastID = shown.last?.id
+        return Section {
             // (1.0.116) The rows are the filtered songs, but the
             // whole playlist stays the queue (Yingxia
             // `App/MusicPlaylistViews.swift:275-282`): playing a
             // song found by searching goes on to its neighbours
             // in the playlist, so the play index is looked up in
             // the full list.
-            ForEach(shownTracks) { track in
+            ForEach(shown) { track in
                 // (1.0.99) The shared row (G3, Yingxia `MusicPlaylistView`,
                 // `MusicPlaylistViews.swift:287-289`, HEAD 1e1ac37): the row itself is the
                 // Button — a tap picks while the edit mode is on, and plays otherwise —
                 // with the download slot, activity mark and tappable heart, as on every
                 // other list. The hand-rolled row copy is deleted.
                 MusicTrackRow(track: track, viewModel: viewModel,
-                              downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                              picker: picker, pickable: shownTracks,
+                              downloadedMark: downloadedIDs.contains(track.videoId),
+                              picker: picker, pickable: shown,
                               codaDetail: immersive,
-                              codaDivider: track.id != shownTracks.last?.id) {
+                              codaDivider: track.id != lastID) {
                     playShown(track)
                 }
                     .contentShape(Rectangle())
