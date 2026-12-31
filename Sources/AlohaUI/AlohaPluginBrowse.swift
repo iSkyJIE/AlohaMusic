@@ -10465,10 +10465,19 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // (#603's exact failure, GN: side below
             // layoutWidth disabled the mirror).
             // Regular forms keep the capped column.
-            let width = horizontalSizeClass == .compact
-                ? safeWidth
-                : min(max(pageWidth ?? safeWidth, 1),
-                      safeWidth, 1240)
+            // batchNT (Jack 2026-12-31 04:20 HST:
+            // Duo展开竖屏横屏歌手页封面左右没有
+            // 全满屏): the cover container is the
+            // safe width on every form, never the
+            // 1240 content column -- Yingxia's
+            // backdrop artWidth is the full page
+            // width (DiscoverArtwork.swift:348
+            // artWidth: max(width, proxy.size.width)),
+            // the column cap is for content only.
+            // Inner screen has no rail, so safe
+            // width is the window's left-to-right
+            // full width in both orientations.
+            let width = safeWidth
             // batchLA: box = source ratio at safe
             // width (square box, tall 3:4, original
             // ratio), whole cover, no crop; wide
@@ -10712,7 +10721,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         .allowsHitTesting(false)
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
-                            coverBlur: coverBlur)
+                            coverBlur: coverBlur,
+                            fillWidth: width >= 600)
                         // Still hides once the dynamic
                         // cover is ready (batchIY,
                         // Yingxia DiscoverArtwork
@@ -10798,6 +10808,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
+                        fillBox: width >= 600,
                         onReady: {
                             // batchMZ: level-triggered
                             // onReady; same-value @State
@@ -11056,7 +11067,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     @ViewBuilder
     private func artwork(_ paint: AlohaYingxiaPaint,
                          width: CGFloat, heroHeight: CGFloat,
-                         coverBlur: CGFloat) -> some View {
+                         coverBlur: CGFloat,
+                         fillWidth: Bool = false) -> some View {
         // batchKO (Jack 2026-12-27 14:44 HST two
         // screenshots: static JJ Lin foot faded
         // pale and cut off above the title, dynamic
@@ -11088,7 +11100,21 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // deforms, sides crop under the container
         // edges exactly as Yingxia's clipped box.
         ZStack(alignment: .top) {
-            Image(decorative: paint.image, scale: 1).resizable().scaledToFit()
+            // batchNT: wide forms (inner portrait/
+            // landscape, iPad) cap heroHeight at
+            // min(760, 0.7 x width), so aspect-fit
+            // tall/square art sat narrower than the
+            // box with ground bands left and right.
+            // Yingxia fills the hero box width
+            // (DiscoverArtwork.swift:458-466
+            // scaledToFill frame artWidth x
+            // pictureHeight, clipped to the hero):
+            // fill left-to-right, crop top/bottom
+            // only. Narrow forms keep fit-whole:
+            // their box already takes the source
+            // ratio, so fit is exact full width.
+            Image(decorative: paint.image, scale: 1).resizable()
+                .aspectRatio(contentMode: fillWidth ? .fill : .fit)
                 // batchMN: top-aligned in the hero
                 // box, as the motion layer's video
                 // is (AlohaMotionCover top y: 0);

@@ -579,8 +579,12 @@ final class AlohaMotionCoverStore {
         // title-only before its songs load, and
         // that miss must not poison the
         // song-carrying query arriving after.
+        // collection4 (batchNU): artist pages no
+        // longer fall back to a song's album
+        // motion cover, so album videos cached
+        // under artist keys must not serve again.
         let base = query.track != nil
-            ? "collection3t|" : "collection3|"
+            ? "collection4t|" : "collection4|"
         return base + "\(query.kind.rawValue)|"
             + AlohaMotionCoverMatcher.normalized(query.title)
     }
@@ -707,20 +711,18 @@ final class AlohaMotionCoverStore {
                     return dest
                 }
                 // No exact Apple artist motion
-                // artwork: fall back to the
-                // page's songs (batchMY), the
-                // same unified cover playlist
-                // pages already get.
-                let fallback = await songFallbackVideo(
-                    [query.track].compactMap { $0 } + query.fallbackTracks)
-                if let file = fallback.file {
-                    entries[key] = Entry(file: file.lastPathComponent,
-                                         matched: true, checkedAt: Date())
-                    save()
-                    return file
-                }
+                // artwork: stay on the artist's
+                // own still cover. The batchMY
+                // song fallback showed a song's
+                // album image/video on the artist
+                // page (Jack 2026-12-31 04:29
+                // HST: some artists pull album
+                // image and motion) -- an artist
+                // page only ever shows the
+                // artist's own artwork. Playlist
+                // pages keep the song fallback.
                 entries[key] = Entry(file: nil,
-                                     matched: matched || fallback.matched,
+                                     matched: matched,
                                      checkedAt: Date()); save()
                 return nil
             }
@@ -1030,6 +1032,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// 28% into the painted foot. Nil keeps the
     /// detail hero form.
     var yingxiaBackgroundHeight: CGFloat? = nil
+    /// batchNT (Jack 2026-12-31 04:20 HST):
+    /// wide hero box (inner portrait/landscape)
+    /// fills left-to-right like the still --
+    /// aspect-fill crop top/bottom, never
+    /// aspect-fit letterbox bands at the sides.
+    var fillBox = false
     /// Fired once the dynamic cover's first frame
     /// is ready (batchIY, Jack 2026-12-26 #636:
     /// 上滑时有个重叠的封面). Yingxia hides its
@@ -1135,6 +1143,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     init(query: AlohaDetailMotionQuery, coverURL: URL?,
          pageWidth: CGFloat,
          yingxiaBackgroundHeight: CGFloat? = nil,
+         fillBox: Bool = false,
          onReady: (() -> Void)? = nil,
          onAspect: ((CGFloat) -> Void)? = nil,
          playbackEnabled: Bool = true,
@@ -1143,6 +1152,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         self.coverURL = coverURL
         self.pageWidth = pageWidth
         self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
+        self.fillBox = fillBox
         self.onReady = onReady
         self.onAspect = onAspect
         self.playbackEnabled = playbackEnabled
@@ -1590,7 +1600,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                      // its box,
                                      // DiscoverArtwork
                                      // .swift:308-325).
-                                     fitWhole: true, // batchLA: never crop, Yingxia box too
+                                     fitWhole: !fillBox, // batchLA narrow fit-whole; batchNT wide fill
                                      onAspect: { aspect in
                                          if abs(aspect - videoAspect) > 0.01 {
                                              videoAspect = aspect

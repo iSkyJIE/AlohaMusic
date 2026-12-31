@@ -1046,8 +1046,11 @@ struct MusicArtistView: View {
         // (`search@1.searchArtists`), else the host Apple
         // catalog behind the gate; neither, no record.
         let matches = await AlohaChannelPlugin.searchArtists("apple", query: name)
+        // Exact name only (batchNU, Jack
+        // 2026-12-31): the first-hit fallback
+        // could put another artist's picture
+        // on this artist's page.
         return matches.first { SourcedSearch.normalize($0.name) == SourcedSearch.normalize(name) }
-            ?? matches.first
     }
 
     // MARK: Play
