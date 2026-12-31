@@ -6199,7 +6199,17 @@ final class AlohaSongCommentsStore: ObservableObject {
         case .netease: return "aloha-netease"
         case .kuwo: return "aloha-kuwo"
         case .migu: return "aloha-migu"
-        default: return nil
+        // A YouTube track's own platform is the YouTube
+        // plugin itself (provider "youtube", videoId is
+        // its song id -- AlohaPluginSong.playlistTrack
+        // drops the .ext catalog id so playback goes
+        // direct, Jack 2026-12-20). Without this the
+        // collect sheet treated YouTube as a foreign
+        // platform and searched it for its own song,
+        // reading 未找到这首歌 (Jack 2026-12-31).
+        case .youtube: return "youtube"
+        case .spotify: return "spotify"
+        case .ext: return nil
         }
     }
 
@@ -6308,6 +6318,16 @@ final class AlohaSongCommentsStore: ObservableObject {
         if let ext = track.catalogIDs?[.ext],
            ext.hasPrefix(platform.provider + "\u{1}") {
             knownID = String(ext.dropFirst(platform.provider.count + 1))
+        } else if track.effectiveSource.rawValue == platform.provider {
+            // Own platform, no search: a YouTube track
+            // carries no .ext catalog id (playlistTrack
+            // drops it for direct playback) and "youtube"
+            // is no MusicPlatform, so it fell through to
+            // searching YouTube for its own song and read
+            // 未在 YouTube 找到这首歌 (Jack 2026-12-31).
+            // videoId already is this platform's song id
+            // (Models.swift songID(for:) contract).
+            knownID = track.videoId
         } else if let platformID = MusicPlatform(rawValue: channel) {
             knownID = track.songID(for: platformID)
         }
@@ -6318,7 +6338,10 @@ final class AlohaSongCommentsStore: ObservableObject {
                                    album: track.album ?? "",
                                    coverURL: track.coverURL,
                                    duration: track.durationSeconds ?? 0,
-                                   fee: 0, data: [:], provider: platform.provider)
+                                   fee: 0,
+                                   data: platform.provider == "youtube"
+                                       ? ["videoId": .string(knownID)] : [:],
+                                   provider: platform.provider)
             songs[platform.provider] = song
             return song
         }
@@ -7443,6 +7466,16 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         if let ext = track.catalogIDs?[.ext],
            ext.hasPrefix(platform.provider + "\u{1}") {
             knownID = String(ext.dropFirst(platform.provider.count + 1))
+        } else if track.effectiveSource.rawValue == platform.provider {
+            // Own platform, no search: a YouTube track
+            // carries no .ext catalog id (playlistTrack
+            // drops it for direct playback) and "youtube"
+            // is no MusicPlatform, so it fell through to
+            // searching YouTube for its own song and read
+            // 未在 YouTube 找到这首歌 (Jack 2026-12-31).
+            // videoId already is this platform's song id
+            // (Models.swift songID(for:) contract).
+            knownID = track.videoId
         } else if let platformID = MusicPlatform(rawValue: channel) {
             knownID = track.songID(for: platformID)
         }
@@ -7454,7 +7487,10 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                                    album: track.album ?? "",
                                    coverURL: track.coverURL,
                                    duration: track.durationSeconds ?? 0,
-                                   fee: 0, data: [:], provider: platform.provider)
+                                   fee: 0,
+                                   data: platform.provider == "youtube"
+                                       ? ["videoId": .string(knownID)] : [:],
+                                   provider: platform.provider)
             matches[platform.provider] = song
             return song
         }
