@@ -1432,8 +1432,10 @@ private struct ColorThemeTile: View {
 // MARK: - Holidays (Yingxia `Festivals`, App/Festivals.swift; `FestivalFeed`, Sources/TVCore/FestivalFeed.swift)
 //
 // The holidays Aloha itself publishes on GitHub
-// (`festival.json` in iSkyJIE/AlohaMusic, dev branch — Jack
-// edits that one file on GitHub to publish; Jack 2026-12-30:
+// (`festival.json` in its own repository,
+// TheSkyAloha/Aloha-festival, main branch — Jack edits
+// that one file on GitHub to publish, apart from the
+// code's dev/main; Jack 2026-12-30:
 // the page is ours, music only, not Yingxia's website feed
 // with its films and branding). The form is Yingxia's
 // (FestivalFeed.swift:86-160): while one lasts the app wears
@@ -1570,7 +1572,7 @@ extension FestivalStyle: Codable {}
 /// `check`); reads are the worn theme and switches.
 @Observable final class AlohaFestivals: @unchecked Sendable {
     static let shared = AlohaFestivals()
-    private static let address = URL(string: "https://raw.githubusercontent.com/iSkyJIE/AlohaMusic/dev/festival.json")!
+    private static let address = URL(string: "https://raw.githubusercontent.com/TheSkyAloha/Aloha-festival/main/festival.json")!
 
     /// The holiday on now; nil with Holidays switched off.
     private(set) var current: AlohaFestivalFeed.Festival?
