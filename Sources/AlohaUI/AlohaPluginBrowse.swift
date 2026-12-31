@@ -905,10 +905,48 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
                             track: PlaylistTrack,
                             limit: Int) async throws -> AlohaPluginSong? {
         let keyword = searchKeyword(track: track)
+        let titleOnly = searchKeywordTitle(track: track)
+        // Host catalog first for qq/netease/kuwo/migu: the
+        // same Yingxia catalog search the search page
+        // answers with at once (Jack 2026-12-31: 搜索都能
+        // 直接搜索出来), 6 s timeout (MusicCatalogs.swift
+        // QQMusicCatalog.timeout), while the plugin JS
+        // searchSongs call carries the runtime's 20 s
+        // callTimeout per keyword (AlohaPluginRuntime
+        // .callTimeout) -- two keywords, 40 s of 正在匹配
+        // 这首歌, and a thrown/timed-out plugin search
+        // left the header matching forever. The plugin
+        // still owns the collect write; only the match
+        // lookup moves. Plugin search stays as fallback
+        // when the host catalog throws or finds nothing.
+        let channel = platform.provider.hasPrefix("aloha-")
+            ? String(platform.provider.dropFirst(6)) : platform.provider
+        if let musicPlatform = MusicPlatform(rawValue: channel),
+           let catalog = AlohaChannelPlugin.hostCatalog(musicPlatform) {
+            for query in [keyword, titleOnly] where !query.isEmpty {
+                if query == titleOnly && titleOnly == keyword { continue }
+                guard let found = try? await catalog.search(query, page: 1)
+                else { continue }
+                let songs = found.prefix(limit).compactMap { hit in
+                    hit.songID(for: musicPlatform).map { id in
+                        AlohaPluginSong(
+                            id: id, title: hit.title,
+                            artists: hit.displayArtist ?? "",
+                            album: hit.album ?? "",
+                            coverURL: hit.coverURL,
+                            duration: hit.durationSeconds ?? 0,
+                            fee: 0, data: [:],
+                            provider: platform.provider)
+                    }
+                }
+                if let best = bestMatch(songs, track: track) {
+                    return best
+                }
+            }
+        }
         let hits = try await platform.searchSongs(
             keyword: keyword, limit: limit)
         if let best = bestMatch(hits, track: track) { return best }
-        let titleOnly = searchKeywordTitle(track: track)
         guard titleOnly != keyword, !titleOnly.isEmpty else { return nil }
         let retry = try await platform.searchSongs(
             keyword: titleOnly, limit: limit)

@@ -1426,6 +1426,7 @@
 "coda.comments.load" = "再読み込み";
 "coda.comments.missingSong" = "この曲はありません";
 "coda.playlist.createOnPlatform" = "%@に新しいプレイリストを作成";
+"coda.playlist.matchFailed" = "照合に失敗、プレイリストをタップして再試行";
 "coda.playlist.matching" = "この曲を照合中…";
 "coda.playlist.matched" = "同じ曲に照合済み";
 "coda.playlist.notFoundSong" = "曲が見つかりません";

@@ -6981,6 +6981,11 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     /// The same recording on each platform, once matched.
     @State private var matches: [String: AlohaPluginSong] = [:]
     @State private var unmatched: Set<String> = []
+    /// Providers whose match search itself failed (threw /
+    /// timed out): not 未找到, and no longer shown as
+    /// 正在匹配 forever -- tapping a playlist retries
+    /// through target() (Jack 2026-12-31).
+    @State private var matchFailed: Set<String> = []
 
     private var liked: Bool { viewModel.isLikedSync(track: track) }
     private var likedName: String { L.string("coda.playlist.likedName") }
@@ -7202,6 +7207,8 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 != ownProvider {
                 Text(unmatched.contains(platform.provider)
                      ? L.string("coda.playlist.notFoundSong")
+                     : matchFailed.contains(platform.provider)
+                     ? L.string("coda.playlist.matchFailed")
                      : matches[platform.provider] == nil
                      ? L.string("coda.playlist.matching")
                      : L.string("coda.playlist.matched"))
@@ -7539,6 +7546,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                                    provider: platform.provider)
             matches[platform.provider] = song
             unmatched.remove(platform.provider)
+            matchFailed.remove(platform.provider)
             return song
         }
         guard platform.descriptor.supports("searchSongs") else {
@@ -7558,9 +7566,16 @@ private struct AlohaCodaAddToPlaylistColumn: View {
             best = try await AlohaPluginStreamProvider.searchMatch(
                 on: platform, track: track, limit: 10)
         } catch {
+            // A failed search is its own state: leaving it
+            // unmarked read 正在匹配这首歌 forever
+            // (Jack 2026-12-31).
+            if !Task.isCancelled {
+                matchFailed.insert(platform.provider)
+            }
             return nil
         }
         guard !Task.isCancelled else { return nil }
+        matchFailed.remove(platform.provider)
         guard let best else {
             unmatched.insert(platform.provider)
             return nil

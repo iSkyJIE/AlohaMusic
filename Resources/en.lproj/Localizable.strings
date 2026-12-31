@@ -1453,6 +1453,7 @@
 "coda.comments.load" = "Reload";
 "coda.comments.missingSong" = "Song not available here";
 "coda.playlist.createOnPlatform" = "New playlist on %@";
+"coda.playlist.matchFailed" = "Match failed, tap a playlist to retry";
 "coda.playlist.matching" = "Matching this song…";
 "coda.playlist.matched" = "Matched to the same song";
 "coda.playlist.notFoundSong" = "Song not found";

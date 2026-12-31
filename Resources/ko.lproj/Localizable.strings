@@ -1426,6 +1426,7 @@
 "coda.comments.load" = "다시 불러오기";
 "coda.comments.missingSong" = "이 곡이 없습니다";
 "coda.playlist.createOnPlatform" = "%@에 새 플레이리스트 만들기";
+"coda.playlist.matchFailed" = "매칭 실패, 재생목록을 눌러 다시 시도";
 "coda.playlist.matching" = "이 곡을 찾는 중…";
 "coda.playlist.matched" = "같은 곡으로 찾음";
 "coda.playlist.notFoundSong" = "곡을 찾을 수 없습니다";

@@ -1426,6 +1426,7 @@
 "coda.comments.load" = "重新載入";
 "coda.comments.missingSong" = "暫無此歌曲";
 "coda.playlist.createOnPlatform" = "在%@新建歌單";
+"coda.playlist.matchFailed" = "匹配失敗，點歌單重試";
 "coda.playlist.matching" = "正在匹配這首歌…";
 "coda.playlist.matched" = "已匹配到同一首歌";
 "coda.playlist.notFoundSong" = "未找到這首歌";
