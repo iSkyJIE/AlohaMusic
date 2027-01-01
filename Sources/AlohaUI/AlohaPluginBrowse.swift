@@ -11133,7 +11133,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     AlohaDetailMotionArtwork(
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
-                        yingxiaBackgroundHeight: heroHeight,
+                        // batchOI: taller by the
+                        // lift, offset up below, so
+                        // the video fills to the
+                        // hero foot like the still
+                        // (batchOH lifted a hero-
+                        // tall video and left the
+                        // dissolve zone empty).
+                        yingxiaBackgroundHeight: heroHeight
+                            + coverLift,
                         fillBox: width >= 600,
                         wideVariant: width >= 600,
                         onReady: {
@@ -11158,8 +11166,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // same fraction so it stays
                         // registered to the plate
                         // dissolve, not the face.
-                        footFadeShift: heroHeight > 0
-                            ? coverLift / heroHeight : 0) {
+                        // batchOI: no shift -- the
+                        // taller box's own 0.86
+                        // fade lands at 0.83 hero
+                        // in plate coordinates,
+                        // inside the outer 0.72
+                        // dissolve, same form as
+                        // the still's inner mask.
+                        footFadeShift: 0) {
                         Color.clear.frame(height: 0)
                     }
                     // batchOH: lift the video
@@ -11465,16 +11479,32 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // centred letterboxing put the
                 // still's real foot inside the
                 // masks' opaque zone.
+                // batchOI (Jack 2026-12-31 21:02
+                // HST hard cut at the chin, mask
+                // gone): batchOH clipped the
+                // picture to the hero frame
+                // BEFORE lifting it, so the
+                // lifted picture ended hard at
+                // 0.8 hero and the 0.72 -> 1
+                // dissolve had no picture left
+                // to dissolve -- only the wash
+                // shadow on bare ground. The
+                // picture frame is now hero +
+                // lift tall and the clip to the
+                // hero frame happens AFTER the
+                // lift: the sampling window
+                // moves up one fifth, the
+                // picture still fills to the
+                // hero foot, and the dissolve
+                // gradient overlaps the
+                // picture's own lower part.
+                .frame(width: width,
+                       height: heroHeight + contentLift,
+                       alignment: .top)
+                .offset(y: -contentLift)
                 .frame(width: width, height: heroHeight,
                        alignment: .top)
-                // Clip tall art overflow to its frame.
                 .clipped()
-                // batchOH: picture content lifts
-                // inside the hero frame (clipped
-                // by the outer frame below); the
-                // masks after this stay in plate
-                // coordinates.
-                .offset(y: -contentLift)
             // Foot fade: the dynamic layer's own
             // footFade gradient (batchKD/KM/KO
             // above), same stops 0.86 -> 1 in the
