@@ -10595,10 +10595,44 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// forms, nil narrow (see the environment
     /// key): 0.95 of the band, title inside the
     /// foot dissolve exactly as narrow forms.
+    /// Unified framework drop (batchOJ, Jack
+    /// 2026-12-31 21:04 HST: 都是统一一套的
+    /// 框架，不可能只修改播放按钮和标题，
+    /// 都需要统一元素向下移才对): ONE offset
+    /// for the whole framework element group
+    /// on the wide artist form -- plate
+    /// ground, mirrored wash, both dissolve
+    /// masks, solid reconnect (the backdrop
+    /// plate offset below) and the title
+    /// placeholder here, so subtitle,
+    /// metadata, play row and content start
+    /// ride down with it, every relative
+    /// registration unchanged. Half the
+    /// picture lift (0.1 hero: inner
+    /// portrait 33pt, inner landscape
+    /// 38pt); the picture content lifts by
+    /// lift + drop inside the dropped plate,
+    /// so its net position stays exactly
+    /// batchOG's one-fifth lift and the face
+    /// gains the full drop of clearance from
+    /// the dissolve/title/play group.
+    /// Landscape title lands 423/699 =
+    /// 60.5% (Apple Music ~59%); portrait
+    /// 370/993 = 37.3%. Album/playlist keep
+    /// the undropped framework: no picture
+    /// lift there and their title already
+    /// sits at the cover foot -- dropping
+    /// them would break that registration.
+    private func frameworkDrop(width: CGFloat) -> CGFloat {
+        artistWideCoverLift && width >= 600
+            ? heroHeight(width: width) * 0.1 : 0
+    }
+
     private var widePlaceholderHeight: CGFloat? {
         let width = liveSafeWidth
         guard width >= 600 else { return nil }
         return heroHeight(width: width) * 0.95
+            + frameworkDrop(width: width)
     }
 
     func body(content: Content) -> some View {
@@ -10910,6 +10944,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // comment above).
             let coverLift = artistWideCoverLift
                 && width >= 600 ? heroHeight * 0.2 : 0
+            // batchOJ: the one unified drop for
+            // the whole plate (see
+            // frameworkDrop); picture content
+            // below lifts by lift + drop so its
+            // net position is unchanged.
+            let frameworkDrop = frameworkDrop(width: width)
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -11042,7 +11082,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             heroHeight: heroHeight,
                             coverBlur: coverBlur,
                             fillWidth: width >= 600,
-                            contentLift: coverLift)
+                            contentLift: coverLift + frameworkDrop)
                         // Still hides once the dynamic
                         // cover is ready (batchIY,
                         // Yingxia DiscoverArtwork
@@ -11141,7 +11181,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // tall video and left the
                         // dissolve zone empty).
                         yingxiaBackgroundHeight: heroHeight
-                            + coverLift,
+                            + coverLift + frameworkDrop,
                         fillBox: width >= 600,
                         wideVariant: width >= 600,
                         onReady: {
@@ -11181,7 +11221,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // this fixed hero frame; the
                     // outer 0.72 dissolve mask
                     // below stays plate-registered.
-                    .offset(y: -coverLift)
+                    .offset(y: -(coverLift + frameworkDrop))
                     }
                     .frame(width: width, height: heroHeight)
                     .clipped()
@@ -11291,6 +11331,20 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             }
             .frame(width: width, height: plateHeight,
                    alignment: .top)
+            // batchOJ: whole framework plate --
+            // ground, wash, masks, solid
+            // reconnect -- drops by the one
+            // unified offset, same value the
+            // title placeholder adds, so mask,
+            // title, subtitle, metadata, play
+            // row and content keep their exact
+            // relative positions, all lower.
+            // The whole-window sampled ground
+            // behind fills the strip above the
+            // dropped plate; the picture,
+            // compensated inside, still fills
+            // to the window top.
+            .offset(y: frameworkDrop)
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
             // Re-register the extension when the
