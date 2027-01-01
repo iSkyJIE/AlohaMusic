@@ -13049,23 +13049,32 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     }
 
     /// batchOS (Jack 2027-01-01 03:13 HST): Apple
-    /// Music form on the Duo inner wide artist page
-    /// -- star circle left, play circle centre, more
-    /// circle right. 56 diameter = the capsule row
-    /// height, so the play landing / solid-ground
-    /// transition does not move. Outer, album /
-    /// playlist, iPad split (sidebarLayout) and
-    /// default keep the capsule.
+    /// Music form on the artist page -- star circle
+    /// left, play circle centre, more circle right.
+    /// batchOX (Jack 2027-01-01 06:27 HST: 外屏也
+    /// 同样改这个播放按钮): phone idiom both Duo
+    /// displays (outer + inner) and straight iPhone;
+    /// album / playlist and iPad (pad idiom /
+    /// sidebarLayout) keep the capsule.
     private var circularPlayButton: Bool {
         motionQuery?.kind == .artist && yingxiaCover
             && sidebarLayout == nil
-            && effectiveWidth >= 600
+            && UIDevice.current.userInterfaceIdiom == .phone
     }
 
     @ViewBuilder private var playButton: some View {
         if circularPlayButton {
             Button { onPlay() } label: {
-                Image(systemName: showsPause ? "pause.fill" : "play.fill")
+                // batchOY (Jack 2027-01-01 06:29 HST:
+                // 应该是透明，没有半透明): solid
+                // circle, triangle fully transparent
+                // knockout showing background through
+                // (destinationOut in compositingGroup,
+                // Apple SwiftUI blendMode). Pause same.
+                ZStack {
+                    Circle()
+                        .fill(colorScheme == .dark ? Color.white : Color.black)
+                    Image(systemName: showsPause ? "pause.fill" : "play.fill")
                     // batchOV (Jack 2027-01-01 06:20 HST:
                     // 播放圆钮也不是苹果音乐那个一样):
                     // Apple frame measured play:side =
@@ -13075,9 +13084,18 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     .offset(x: showsPause ? 0 : 2)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 66, height: 66)
-                    .foregroundStyle(colorScheme == .dark ? .black : .white)
-                    .background(colorScheme == .dark ? Color.white : Color.black, in: Circle())
-                    .contentShape(Circle())
+                    // batchOW (Jack 2027-01-01 06:25 HST:
+                    // 里面的箭头按钮是半透明的): Apple
+                    // frame triangle (82,88,105) on the
+                    // 254 white circle = black at ~0.67
+                    // alpha / background showing through,
+                    // not solid black. Sides already
+                    // glass (translucent) per Apple frame.
+                        .blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                .frame(width: 66, height: 66)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .disabled(!canPlay)
@@ -14410,11 +14428,13 @@ private struct AlohaPluginSongListPage: View {
     }
 
     /// batchOS: same Apple circular play form as
-    /// AlohaCodaCollectionHeader, plugin artist page
-    /// on the Duo inner wide screen only.
+    /// AlohaCodaCollectionHeader, plugin artist page.
+    /// batchOX (Jack 2027-01-01 06:27 HST): phone
+    /// idiom both Duo displays; iPad / default keep
+    /// the capsule.
     private var circularPlayButton: Bool {
         artist != nil && immersive && !usesIPadSplit
-            && AlohaDetailPageWidth.clamped(pageWidth) >= 600
+            && UIDevice.current.userInterfaceIdiom == .phone
     }
 
     @ViewBuilder private var playButton: some View {
@@ -14426,7 +14446,12 @@ private struct AlohaPluginSongListPage: View {
                     alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
                 }
             } label: {
-                Image(systemName: showsPause ? "pause.fill" : "play.fill")
+                // batchOY: solid circle, transparent
+                // knockout triangle (destinationOut).
+                ZStack {
+                    Circle()
+                        .fill(colorScheme == .dark ? Color.white : Color.black)
+                    Image(systemName: showsPause ? "pause.fill" : "play.fill")
                     // batchOV (Jack 2027-01-01 06:20 HST:
                     // 播放圆钮也不是苹果音乐那个一样):
                     // Apple frame measured play:side =
@@ -14436,9 +14461,18 @@ private struct AlohaPluginSongListPage: View {
                     .offset(x: showsPause ? 0 : 2)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 66, height: 66)
-                    .foregroundStyle(colorScheme == .dark ? .black : .white)
-                    .background(colorScheme == .dark ? Color.white : Color.black, in: Circle())
-                    .contentShape(Circle())
+                    // batchOW (Jack 2027-01-01 06:25 HST:
+                    // 里面的箭头按钮是半透明的): Apple
+                    // frame triangle (82,88,105) on the
+                    // 254 white circle = black at ~0.67
+                    // alpha / background showing through,
+                    // not solid black. Sides already
+                    // glass (translucent) per Apple frame.
+                        .blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                .frame(width: 66, height: 66)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .disabled(displayed.isEmpty)
