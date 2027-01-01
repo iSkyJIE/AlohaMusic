@@ -11646,7 +11646,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // 703), where the solid ground,
         // picture dissolved by then, takes
         // over.
-        let plate = frameworkDrop + heroHeight * 1.75
+        let plate = frameworkDrop + heroHeight * 1.95 // batchOT
         // batchOR: whole transition +26pt.
         let riseStart = (frameworkDrop
                          + heroHeight * 0.72
@@ -11665,11 +11665,19 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // ground takes over; frost and
         // continuation fall clear 0.22 hero
         // below it, no hard edge.
+        // batchOT (Jack 2027-01-01 03:15
+        // HST: 蒙板相对多一点，现在蒙板
+        // 少，实色多): hold extended
+        // 0.16 hero past the play centre,
+        // solid ground starts that much
+        // lower (portrait 526 -> 579,
+        // landscape 579 -> 640), frost
+        // share up, solid share down.
         let hold = (frameworkDrop
-                    + heroHeight * 0.95 + 154
+                    + heroHeight * 1.11 + 154
                     + transitionDrop) / plate
         let fallEnd = min(1, (frameworkDrop
-                    + heroHeight * 0.95 + 154
+                    + heroHeight * 1.11 + 154
                     + transitionDrop
                     + heroHeight * 0.22) / plate)
         var stops: [Gradient.Stop] = [
@@ -11752,7 +11760,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         pullScale: CGFloat,
         transitionDrop: CGFloat = 0) -> some View {
         let plateFrameHeight = frameworkDrop
-            + heroHeight * 1.75
+            + heroHeight * 1.95 // batchOT
         ZStack(alignment: .top) {
             Rectangle().fill(.ultraThinMaterial)
             Rectangle()
@@ -11771,7 +11779,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 stops: Self.frostStops(
                     heroHeight: heroHeight,
                     frameworkDrop: frameworkDrop,
-                    peakAlpha: 0.55,
+                    peakAlpha: 0.65, // batchOT
                     transitionDrop: transitionDrop),
                 startPoint: .top,
                 endPoint: .bottom)
@@ -13004,7 +13012,37 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         }
     }
 
-    private var playButton: some View {
+    /// batchOS (Jack 2027-01-01 03:13 HST): Apple
+    /// Music form on the Duo inner wide artist page
+    /// -- star circle left, play circle centre, more
+    /// circle right. 56 diameter = the capsule row
+    /// height, so the play landing / solid-ground
+    /// transition does not move. Outer, album /
+    /// playlist, iPad split (sidebarLayout) and
+    /// default keep the capsule.
+    private var circularPlayButton: Bool {
+        motionQuery?.kind == .artist && yingxiaCover
+            && sidebarLayout == nil
+            && effectiveWidth >= 600
+    }
+
+    @ViewBuilder private var playButton: some View {
+        if circularPlayButton {
+            Button { onPlay() } label: {
+                Image(systemName: showsPause ? "pause.fill" : "play.fill")
+                    .font(.title2.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 56, height: 56)
+                    .foregroundStyle(colorScheme == .dark ? .black : .white)
+                    .background(colorScheme == .dark ? Color.white : Color.black, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPlay)
+            .opacity(canPlay ? 1 : 0.4)
+            .accessibilityLabel(L.string(showsPause ? "player.pause" : "player.play"))
+            .animation(.easeInOut(duration: 0.2), value: showsPause)
+        } else {
         Button { onPlay() } label: {
             Label(L.string(showsPause ? "player.pause" : "player.play"),
                   systemImage: showsPause ? "pause.fill" : "play.fill")
@@ -13017,6 +13055,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         .buttonStyle(.plain)
         .disabled(!canPlay)
         .opacity(canPlay ? 1 : 0.4)
+        }
     }
 
     private var shuffleButton: some View {
@@ -14328,7 +14367,37 @@ private struct AlohaPluginSongListPage: View {
         }
     }
 
-    private var playButton: some View {
+    /// batchOS: same Apple circular play form as
+    /// AlohaCodaCollectionHeader, plugin artist page
+    /// on the Duo inner wide screen only.
+    private var circularPlayButton: Bool {
+        artist != nil && immersive && !usesIPadSplit
+            && AlohaDetailPageWidth.clamped(pageWidth) >= 600
+    }
+
+    @ViewBuilder private var playButton: some View {
+        if circularPlayButton {
+            Button {
+                if isThisListQueue {
+                    viewModel.player.togglePlayPause()
+                } else {
+                    alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
+                }
+            } label: {
+                Image(systemName: showsPause ? "pause.fill" : "play.fill")
+                    .font(.title2.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 56, height: 56)
+                    .foregroundStyle(colorScheme == .dark ? .black : .white)
+                    .background(colorScheme == .dark ? Color.white : Color.black, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(displayed.isEmpty)
+            .opacity(displayed.isEmpty ? 0.4 : 1)
+            .accessibilityLabel(L.string(showsPause ? "player.pause" : "player.play"))
+            .animation(.easeInOut(duration: 0.2), value: showsPause)
+        } else {
         Button {
             if isThisListQueue {
                 viewModel.player.togglePlayPause()
@@ -14347,6 +14416,7 @@ private struct AlohaPluginSongListPage: View {
         .buttonStyle(.plain)
         .disabled(displayed.isEmpty)
         .opacity(displayed.isEmpty ? 0.4 : 1)
+        }
     }
 
     private var shuffleButton: some View {
