@@ -47,7 +47,7 @@ import UIKit
 //
 // Stated gaps (not invented): Qishui scenes module + scene/FM
 // continuous playback (getPersonalFm songs do play as a
-// queue; qq 猜你喜欢 / qishui scenes only toast), encrypted-stream
+// queue; FM/scene refill at queue end), encrypted-stream
 // schemes (qmc etc. — plain URL only), artist section
 // pages (shelf headers carry no chevron/action yet), featured
 // hover play button, HorizontalPagingScrollView windowing,
@@ -168,6 +168,33 @@ extension AlohaScriptPlatform {
 
     func personalFm() async throws -> [AlohaPluginSong] {
         AlohaPluginModels.songs(try await call("recommendations@1", "getPersonalFm"), provider: provider)
+    }
+
+    /// Qishui default scene feed (Coda
+    /// ScriptPlatform+Capabilities.swift:604-643
+    /// `continueQishuiFeed`, scene
+    /// QishuiFeedModels.swift:10 defaultRecommendation
+    /// mode "default"): first batch only; the queue plays
+    /// it, refill state is the stated gap below.
+    func sceneFeed(title: String) async throws -> [AlohaPluginSong] {
+        let request: AlohaJSONValue = .object([
+            "state": .object([
+                "startedAt": .number(Date().timeIntervalSince1970),
+                "requestCount": .number(0),
+                "cursor": .string(""),
+                "hasMore": .bool(true),
+            ]),
+            "excluding": .array([]),
+            "played": .array([]),
+            "kind": .string("scene"),
+            "scene": .object([
+                "title": .string(title),
+                "mode": .string("default"),
+                "sceneId": .null,
+            ]),
+        ])
+        let value = try await call("coda.home@1", "getSceneFeed", request)
+        return AlohaPluginModels.songs(value["songs"], provider: provider)
     }
 
     /// `recommendedPlaylists(limit:)` (:277-279).
@@ -5296,15 +5323,37 @@ struct AlohaRecommendView: View {
         }
     }
 
+    /// AggregateFeatureCard.play (AggregateHomeView.swift:
+    /// 189-195): .fm and .qqScene both startFM, which
+    /// refills from personalFM() = getPersonalFm
+    /// (PlayerService.swift:1403-1430, ScriptPlatform+
+    /// Capabilities.swift:276-278) — QQ 猜你喜欢 is that
+    /// same call, not a separate member. .qishuiScene
+    /// plays the default scene feed (PlayerService.swift:
+    /// 642-668). Aloha gated on continuousMix ==
+    /// "personalFM" alone, so QQ's card only toasted
+    /// unsupported and never played (Jack 2026-12-31).
     private func playMix(_ feature: Feature) async {
         let platform = feature.platform
-        guard platform.descriptor.continuousMix == "personalFM",
-              platform.has("recommendations@1", "getPersonalFm") else {
-            AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
-            return
-        }
         do {
-            let songs = try await platform.personalFm()
+            let songs: [AlohaPluginSong]
+            switch platform.descriptor.continuousMix {
+            case "personalFM", "guessYouLike":
+                guard platform.has("recommendations@1", "getPersonalFm") else {
+                    AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
+                    return
+                }
+                songs = try await platform.personalFm()
+            case "scenes":
+                guard platform.has("coda.home@1", "getSceneFeed") else {
+                    AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
+                    return
+                }
+                songs = try await platform.sceneFeed(title: feature.headline)
+            default:
+                AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
+                return
+            }
             guard !songs.isEmpty else { throw SourceError.noResource }
             alohaPlayPluginSongs(songs, at: 0, title: feature.headline, viewModel: viewModel)
         } catch {
