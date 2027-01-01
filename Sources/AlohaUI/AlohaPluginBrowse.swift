@@ -10981,8 +10981,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // static and dynamic alike (batchKC
                 // above; JY's clear static fill left
                 // the white page showing at the foot).
+                // batchOK: plate-internal drop --
+                // ground/wash/solid offset down by
+                // frameworkDrop inside a plate
+                // whose top stays at the window
+                // top, picture frame extended up
+                // to the top (below). batchOJ
+                // offset the WHOLE plate down:
+                // picture compensation only
+                // shifted sampling inside the
+                // clipped hero frame, so the
+                // strip above the dropped plate
+                // showed only the whole-window
+                // sampled ground -- the solid
+                // brown band on device.
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
+                    .offset(y: frameworkDrop)
                 if let paint {
                     // Mirrored blurred wash, one plate
                     // (batchLT, Jack 2026-12-28
@@ -11076,13 +11091,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // its rise/peak/fall stay
                         // registered to the plate
                         // dissolve and the title.
-                        .offset(y: -max(0, scrollY) * 0.78)
+                        // batchOK: + frameworkDrop,
+                        // plate-internal drop.
+                        .offset(y: frameworkDrop
+                                - max(0, scrollY) * 0.78)
                         .allowsHitTesting(false)
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
                             coverBlur: coverBlur,
                             fillWidth: width >= 600,
-                            contentLift: coverLift + frameworkDrop)
+                            contentLift: coverLift,
+                            topExtension: frameworkDrop)
                         // Still hides once the dynamic
                         // cover is ready (batchIY,
                         // Yingxia DiscoverArtwork
@@ -11182,6 +11201,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // dissolve zone empty).
                         yingxiaBackgroundHeight: heroHeight
                             + coverLift + frameworkDrop,
+                        // batchOK: frame below is
+                        // hero + drop tall at the
+                        // window top; content lifts
+                        // by coverLift only.
                         fillBox: width >= 600,
                         wideVariant: width >= 600,
                         onReady: {
@@ -11221,9 +11244,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // this fixed hero frame; the
                     // outer 0.72 dissolve mask
                     // below stays plate-registered.
-                    .offset(y: -(coverLift + frameworkDrop))
+                    .offset(y: -coverLift)
                     }
-                    .frame(width: width, height: heroHeight)
+                    .frame(width: width,
+                           height: heroHeight + frameworkDrop)
                     .clipped()
                     // Foot fade drawn over the video
                     // in the sampled colour, below
@@ -11300,8 +11324,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                / max(width, 1))
                   .blur(radius: coverBlur, opaque: true)
                   .mask {
+                      // batchOK: dissolve zone keeps
+                      // batchOJ's window position
+                      // (drop + 0.72 hero .. drop +
+                      // hero) inside the taller
+                      // top-extended frame.
                       LinearGradient(
-                          stops: Self.dissolveStops(from: 0.72, to: 1),
+                          stops: Self.dissolveStops(
+                              from: (frameworkDrop
+                                     + heroHeight * 0.72)
+                                  / max(heroHeight
+                                        + frameworkDrop, 1),
+                              to: 1),
                           startPoint: .top, endPoint: .bottom)
                   }
                   .scaleEffect(pullScale, anchor: .top)
@@ -11325,26 +11359,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // and dynamic alike.
                 (paint?.color ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
-                    .offset(y: -max(0, scrollY) * 0.78)
+                    .offset(y: frameworkDrop
+                            - max(0, scrollY) * 0.78)
                     .opacity(solidProgress)
                     .allowsHitTesting(false)
             }
-            .frame(width: width, height: plateHeight,
+            // batchOK: plate top stays at the
+            // window top (height grows by the
+            // drop); ground/wash/solid carry
+            // the drop internally and the
+            // picture frames extend to the
+            // top, so no solid strip remains
+            // and the background extension
+            // mirrors picture, not ground,
+            // under the rail at the top.
+            .frame(width: width,
+                   height: plateHeight + frameworkDrop,
                    alignment: .top)
-            // batchOJ: whole framework plate --
-            // ground, wash, masks, solid
-            // reconnect -- drops by the one
-            // unified offset, same value the
-            // title placeholder adds, so mask,
-            // title, subtitle, metadata, play
-            // row and content keep their exact
-            // relative positions, all lower.
-            // The whole-window sampled ground
-            // behind fills the strip above the
-            // dropped plate; the picture,
-            // compensated inside, still fills
-            // to the window top.
-            .offset(y: frameworkDrop)
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
             // Re-register the extension when the
@@ -11480,7 +11511,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                          width: CGFloat, heroHeight: CGFloat,
                          coverBlur: CGFloat,
                          fillWidth: Bool = false,
-                         contentLift: CGFloat = 0) -> some View {
+                         contentLift: CGFloat = 0,
+                         topExtension: CGFloat = 0) -> some View {
         // batchKO (Jack 2026-12-27 14:44 HST two
         // screenshots: static JJ Lin foot faded
         // pale and cut off above the title, dynamic
@@ -11553,10 +11585,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // gradient overlaps the
                 // picture's own lower part.
                 .frame(width: width,
-                       height: heroHeight + contentLift,
+                       height: heroHeight + topExtension
+                           + contentLift,
                        alignment: .top)
                 .offset(y: -contentLift)
-                .frame(width: width, height: heroHeight,
+                .frame(width: width,
+                       height: heroHeight + topExtension,
                        alignment: .top)
                 .clipped()
             // Foot fade: the dynamic layer's own
@@ -11570,7 +11604,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // still either; same material-mask
             // transition layer as the dynamic one.
         }
-            .frame(width: width, height: heroHeight, alignment: .top)
+            .frame(width: width,
+                   height: heroHeight + topExtension,
+                   alignment: .top)
             // batchMN (Jack 2026-12-29 05:07
             // HST: 回退到#679，静态统一动态
             // 框架蒙板): the still takes the
@@ -11602,14 +11638,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // ends past the foot and the
                 // outer dissolve alone governs,
                 // same as the motion layer.
-                let shift = heroHeight > 0
-                    ? contentLift / heroHeight : 0
+                // batchOK: stops in window points
+                // over the top-extended frame --
+                // inner fade keeps its plate
+                // position (topExtension + 0.86
+                // hero + lift shift).
+                let frameH = max(heroHeight
+                                 + topExtension, 1)
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
                     .init(color: .black,
-                          location: min(1, 0.86 + shift)),
+                          location: min(1, (topExtension
+                              + heroHeight * 0.86
+                              + contentLift) / frameH)),
                     .init(color: .clear,
-                          location: min(1, 1 + shift))],
+                          location: min(1, (topExtension
+                              + heroHeight
+                              + contentLift) / frameH))],
                     startPoint: .top, endPoint: .bottom)
             }
             // batchMN: no offset here -- it is
@@ -11647,7 +11692,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // title and dissolve never separate.
             .mask {
                 LinearGradient(
-                    stops: Self.dissolveStops(from: 0.72, to: 1),
+                    stops: Self.dissolveStops(
+                        from: (topExtension
+                               + heroHeight * 0.72)
+                            / max(heroHeight
+                                  + topExtension, 1),
+                        to: 1),
                     startPoint: .top, endPoint: .bottom)
             }
     }
