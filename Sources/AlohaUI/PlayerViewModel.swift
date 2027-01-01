@@ -1974,7 +1974,7 @@ public final class PlayerViewModel {
     /// Aloha keeps its queue form (previous /
     /// shuffle / repeat stay -- stated deviation
     /// from Coda's FM stream); only refill is new.
-    public func beginContinuousMix(_ source: AlohaContinuousMixSource) {
+    func beginContinuousMix(_ source: AlohaContinuousMixSource) {
         mixTask?.cancel(); mixTask = nil
         mixSource = source
         mixDrained = false

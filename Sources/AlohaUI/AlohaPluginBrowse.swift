@@ -12368,7 +12368,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             }
             RoundedRectangle(cornerRadius: 28)
                 .fill(accent.opacity(0.14))
-                .frame(minWidth: 116, maxWidth: 328, height: 56)
+                .frame(minWidth: 116, maxWidth: 328,
+                       minHeight: 56, maxHeight: 56)
             Circle().fill(accent.opacity(0.14))
                 .frame(width: 56, height: 56)
         }
