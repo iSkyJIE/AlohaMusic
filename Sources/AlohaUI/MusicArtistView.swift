@@ -156,9 +156,17 @@ struct MusicArtistView: View {
         return String(format: L.string("coda.artist.hotSongCount"), songs.count)
     }
 
-    private var codaPage: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+    /// batchNZ: Coda iPad split form
+    /// (SongCollectionSplitPage, ArtistDetailView
+    /// .swift:38), immersive pad idiom wide only;
+    /// Duo inner phone idiom keeps phone form.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: true,
+            width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
+    }
+
+    private var codaHeader: some View {
                 AlohaCodaCollectionHeader(
                     coverURL: photoURL,
                     title: name,
@@ -198,7 +206,21 @@ struct MusicArtistView: View {
                     }
                     .disabled(songs.isEmpty)
                 }
-                .padding(.bottom, 8)
+                .padding(.bottom, usesIPadSplit ? 0 : 8)
+    }
+
+    private var codaPage: some View {
+        Group {
+            if usesIPadSplit {
+                AlohaCodaIPadSplitPage {
+                    codaHeader
+                } content: {
+                    codaContent
+                }
+            } else {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                codaHeader
                 codaContent
             }
             .frame(width: AlohaDetailPageWidth.clamped(pageWidth),
@@ -236,14 +258,18 @@ struct MusicArtistView: View {
         // (Jack 2026-12-27): pull-down stretches the
         // cover; Yingxia's detail page has none either.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
         // Yingxia Discover cover form, every
         // immersive page (Jack 2026-12-26 17:31 HST).
+        // iPad split: plain Coda ground, dynamic
+        // cover in the sidebar slot (batchNZ).
         .alohaYingxiaDetailCover(
             coverURL: photoURL,
             motionQuery: AlohaDetailMotionQuery(
                 kind: .artist, title: name),
             pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
-            enabled: true)
+            enabled: !usesIPadSplit)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()

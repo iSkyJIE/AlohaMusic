@@ -1106,6 +1106,21 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// the top resumes playback. Default true keeps
     /// the hero-form caller unchanged.
     var playbackEnabled = true
+    /// batchNZ (Jack 2026-12-31 15:31 HST: iPad
+    /// 按 Coda): the dynamic cover inside Coda's
+    /// iPad split sidebar cover slot
+    /// (SplitDetailSidebarHeader,
+    /// PlaylistDetailHero.swift:82-215) -- one
+    /// square slot, no hero pull-up, no system
+    /// extension mirror, no foot fade/gradient:
+    /// Coda's sidebar cover is a plain rounded
+    /// square (r16, shadow black 0.16/r18/y10)
+    /// and Coda has no detail dynamic cover, so
+    /// Aloha's dynamic cover plays inside that
+    /// same slot over the still instead of as a
+    /// page backdrop. Square variant (wide:
+    /// false at the call site), aspect-fit whole.
+    var sidebarSlot = false
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     /// The dynamic cover's own aspect (width/height),
@@ -1183,6 +1198,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
          onReady: (() -> Void)? = nil,
          onAspect: ((CGFloat) -> Void)? = nil,
          playbackEnabled: Bool = true,
+         sidebarSlot: Bool = false,
          @ViewBuilder content: @escaping () -> Content) {
         self.query = query
         self.coverURL = coverURL
@@ -1193,6 +1209,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         self.onReady = onReady
         self.onAspect = onAspect
         self.playbackEnabled = playbackEnabled
+        self.sidebarSlot = sidebarSlot
         self.content = content
         // Seed a cached dynamic cover before the
         // first frame, aspect included, so entry
@@ -1316,7 +1333,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             : horizontalSizeClass == .compact
                 ? layoutWidth
                 : min(layoutWidth, windowHeight * 0.54)
-        let artworkSide = yingxiaBackgroundHeight != nil
+        let artworkSide = sidebarSlot
+            ? layoutWidth
+            : yingxiaBackgroundHeight != nil
             ? layoutWidth
             : stableArtworkSide > 0
             ? stableArtworkSide : measuredArtworkSide
@@ -1337,7 +1356,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // Frozen heroAspect, never the live probe:
         // height is final on the first frame and
         // cannot slide on entry (19:07 HST video).
-        let artworkHeight = yingxiaBackgroundHeight ?? min(
+        let artworkHeight = sidebarSlot
+            ? layoutWidth
+            : yingxiaBackgroundHeight ?? min(
             artworkSide / min(max(heroAspect, 0.4), 2.5),
             windowHeight * (verticalSizeClass == .compact
                             ? 0.92 : 0.78))
@@ -1370,7 +1391,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // view; extending here too would mirror
                 // the dynamic cover twice.
                 .alohaBackgroundExtension(
-                    isEnabled: yingxiaBackgroundHeight == nil
+                    isEnabled: !sidebarSlot
+                        && yingxiaBackgroundHeight == nil
                         && artworkSide >= layoutWidth - 0.5)
                 .frame(maxWidth: .infinity,
                        maxHeight: .infinity, alignment: .top)
@@ -1394,7 +1416,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // so the revealed capsule sits over the
         // cover top (Jack 2026-12-25 20:30 HST
         // video), no hand-drawn cover backing.
-        .padding(.top, yingxiaBackgroundHeight != nil
+        .padding(.top, sidebarSlot
+                 || yingxiaBackgroundHeight != nil
                  || verticalSizeClass == .compact
                  ? 0 : -stableTopInset)
         // No heroHeight animation: the height is
@@ -1700,7 +1723,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // part of the backing Jack saw). Inside
             // the extended view, so the mirrored
             // copies under the bar carry it too.
-            if colorScheme == .dark, yingxiaBackgroundHeight == nil {
+            if colorScheme == .dark, !sidebarSlot,
+               yingxiaBackgroundHeight == nil {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     LinearGradient(stops: [
@@ -1733,7 +1757,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // a hero shorter than the square and cut
         // the cover's bottom off entirely.
         .mask {
-            if yingxiaBackgroundHeight == nil {
+            if sidebarSlot {
+                Rectangle()
+            } else if yingxiaBackgroundHeight == nil {
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
                     .init(color: .black, location: 0.86),

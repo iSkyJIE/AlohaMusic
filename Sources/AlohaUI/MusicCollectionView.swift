@@ -259,7 +259,7 @@ struct MusicCollectionView: View {
                 .disabled(tracks.isEmpty)
             }
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, usesIPadSplit ? 0 : 12)
     }
 
     var body: some View {
@@ -324,6 +324,154 @@ struct MusicCollectionView: View {
         }
     }
 
+    /// batchNZ: Coda iPad split form
+    /// (SongCollectionSplitPage, AlbumDetailView
+    /// .swift:87 / PlaylistDetailView.swift:201),
+    /// immersive pad idiom wide only; 默认 iPad
+    /// stays Yingxia, Duo inner phone form.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
+    }
+
+    @ViewBuilder private var collectionRows: some View {
+            if immersive, isLoading, tracks.isEmpty {
+                // Coda MusicLibraryLoadingView skeleton rows
+                // (AlbumDetailView.swift:124-130).
+                VStack(spacing: 0) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(elementAccent.opacity(0.16))
+                                .frame(width: 48, height: 48)
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(elementAccent.opacity(0.16))
+                                    .frame(width: 160, height: 14)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(elementAccent.opacity(0.10))
+                                    .frame(width: 100, height: 12)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 64)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .accessibilityHidden(true)
+            } else if isLoading, tracks.isEmpty {
+                // Yingxia `MusicCollectionView`
+                // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
+                // full width, 60 above and below — no label.
+                AlohaLoadingMark(size: 28)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 60)
+            } else if loadFailed, tracks.isEmpty {
+                // (G4) Yingxia's `ErrorState` with summarized
+                // error/details (`App/MusicView.swift:1057-1064`):
+                // a failed load is retried from here, not by
+                // leaving the page. There is no shared `ErrorState`
+                // in this plugin, so the state is built here on the
+                // search page's look (1.0.98 G8): the problem-tone
+                // disc, title, message, Retry, and the details on
+                // demand.
+                collectionErrorState()
+            } else if immersive, !tracks.isEmpty, displayedTracks.isEmpty {
+                // Coda empty filter state
+                // (AlbumDetailView.swift:98-102).
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 40, weight: .regular))
+                        .foregroundStyle(.tertiary)
+                    Text(L.string("coda.noMatchingSongs")).font(.headline)
+                    Text(L.string("coda.noMatchingSongsHint"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+            } else if !displayedTracks.isEmpty {
+                ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
+                        // (G1) Yingxia `MusicTrackRow`
+                        // (`App/MusicView.swift:1070`): the row
+                        // takes the picker, so a tap picks while the
+                        // edit mode is on and plays otherwise
+                        // (`MusicTrackRow.action`,
+                        // `MusicSearchView.swift`). The long-press
+                        // menu stays shut while picking — on iOS
+                        // Yingxia's picking branch of the row's
+                        // context menu is empty
+                        // (`App/MusicView.swift:636-645`, as the
+                        // search page does).
+                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: displayedTracks,
+                                      // 沉浸 专辑/歌单 detail rows take
+                                      // the Coda song menu; 默认 keeps
+                                      // Yingxia's (Jack 2026-12-22).
+                                      menuContent: immersive
+                                          ? AnyView(AlohaHostSongMenu(
+                                              track: track, viewModel: viewModel,
+                                              play: { playTracks(from: index, in: displayedTracks) }))
+                                          : AnyView(MusicDownloadTrackMenu(
+                                              track: track,
+                                              viewModel: viewModel,
+                                              player: player,
+                                              downloadsStore: downloadsStore,
+                                              play: { playTracks(from: index, in: displayedTracks) },
+                                              remove: { removeDownload(track) },
+                                              share: { share(track) }
+                                          )),
+                                      songMenuSpec: immersive ? AlohaHostSongMenu(
+                                          track: track, viewModel: viewModel,
+                                          play: { playTracks(from: index, in: displayedTracks) }).spec : nil,
+                                      codaDetail: immersive,
+                                      codaDivider: index + 1 < displayedTracks.count) {
+                            playTracks(from: index, in: displayedTracks)
+                        }
+                        .padding(.horizontal, immersive ? 8 : 0)
+                    }
+                    // (1.0.52) Yingxia's row rhythm
+                    // (`MusicView.swift:387,521`): the LazyVStack
+                    // holds the rows 2pt apart and a numbered row
+                    // carries 10pt above and below, so cover to
+                    // cover is 10 + 2 + 10 = 22pt — exactly Yingxia's.
+                    // The List version faked the 2pt with 1pt of row
+                    // inset top and bottom (10 + 1 + 1 + 10 = 22pt);
+                    // the stack's own spacing is the 2pt now.
+            }
+
+            // Yingxia `MusicAppleAlbumAbout`
+            // (`MusicAppleViews.swift:66-96`): after the songs, an
+            // "About" title (`.title3.bold`) and the facts as
+            // `.footnote` secondary, with 28 above. The facts are
+            // the release date, the label and the genres
+            // (`:83-86`); Apple's notes, label and copyright have
+            // no port — the iTunes lookup returns none of them
+            // (`AppleMusicCatalog.metadata` reads title/artist/
+            // cover/release date/genre only) — so the section is
+            // the title and the facts this plugin has (release
+            // date, genre), and it is hidden when there is
+            // neither (`MusicAppleAlbumAbout.shows`,
+            // `:69`: notes/label/released non-nil).
+            if let apple, apple.releaseDate != nil || apple.genre != nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L.string("collection.about"))
+                        .font(.title3.bold())
+                    if let released = apple.releaseDate {
+                        Text(String(format: L.string("collection.released"), Self.appleDate(released)))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let genre = apple.genre {
+                        Text(genre)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 28)
+                .padding(.horizontal, immersive ? 20 : 0)
+            }
+    }
+
     /// The page content without the export presentation chain
     /// (1.0.91).
     private var collectionContent: some View {
@@ -346,6 +494,16 @@ struct MusicCollectionView: View {
         // measured ~361pt against the ScrollView's 434pt). With
         // Yingxia's container the text column gets a wrapping
         // width, so the caps go back to Yingxia's 2 and 3.
+        Group {
+            if usesIPadSplit {
+                AlohaCodaIPadSplitPage {
+                    codaHeader
+                } content: {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        collectionRows
+                    }
+                }
+            } else {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 // Yingxia `MusicCollectionView.header`
@@ -520,140 +678,7 @@ struct MusicCollectionView: View {
             // as in Yingxia's ScrollView page
             // (`MusicCollectionView`, MusicView.swift:854).
 
-            if immersive, isLoading, tracks.isEmpty {
-                // Coda MusicLibraryLoadingView skeleton rows
-                // (AlbumDetailView.swift:124-130).
-                VStack(spacing: 0) {
-                    ForEach(0..<6, id: \.self) { _ in
-                        HStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(elementAccent.opacity(0.16))
-                                .frame(width: 48, height: 48)
-                            VStack(alignment: .leading, spacing: 6) {
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(elementAccent.opacity(0.16))
-                                    .frame(width: 160, height: 14)
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(elementAccent.opacity(0.10))
-                                    .frame(width: 100, height: 12)
-                            }
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 64)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .accessibilityHidden(true)
-            } else if isLoading, tracks.isEmpty {
-                // Yingxia `MusicCollectionView`
-                // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
-                // full width, 60 above and below — no label.
-                AlohaLoadingMark(size: 28)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 60)
-            } else if loadFailed, tracks.isEmpty {
-                // (G4) Yingxia's `ErrorState` with summarized
-                // error/details (`App/MusicView.swift:1057-1064`):
-                // a failed load is retried from here, not by
-                // leaving the page. There is no shared `ErrorState`
-                // in this plugin, so the state is built here on the
-                // search page's look (1.0.98 G8): the problem-tone
-                // disc, title, message, Retry, and the details on
-                // demand.
-                collectionErrorState()
-            } else if immersive, !tracks.isEmpty, displayedTracks.isEmpty {
-                // Coda empty filter state
-                // (AlbumDetailView.swift:98-102).
-                VStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 40, weight: .regular))
-                        .foregroundStyle(.tertiary)
-                    Text(L.string("coda.noMatchingSongs")).font(.headline)
-                    Text(L.string("coda.noMatchingSongsHint"))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 180)
-            } else if !displayedTracks.isEmpty {
-                ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
-                        // (G1) Yingxia `MusicTrackRow`
-                        // (`App/MusicView.swift:1070`): the row
-                        // takes the picker, so a tap picks while the
-                        // edit mode is on and plays otherwise
-                        // (`MusicTrackRow.action`,
-                        // `MusicSearchView.swift`). The long-press
-                        // menu stays shut while picking — on iOS
-                        // Yingxia's picking branch of the row's
-                        // context menu is empty
-                        // (`App/MusicView.swift:636-645`, as the
-                        // search page does).
-                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: displayedTracks,
-                                      // 沉浸 专辑/歌单 detail rows take
-                                      // the Coda song menu; 默认 keeps
-                                      // Yingxia's (Jack 2026-12-22).
-                                      menuContent: immersive
-                                          ? AnyView(AlohaHostSongMenu(
-                                              track: track, viewModel: viewModel,
-                                              play: { playTracks(from: index, in: displayedTracks) }))
-                                          : AnyView(MusicDownloadTrackMenu(
-                                              track: track,
-                                              viewModel: viewModel,
-                                              player: player,
-                                              downloadsStore: downloadsStore,
-                                              play: { playTracks(from: index, in: displayedTracks) },
-                                              remove: { removeDownload(track) },
-                                              share: { share(track) }
-                                          )),
-                                      songMenuSpec: immersive ? AlohaHostSongMenu(
-                                          track: track, viewModel: viewModel,
-                                          play: { playTracks(from: index, in: displayedTracks) }).spec : nil,
-                                      codaDetail: immersive,
-                                      codaDivider: index + 1 < displayedTracks.count) {
-                            playTracks(from: index, in: displayedTracks)
-                        }
-                        .padding(.horizontal, immersive ? 8 : 0)
-                    }
-                    // (1.0.52) Yingxia's row rhythm
-                    // (`MusicView.swift:387,521`): the LazyVStack
-                    // holds the rows 2pt apart and a numbered row
-                    // carries 10pt above and below, so cover to
-                    // cover is 10 + 2 + 10 = 22pt — exactly Yingxia's.
-                    // The List version faked the 2pt with 1pt of row
-                    // inset top and bottom (10 + 1 + 1 + 10 = 22pt);
-                    // the stack's own spacing is the 2pt now.
-            }
-
-            // Yingxia `MusicAppleAlbumAbout`
-            // (`MusicAppleViews.swift:66-96`): after the songs, an
-            // "About" title (`.title3.bold`) and the facts as
-            // `.footnote` secondary, with 28 above. The facts are
-            // the release date, the label and the genres
-            // (`:83-86`); Apple's notes, label and copyright have
-            // no port — the iTunes lookup returns none of them
-            // (`AppleMusicCatalog.metadata` reads title/artist/
-            // cover/release date/genre only) — so the section is
-            // the title and the facts this plugin has (release
-            // date, genre), and it is hidden when there is
-            // neither (`MusicAppleAlbumAbout.shows`,
-            // `:69`: notes/label/released non-nil).
-            if let apple, apple.releaseDate != nil || apple.genre != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(L.string("collection.about"))
-                        .font(.title3.bold())
-                    if let released = apple.releaseDate {
-                        Text(String(format: L.string("collection.released"), Self.appleDate(released)))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let genre = apple.genre {
-                        Text(genre)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.top, 28)
-                .padding(.horizontal, immersive ? 20 : 0)
-            }
+            collectionRows
         }
         // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
         // on all sides, content capped at 1240pt wide — same as
@@ -673,11 +698,13 @@ struct MusicCollectionView: View {
         .frame(maxWidth: .infinity,
                alignment: pageWidth > 1240 ? .center : .leading)
         }
+            }
+        }
         // 沉浸 album/playlist search drawer: open
         // scrolled past the search row, cover top
         // shifted up hiding it, pull down to reveal
         // (Jack 2026-12-25 20:30 HST video).
-        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive && !usesIPadSplit)
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the
@@ -727,7 +754,7 @@ struct MusicCollectionView: View {
                 : AlohaDetailMotionQuery(kind: .playlist,
                                          title: collection.title)) : nil,
             pageWidth: min(pageWidth, 1240),
-            enabled: immersive)
+            enabled: immersive && !usesIPadSplit)
         .navigationTitle(immersive ? "" : collection.title)
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)

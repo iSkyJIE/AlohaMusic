@@ -88,28 +88,16 @@ struct AppleMusicAlbumView: View {
         return parts.joined(separator: " · ")
     }
 
-    var body: some View {
-        // (1.0.52) Same List-row defect as `MusicCollectionView`:
-        // this page was a List until 1.0.52, and the List row kept
-        // the header title and details on one truncated line on
-        // device. Yingxia's album page is its collection page, a
-        // ScrollView + LazyVStack (`MusicView.swift:1027-1028`),
-        // so this page converts to the same container and the caps
-        // go back to Yingxia's 2 and 3 (`MusicView.swift:1106-1107`).
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                // Yingxia `MusicCollectionView.header`
-                // (`MusicView.swift:868-876`): the art row is
-                // centered, the art-to-text gap is
-                // `MusicLayout.gap * 1.4` (14 * 1.4 = 19.6), the
-                // text stack spacing is 8, the details are
-                // `.subheadline` with at most 3 lines, and the
-                // header carries 24 below it. The cover's corner
-                // radius is `MusicArtwork`'s default
-                // (`MusicMiniPlayer.swift:36`): max(4, 150 * 0.12)
-                // = 18. (No buttons: metadata-only tracks have
-                // no play action.)
-                if immersive {
+    /// batchNZ: Coda iPad split form
+    /// (SongCollectionSplitPage, AlbumDetailView
+    /// .swift:87), immersive pad idiom wide only.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
+    }
+
+    private var codaHeader: some View {
                     AlohaCodaCollectionHeader(
                         coverURL: metadata.artworkURL,
                         title: metadata.title,
@@ -148,65 +136,10 @@ struct AppleMusicAlbumView: View {
                             }
                         }
                     }
-                    .padding(.bottom, 12)
-                } else {
-                HStack(alignment: .center, spacing: 19.6) {
-                    if let cover = metadata.artworkURL {
-                        AsyncImage(url: cover) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.secondary.opacity(0.2)
-                        }
-                        .frame(width: 150, height: 150)
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
-                    } else {
-                        Image(systemName: "opticaldisc")
-                            .font(.largeTitle)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 150, height: 150)
-                            .background(Color.secondary.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L.string("collection.album"))
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                        Text(metadata.title)
-                            .font(.title2.bold())
-                            // Yingxia's 2 (`MusicView.swift:1106`),
-                            // restored in 1.0.52 — see the container
-                            // note at the top of `body`.
-                            .lineLimit(2)
-                        if let artist = metadata.artist, !artist.isEmpty {
-                            Button {
-                                pushedArtistName = artist
-                            } label: {
-                                Text(detailsText)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    // Yingxia's 3 (`MusicView.swift:1107`),
-                                    // restored in 1.0.52, same reason.
-                                    .lineLimit(3)
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            Text(detailsText)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(3)
-                        }
-                    }
-                }
-                .padding(.bottom, 24)
-                }
-            // (1.0.52) No List any more: a ScrollView has no
-            // separators or row backgrounds to clear, so the
-            // `.listRowBackground` / `.listRowSeparator`
-            // modifiers are gone with it — and no white boxes,
-            // as in Yingxia's ScrollView page
-            // (`MusicCollectionView`, MusicView.swift:854).
+                    .padding(.bottom, usesIPadSplit ? 0 : 12)
+    }
 
+    @ViewBuilder private var albumRows: some View {
             if isLoading, tracks.isEmpty {
                 // Yingxia `MusicCollectionView`
                 // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
@@ -305,6 +238,100 @@ struct AppleMusicAlbumView: View {
                     // List version faked the 2pt with 1pt of row
                     // inset top and bottom.
             }
+    }
+
+    var body: some View {
+        // (1.0.52) Same List-row defect as `MusicCollectionView`:
+        // this page was a List until 1.0.52, and the List row kept
+        // the header title and details on one truncated line on
+        // device. Yingxia's album page is its collection page, a
+        // ScrollView + LazyVStack (`MusicView.swift:1027-1028`),
+        // so this page converts to the same container and the caps
+        // go back to Yingxia's 2 and 3 (`MusicView.swift:1106-1107`).
+        Group {
+            if usesIPadSplit {
+                AlohaCodaIPadSplitPage {
+                    codaHeader
+                } content: {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        albumRows
+                    }
+                }
+            } else {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                // Yingxia `MusicCollectionView.header`
+                // (`MusicView.swift:868-876`): the art row is
+                // centered, the art-to-text gap is
+                // `MusicLayout.gap * 1.4` (14 * 1.4 = 19.6), the
+                // text stack spacing is 8, the details are
+                // `.subheadline` with at most 3 lines, and the
+                // header carries 24 below it. The cover's corner
+                // radius is `MusicArtwork`'s default
+                // (`MusicMiniPlayer.swift:36`): max(4, 150 * 0.12)
+                // = 18. (No buttons: metadata-only tracks have
+                // no play action.)
+                if immersive {
+                    codaHeader
+                } else {
+                HStack(alignment: .center, spacing: 19.6) {
+                    if let cover = metadata.artworkURL {
+                        AsyncImage(url: cover) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.secondary.opacity(0.2)
+                        }
+                        .frame(width: 150, height: 150)
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                    } else {
+                        Image(systemName: "opticaldisc")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 150, height: 150)
+                            .background(Color.secondary.opacity(0.2))
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L.string("collection.album"))
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                        Text(metadata.title)
+                            .font(.title2.bold())
+                            // Yingxia's 2 (`MusicView.swift:1106`),
+                            // restored in 1.0.52 — see the container
+                            // note at the top of `body`.
+                            .lineLimit(2)
+                        if let artist = metadata.artist, !artist.isEmpty {
+                            Button {
+                                pushedArtistName = artist
+                            } label: {
+                                Text(detailsText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    // Yingxia's 3 (`MusicView.swift:1107`),
+                                    // restored in 1.0.52, same reason.
+                                    .lineLimit(3)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(detailsText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+                }
+            // (1.0.52) No List any more: a ScrollView has no
+            // separators or row backgrounds to clear, so the
+            // `.listRowBackground` / `.listRowSeparator`
+            // modifiers are gone with it — and no white boxes,
+            // as in Yingxia's ScrollView page
+            // (`MusicCollectionView`, MusicView.swift:854).
+
+            albumRows
         }
         // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
         // on all sides, content capped at 1240pt wide — same as
@@ -324,11 +351,13 @@ struct AppleMusicAlbumView: View {
         .frame(maxWidth: .infinity,
                alignment: pageWidth > 1240 ? .center : .leading)
         }
+            }
+        }
         // 沉浸 album search drawer: open scrolled
         // past the search row, cover top shifted up
         // hiding it, pull down to reveal (Jack
         // 2026-12-25 20:30 HST video).
-        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive && !usesIPadSplit)
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the
@@ -375,7 +404,7 @@ struct AppleMusicAlbumView: View {
                     coverURLString: nil, source: nil,
                     album: metadata.title)) : nil,
             pageWidth: min(pageWidth, 1240),
-            enabled: immersive)
+            enabled: immersive && !usesIPadSplit)
         .navigationTitle(immersive ? "" : metadata.title)
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)

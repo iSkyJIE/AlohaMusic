@@ -11395,6 +11395,12 @@ struct AlohaVideoSearchCapsule: View {
     /// capsule is almost fully translucent, the
     /// cover showing through blurred.
     var frostedGlass = false
+    /// Coda PlaylistSearchBar height is
+    /// Theme.Layout.controlHeight = 44
+    /// (PlaylistDetailHero.swift:218-252,
+    /// Theme.swift:106); the drawer row keeps
+    /// Aloha's 40.
+    var height: CGFloat = 40
 
     var body: some View {
         HStack(spacing: 8) {
@@ -11423,7 +11429,7 @@ struct AlohaVideoSearchCapsule: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 40)
+        .frame(height: height)
         .modifier(AlohaSearchCapsuleSurface(frostedGlass: frostedGlass))
         .disabled(disabled)
     }
@@ -11437,6 +11443,162 @@ private struct AlohaSearchCapsuleSurface: ViewModifier {
         } else {
             content.background(.regularMaterial, in: Capsule())
         }
+    }
+}
+
+
+// MARK: - Coda iPad split detail (batchNZ)
+//
+// Jack 2026-12-31 15:31 HST: iPad 按 Coda 的
+// (15:15: 沉浸是 Coda, 默认风格才是映匣).
+// Coda Wow-CaiCai/Coda 1e8deb6: artist, album
+// and playlist detail all run through
+// SongCollectionSplitPage (ArtistDetailView
+// .swift:38, AlbumDetailView.swift:87,
+// PlaylistDetailView.swift:201) -- wide windows
+// get a fixed left info column (search at top,
+// cover/title/metadata/actions centred
+// vertically) beside an independently scrolling
+// right list; phone windows keep the single
+// scroll (SongCollectionSplitPage.swift:20-28).
+// The gate is PhonePageLayout (GlassTabBar
+// .swift:29-38): phone idiom OR a compact
+// window (< WindowLayout.compactWidth = 760,
+// resolveCompact hysteresis 16, :44-63,
+// MainWindow.swift:266-339) takes the phone
+// form -- so the Duo inner screen (phone idiom)
+// never enters the iPad form, and a narrow
+// iPad split-view window falls back to phone
+// form exactly as Coda's does. Only a true pad
+// idiom at >= 760pt splits. The sidebar header
+// is SplitDetailSidebarHeader
+// (PlaylistDetailHero.swift:82-215), reached
+// through the detailSidebarLayout environment
+// (SongCollectionSplitPage.swift:4-18,85-88);
+// IPadDetailHeader (:388-430, left cover /
+// right title) is only for wide pages WITHOUT
+// the split page, which the three detail pages
+// never are. Coda's artwork background is
+// phone-only (DetailArtworkBackground.swift:
+// 115-136); iPad ground is systemBackground
+// (Theme.swift:15-22 LikedMusic.background).
+// Dynamic cover: Coda has none on detail; the
+// sidebar cover slot plays Aloha's dynamic
+// cover over the still (AlohaDetailMotionArtwork
+// sidebarSlot) so the feature is kept inside
+// Coda's form, never as a page backdrop here.
+
+struct AlohaDetailSidebarLayout: Equatable {
+    let width: CGFloat
+    let availableHeight: CGFloat
+}
+
+private struct AlohaDetailSidebarLayoutKey: EnvironmentKey {
+    static let defaultValue: AlohaDetailSidebarLayout? = nil
+}
+
+extension EnvironmentValues {
+    var alohaDetailSidebarLayout: AlohaDetailSidebarLayout? {
+        get { self[AlohaDetailSidebarLayoutKey.self] }
+        set { self[AlohaDetailSidebarLayoutKey.self] = newValue }
+    }
+}
+
+enum AlohaCodaIPadLayout {
+    /// WindowLayout.compactWidth (GlassTabBar.swift:44).
+    static let compactWidth: CGFloat = 760
+
+    /// PhonePageLayout.isEnabled inverted for iOS
+    /// (GlassTabBar.swift:29-38), immersive only:
+    /// 默认 style iPad stays Yingxia untouched.
+    static func usesSplit(immersive: Bool, width: CGFloat) -> Bool {
+        immersive
+            && UIDevice.current.userInterfaceIdiom == .pad
+            && width >= compactWidth
+    }
+
+    /// SongCollectionSplitPage.sidebarWidth
+    /// (SongCollectionSplitPage.swift:48-54).
+    static func sidebarWidth(for totalWidth: CGFloat) -> CGFloat {
+        guard totalWidth.isFinite, totalWidth > 0 else { return 340 }
+        let proportional = (totalWidth * 0.32).rounded()
+        let preferred = min(384, max(312, proportional))
+        return min(preferred, max(280, (totalWidth * 0.45).rounded()))
+    }
+
+    /// SplitDetailSidebarHeader.coverSize
+    /// (PlaylistDetailHero.swift:96-106):
+    /// leadingInset = contentInset 24 on pad
+    /// (Theme.swift:97-105), trailingInset =
+    /// component 16 (Theme.swift:62).
+    static func coverSize(layout: AlohaDetailSidebarLayout,
+                          hasSearch: Bool) -> CGFloat {
+        let innerWidth = max(220, layout.width - 24 - 16)
+        let searchChrome: CGFloat = hasSearch
+            ? 44 + 8 + 12 * 2
+            : 12 * 2
+        let allowance: CGFloat =
+            layout.availableHeight < 480 ? 196 : 228
+        let heightLimited = max(
+            112, layout.availableHeight - searchChrome - allowance)
+        let widthLimited = min(280, (innerWidth * 0.86).rounded())
+        return max(112, min(widthLimited, heightLimited))
+    }
+}
+
+/// SongCollectionSplitPage wide form
+/// (SongCollectionSplitPage.swift:66-102):
+/// fixed left column at sidebarWidth, right
+/// list scrolls on its own. Bottom player
+/// clearance stays the page's own
+/// alohaPlayerInset (Coda reserves it through
+/// IPadPlayerContentInset, :73-79).
+struct AlohaCodaIPadSplitPage<Sidebar: View, Content: View>: View {
+    @ViewBuilder var sidebar: () -> Sidebar
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        GeometryReader { geometry in
+            let leftWidth = AlohaCodaIPadLayout.sidebarWidth(
+                for: geometry.size.width)
+            let rightWidth = max(1, geometry.size.width - leftWidth)
+            HStack(alignment: .top, spacing: 0) {
+                sidebar()
+                    .environment(
+                        \.alohaDetailSidebarLayout,
+                        AlohaDetailSidebarLayout(
+                            width: leftWidth,
+                            availableHeight: max(200, geometry.size.height)))
+                    .frame(width: leftWidth,
+                           height: geometry.size.height,
+                           alignment: .top)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        content()
+                    }
+                    // Pad insets: contentInset 24 /
+                    // trackListInset 12 (Theme.swift:
+                    // 97-115) vs phone 20 / 8 the rows
+                    // already carry; top small 8
+                    // (ArtistDetailView.swift:44-46).
+                    .padding(.horizontal, 4)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .frame(width: rightWidth,
+                       height: geometry.size.height,
+                       alignment: .top)
+            }
+            .frame(width: geometry.size.width,
+                   height: geometry.size.height,
+                   alignment: .topLeading)
+        }
+        // DetailArtworkBackground is phone-only;
+        // iPad ground is systemBackground
+        // (DetailArtworkBackground.swift:115-136,
+        // Theme.swift:15-22).
+        .background(Color(uiColor: .systemBackground))
     }
 }
 
@@ -11551,8 +11713,19 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.alohaYingxiaPlaceholderFraction)
     private var placeholderFraction
+    /// Coda detailSidebarLayout
+    /// (SongCollectionSplitPage.swift:85-88):
+    /// inside the iPad split page's left column
+    /// this header is SplitDetailSidebarHeader,
+    /// never the phone hero / cover placeholder.
+    @Environment(\.alohaDetailSidebarLayout)
+    private var sidebarLayout
 
     var body: some View {
+        Group {
+        if let sidebarLayout {
+            sidebarHeader(sidebarLayout)
+        } else {
         VStack(spacing: 0) {
             // Search capsule in the scroll content
             // above the hero (PlaylistDetailHero
@@ -11600,6 +11773,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
+        }
+        }
         }
         .toolbar {
             if shuffleFavoriteActions {
@@ -11650,11 +11825,11 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                             * placeholderFraction)
                         .animation(.easeInOut(duration: 0.35),
                                    value: placeholderFraction)
-                    identityBlock
+                    identityBlock()
                 }
             } else if let motionQuery, artwork == nil {
                 AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth, wideVariant: effectiveWidth >= 600) {
-                identityBlock
+                identityBlock()
                 }
             } else {
                 VStack(spacing: 0) {
@@ -11673,7 +11848,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
             .accessibilityHidden(true)
-            identityBlock
+            identityBlock()
                 }
                 .padding(.top, 20)
             }
@@ -11681,13 +11856,28 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private var identityBlock: some View {
+    /// Phone hero identity (PlaylistDetailHero
+    /// .swift:296-356) and, with the sidebar
+    /// spacings, SplitDetailSidebarHeader's
+    /// title/subtitle/metadata/actions
+    /// (:146-206: title top component 16 / short
+    /// control 12, subtitle top small 8, metadata
+    /// top tight 4, actions top page 24 / short
+    /// component 16, action row no horizontal
+    /// padding in wide form :512-516).
+    @ViewBuilder private func identityBlock(
+        titleTop: CGFloat = 24,
+        metadataTop: CGFloat = 8,
+        actionsTop: CGFloat = 16,
+        actionsHorizontalPadding: CGFloat = 20
+    ) -> some View {
         Text(AlohaContentText.display(title))
             .font(.title2.bold())
             .multilineTextAlignment(.center)
             .lineLimit(2)
+            .minimumScaleFactor(0.8)
             .accessibilityAddTraits(.isHeader)
-            .padding(.top, 24)
+            .padding(.top, titleTop)
             .padding(.horizontal, 20)
 
         if !subtitle.isEmpty {
@@ -11719,15 +11909,84 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .padding(.top, 8)
+                .padding(.top, metadataTop)
                 .padding(.horizontal, 20)
         }
 
         if showsActions {
-            actionRow
-                .padding(.top, 16)
+            actionRow(horizontalPadding: actionsHorizontalPadding)
+                .padding(.top, actionsTop)
         }
 
+    }
+
+    /// SplitDetailSidebarHeader
+    /// (PlaylistDetailHero.swift:82-215): search
+    /// pinned at top when the page filters
+    /// (album/playlist PlaylistHeader; artist
+    /// PlaylistDetailHero has none), then cover,
+    /// title, subtitle, metadata and actions
+    /// centred vertically between spacers.
+    /// Leading inset contentInset 24, trailing
+    /// component 16; cover square r16 shadow
+    /// black 0.16/r18/y10 (:140-145). The
+    /// dynamic cover plays in the cover slot
+    /// (batchNZ, see AlohaCodaIPadLayout note).
+    private func sidebarHeader(
+        _ layout: AlohaDetailSidebarLayout
+    ) -> some View {
+        let short = layout.availableHeight < 480
+        let cover = AlohaCodaIPadLayout.coverSize(
+            layout: layout, hasSearch: filter != nil)
+        return VStack(spacing: 0) {
+            if let filter {
+                AlohaVideoSearchCapsule(
+                    text: filter, focused: $searchFocused,
+                    disabled: searchDisabled,
+                    placeholderKey: searchPlaceholderKey,
+                    accent: accent, height: 44)
+                    .padding(.top, 8)
+            }
+            Spacer(minLength: 12)
+            VStack(spacing: 0) {
+                Group {
+                    if let motionQuery, artwork == nil {
+                        AlohaDetailMotionArtwork(
+                            query: motionQuery, coverURL: coverURL,
+                            pageWidth: cover, sidebarSlot: true) {
+                            EmptyView()
+                        }
+                    } else if let artwork {
+                        artwork
+                    } else if let coverURL {
+                        CachedCoverImage(url: coverURL) {
+                            $0.resizable().scaledToFill()
+                        } placeholder: { artworkPlaceholder }
+                    } else {
+                        artworkPlaceholder
+                    }
+                }
+                .frame(width: cover, height: cover)
+                .clipped()
+                .clipShape(RoundedRectangle(
+                    cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.16),
+                        radius: 18, y: 10)
+                .accessibilityHidden(true)
+                identityBlock(
+                    titleTop: short ? 12 : 16,
+                    metadataTop: 4,
+                    actionsTop: short ? 16 : 24,
+                    actionsHorizontalPadding: 0)
+            }
+            .frame(maxWidth: .infinity)
+            Spacer(minLength: 12)
+        }
+        .padding(.leading, 24)
+        .padding(.trailing, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .top)
+        .foregroundStyle(.primary)
     }
 
     private var artworkPlaceholder: some View {
@@ -11833,7 +12092,9 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         .accessibilityIdentifier("shuffle-play")
     }
 
-    private var actionRow: some View {
+    private func actionRow(
+        horizontalPadding: CGFloat = 20
+    ) -> some View {
         HStack(alignment: .bottom, spacing: 12) {
             if shuffleFavoriteActions {
                 shuffleButton
@@ -11859,7 +12120,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .frame(maxWidth: 328)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, horizontalPadding)
     }
 }
 
@@ -12061,6 +12322,19 @@ private struct AlohaPluginSongListPage: View {
     /// plain lists keep the Coda page in both styles.
     private var classicDetail: Bool { !immersive && (album != nil || playlist != nil) }
 
+    /// batchNZ: Coda iPad split form, immersive
+    /// pad idiom at wide width only
+    /// (AlohaCodaIPadLayout). Live window width,
+    /// never the stored pageWidth alone, so the
+    /// first frame is already the split form.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
+    }
+    @Environment(\.alohaDetailSidebarLayout)
+    private var sidebarLayout
+
     var body: some View {
         if let switchedRoute {
             AlohaBrowseDestination(route: switchedRoute, viewModel: viewModel)
@@ -12074,6 +12348,15 @@ private struct AlohaPluginSongListPage: View {
         Group {
             if classicDetail {
                 classicPage
+            } else if usesIPadSplit {
+                // SongCollectionSplitPage wide form:
+                // fixed left header column, right list
+                // scrolls alone.
+                AlohaCodaIPadSplitPage {
+                    header
+                } content: {
+                    content
+                }
             } else {
         // SongCollectionSplitPage phone: one scroll, VStack
         // spacing section=20, player clearance at the end.
@@ -12105,7 +12388,9 @@ private struct AlohaPluginSongListPage: View {
         // and plain lists open at the top.
         .alohaDetailSearchDrawer(
             filter: $filter,
-            enabled: immersive && artist == nil)
+            // Split form searches from the sidebar
+            // capsule (PlaylistHeader), no drawer.
+            enabled: immersive && artist == nil && !usesIPadSplit)
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the
@@ -12193,7 +12478,10 @@ private struct AlohaPluginSongListPage: View {
             coverURL: coverURL,
             motionQuery: immersive ? motionQuery : nil,
             pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
-            enabled: immersive)
+            // iPad split: Coda ground is plain and
+            // the dynamic cover lives in the
+            // sidebar slot, no page backdrop.
+            enabled: immersive && !usesIPadSplit)
         .tint(highlight)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
@@ -12549,7 +12837,10 @@ private struct AlohaPluginSongListPage: View {
     /// 44-62): search capsule inset 20 / top small=8, hero
     /// below. The hero artwork is Apple Music's motion
     /// artwork, extracted Coda's way (Jack 2026-12-25).
-    private var header: some View {
+    @ViewBuilder private var header: some View {
+        if let sidebarLayout {
+            sidebarHeader(sidebarLayout)
+        } else {
         // Search capsule in the scroll content above
         // the hero (PlaylistDetailHero.swift:47-65).
         // Album/playlist: the Apple Music drawer —
@@ -12574,6 +12865,7 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.bottom, 12)
             }
             hero
+        }
         }
         // System search drawer, same recording form
         // as AlohaCodaCollectionHeader: hidden in
@@ -12701,7 +12993,7 @@ private struct AlohaPluginSongListPage: View {
                         height: width * placeholderFraction)
                         .animation(.easeInOut(duration: 0.35),
                                    value: placeholderFraction)
-                    identityBlock
+                    identityBlock()
                 }
             } else {
                 // Default follows Yingxia: artist header
@@ -12742,13 +13034,19 @@ private struct AlohaPluginSongListPage: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private var identityBlock: some View {
+    @ViewBuilder private func identityBlock(
+        titleTop: CGFloat = 24,
+        metadataTop: CGFloat = 8,
+        actionsTop: CGFloat = 16,
+        actionsHorizontalPadding: CGFloat = 20
+    ) -> some View {
             Text(AlohaContentText.display(title))
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
+                .minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.top, 24)
+                .padding(.top, titleTop)
                 .padding(.horizontal, 20)
 
             HStack(spacing: 8) {
@@ -12777,12 +13075,76 @@ private struct AlohaPluginSongListPage: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .padding(.top, 8)
+                .padding(.top, metadataTop)
                 .padding(.horizontal, 20)
 
-        actionRow
-            .padding(.top, 16)
+        actionRow(horizontalPadding: actionsHorizontalPadding)
+            .padding(.top, actionsTop)
 
+    }
+
+    /// SplitDetailSidebarHeader
+    /// (PlaylistDetailHero.swift:82-215) for the
+    /// plugin detail page: search pinned at top
+    /// except on the artist page (PlaylistHeader
+    /// vs PlaylistDetailHero), cover/title/
+    /// subtitle/metadata/actions centred
+    /// vertically, leading 24 / trailing 16,
+    /// cover r16 shadow black 0.16/r18/y10.
+    /// Dynamic cover in the cover slot (batchNZ).
+    private func sidebarHeader(
+        _ layout: AlohaDetailSidebarLayout
+    ) -> some View {
+        let short = layout.availableHeight < 480
+        let cover = AlohaCodaIPadLayout.coverSize(
+            layout: layout, hasSearch: artist == nil)
+        return VStack(spacing: 0) {
+            if artist == nil {
+                AlohaVideoSearchCapsule(
+                    text: $filter, focused: $searchFocused,
+                    disabled: isLoading,
+                    placeholderKey: searchPlaceholderKey,
+                    accent: accent, height: 44)
+                    .padding(.top, 8)
+            }
+            Spacer(minLength: 12)
+            VStack(spacing: 0) {
+                Group {
+                    if let motionQuery {
+                        AlohaDetailMotionArtwork(
+                            query: motionQuery, coverURL: coverURL,
+                            pageWidth: cover, sidebarSlot: true) {
+                            EmptyView()
+                        }
+                    } else if let coverURL {
+                        CachedCoverImage(url: coverURL) {
+                            $0.resizable().scaledToFill()
+                        } placeholder: { artworkPlaceholder }
+                    } else {
+                        artworkPlaceholder
+                    }
+                }
+                .frame(width: cover, height: cover)
+                .clipped()
+                .clipShape(RoundedRectangle(
+                    cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.16),
+                        radius: 18, y: 10)
+                .accessibilityHidden(true)
+                identityBlock(
+                    titleTop: short ? 12 : 16,
+                    metadataTop: 4,
+                    actionsTop: short ? 16 : 24,
+                    actionsHorizontalPadding: 0)
+            }
+            .frame(maxWidth: .infinity)
+            Spacer(minLength: 12)
+        }
+        .padding(.leading, 24)
+        .padding(.trailing, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .top)
+        .foregroundStyle(.primary)
     }
 
     /// Page width for the hero artwork (PlaylistDetailHero
@@ -13062,7 +13424,9 @@ private struct AlohaPluginSongListPage: View {
         .accessibilityIdentifier("shuffle-play")
     }
 
-    private var actionRow: some View {
+    private func actionRow(
+        horizontalPadding: CGFloat = 20
+    ) -> some View {
         HStack(alignment: .bottom, spacing: 12) {
             if album != nil || playlist != nil {
                 shuffleButton
@@ -13081,7 +13445,7 @@ private struct AlohaPluginSongListPage: View {
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .frame(maxWidth: 328)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, horizontalPadding)
     }
 
     /// Coda's … menu: album (AlbumDetailView.swift:235-251)
