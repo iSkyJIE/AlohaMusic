@@ -10354,7 +10354,31 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // the box foot: 0.95 of the box height as
         // a width fraction (square 0.95, tall 3:4
         // ~1.27, wide proportionally less).
-        0.95 / coverAspect
+        // batchNY (Jack 2026-12-31 15:15 HST:
+        // 沉浸是 Coda, 默认风格才是映匣): the
+        // immersive detail pages are Coda pages;
+        // this cover backdrop is Aloha's dynamic-
+        // cover feature (Coda has no detail
+        // dynamic cover -- gap, kept), so its
+        // wide geometry follows Coda's hero
+        // sizing, never Yingxia's art room.
+        // Coda phone hero artwork is
+        // min(width * 0.68, 300)
+        // (PlaylistDetailHero.swift artwork);
+        // the wide band takes that 300 cap and
+        // the title placeholder follows the
+        // band foot (0.95 of it), low under the
+        // cover instead of high over it. The
+        // old wide 0.25 placeholder was
+        // Yingxia's phone-landscape art room
+        // misapplied to the Duo inner screen.
+        let width = AlohaDetailPageWidth.safeWidth(
+            fallback: pageWidth ?? 393)
+        guard width >= 600 else {
+            return 0.95 / coverAspect
+        }
+        let hero = min(300, width / coverAspect)
+        return 0.95 * hero / min(width, 1240)
     }
 
     func body(content: Content) -> some View {
@@ -10532,9 +10556,33 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // ratio), whole cover, no crop; wide
             // forms keep the capped band, aspect-fit
             // whole inside it.
+            // batchNY: wide band height is
+            // Coda's hero artwork cap, 300
+            // (PlaylistDetailHero.swift artwork
+            // min(width * 0.68, 300)), never
+            // above the source's fit-by-width
+            // height, so the band aspect is
+            // always >= the source aspect:
+            // aspect-fill reaches both edges
+            // (batchNT full width kept) and
+            // crops top/bottom only, left/right
+            // complete. Title/play sit at the
+            // band foot (placeholderFraction),
+            // not high over the cover. Duo
+            // inner is phone idiom, so Coda's
+            // phone hero is its form
+            // (GlassTabBar.swift PhonePageLayout);
+            // iPad's split sidebar page
+            // (SongCollectionSplitPage) is not
+            // ported -- stated gap, the band
+            // form serves iPad meanwhile.
+            // Default style never reaches here:
+            // every caller gates this backdrop
+            // on immersive, default keeps its
+            // Yingxia pages untouched.
             let heroHeight = width < 600
                 ? width / coverAspect
-                : min(760, width * 0.7)
+                : min(300, width / coverAspect)
             // Framework extends down (batchKG,
             // Jack 2026-12-27 08:16 HST: 不是扩大
             // 框架，是封面整比扩大时框架没有跟随
@@ -10858,6 +10906,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
                         fillBox: width >= 600,
+                        wideVariant: width >= 600,
                         onReady: {
                             // batchMZ: level-triggered
                             // onReady; same-value @State
@@ -11287,17 +11336,22 @@ private struct AlohaYingxiaScrollReporter: ViewModifier {
 struct AlohaYingxiaCoverPlaceholder: View {
     @Environment(\.alohaYingxiaPlaceholderFraction)
     private var placeholderFraction
+    @Environment(\.horizontalSizeClass)
+    private var horizontalSizeClass
     var body: some View {
         GeometryReader { geometry in
             let width = min(geometry.size.width, 1240)
             Color.clear.frame(
-                height: width < 600
-                    ? width * placeholderFraction
-                    : width * 0.25)
+                height: width * placeholderFraction)
         }
         .aspectRatio(1 / max(placeholderFraction, 0.01),
                      contentMode: .fit)
-        .frame(maxHeight: 310)
+        // Compact keeps the old 310 cap (outer
+        // screen unchanged); regular forms
+        // (Duo inner, iPad -- official size
+        // class) take the full band foot.
+        .frame(maxHeight: horizontalSizeClass == .regular
+               ? .infinity : 310)
         .animation(.easeInOut(duration: 0.35),
                    value: placeholderFraction)
         .accessibilityHidden(true)
@@ -11592,15 +11646,14 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             if yingxiaCover {
                 VStack(spacing: 0) {
                     Color.clear.frame(
-                        height: effectiveWidth < 600
-                            ? effectiveWidth * placeholderFraction
-                            : effectiveWidth * 0.25)
+                        height: effectiveWidth
+                            * placeholderFraction)
                         .animation(.easeInOut(duration: 0.35),
                                    value: placeholderFraction)
                     identityBlock
                 }
             } else if let motionQuery, artwork == nil {
-                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth) {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth, wideVariant: effectiveWidth >= 600) {
                 identityBlock
                 }
             } else {
@@ -12645,9 +12698,7 @@ private struct AlohaPluginSongListPage: View {
                 // 17:31 HST, batchIG).
                 VStack(spacing: 0) {
                     Color.clear.frame(
-                        height: width < 600
-                            ? width * placeholderFraction
-                            : width * 0.25)
+                        height: width * placeholderFraction)
                         .animation(.easeInOut(duration: 0.35),
                                    value: placeholderFraction)
                     identityBlock

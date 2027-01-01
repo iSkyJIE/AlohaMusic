@@ -564,7 +564,8 @@ final class AlohaMotionCoverStore {
     /// that poisoned entry must not serve the
     /// first-song query for a day.
     private static func collectionKey(
-        _ query: AlohaDetailMotionQuery) -> String {
+        _ query: AlohaDetailMotionQuery,
+        wide: Bool = false) -> String {
         // collection3 (batchMY, Jack 2026-12-30
         // 02:38 HST): the matcher now cleans
         // YouTube presentation suffixes / Topic
@@ -585,10 +586,18 @@ final class AlohaMotionCoverStore {
         // under artist keys must not serve again.
         let base = query.track != nil
             ? "collection4t|" : "collection4|"
-        return base + "\(query.kind.rawValue)|"
+        // batchNY: the artist wide cut caches
+        // apart from the square cut, so a square
+        // file cached on the outer screen never
+        // serves the wide inner/iPad form (and
+        // the reverse).
+        let variant = wide && query.kind == .artist
+            ? "wide|" : ""
+        return base + variant + "\(query.kind.rawValue)|"
             + AlohaMotionCoverMatcher.normalized(query.title)
     }
-    func cachedCollection(_ query: AlohaDetailMotionQuery) -> URL? {
+    func cachedCollection(_ query: AlohaDetailMotionQuery,
+                          wide: Bool = false) -> URL? {
         if query.kind == .album, let track = query.track {
             if let hit = cached(for: track) { return hit }
             for fallback in query.fallbackTracks {
@@ -596,12 +605,13 @@ final class AlohaMotionCoverStore {
             }
             return nil
         }
-        let key = Self.collectionKey(query)
+        let key = Self.collectionKey(query, wide: wide)
         guard let f = entries[key]?.file else { return nil }
         let u = directory.appendingPathComponent(f)
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
-    func video(forCollection query: AlohaDetailMotionQuery) async -> URL? {
+    func video(forCollection query: AlohaDetailMotionQuery,
+               wide: Bool = false) async -> URL? {
         if query.kind == .album, let track = query.track {
             // First song first, then the page's
             // next songs (batchMY): one unmatched
@@ -614,7 +624,7 @@ final class AlohaMotionCoverStore {
             }
             return nil
         }
-        let key = Self.collectionKey(query)
+        let key = Self.collectionKey(query, wide: wide)
         if let f = entries[key]?.file {
             let u = directory.appendingPathComponent(f)
             if FileManager.default.fileExists(atPath: u.path) { return u }
@@ -623,7 +633,8 @@ final class AlohaMotionCoverStore {
            Date().timeIntervalSince(e.checkedAt) < (e.matched ? 7 * 86_400 : 86_400) { return nil }
         if let task = inflight[key] { return await task.value }
         let task = Task<URL?, Never> { [weak self] in
-            await self?.loadCollection(query, key: key)
+            await self?.loadCollection(query, key: key,
+                                       wide: wide)
         }
         inflight[key] = task
         defer { inflight[key] = nil }
@@ -684,13 +695,24 @@ final class AlohaMotionCoverStore {
     }
 
     private func loadCollection(_ query: AlohaDetailMotionQuery,
-                                key: String) async -> URL? {
+                                key: String,
+                                wide: Bool = false) async -> URL? {
         do {
             let kind = query.kind.rawValue
             if query.kind == .artist {
                 // 91vrvd/Coda MotionCoverMatcher.findArtist:
-                // searchArtists, exact name first, open <=2,
-                // squareVideo ?? wideVideo.
+                // searchArtists, exact name first, open <=2.
+                // batchNY (Jack 2026-12-31 15:11 HST):
+                // wide forms (Duo inner portrait/
+                // landscape, iPad) take Apple's wide
+                // cut first (motionArtistFullscreen16x9
+                // / Wide16x9, AppleMusicPage.artist
+                // above) -- the square 1x1 cut already
+                // crops the scene's left/right at the
+                // source, so filling the wide band
+                // with it magnified the crop beside
+                // Apple Music's complete wide frame.
+                // Compact forms keep square first.
                 guard let hits = AppleMusicPage.searchArtists(
                     try await page("search", query: [URLQueryItem(name: "term", value: query.title)]))
                 else { return nil }
@@ -701,8 +723,13 @@ final class AlohaMotionCoverStore {
                     guard let artist = AppleMusicPage.artist(try await page("artist/\(hit.id)")),
                           AlohaMotionCoverMatcher.normalized(artist.name) == wanted else { continue }
                     matched = true
-                    guard let playlist = artist.squareVideo ?? artist.wideVideo else { continue }
-                    let name = "artist-\(artist.id).mp4"
+                    guard let playlist = wide
+                        ? (artist.wideVideo ?? artist.squareVideo)
+                        : (artist.squareVideo ?? artist.wideVideo)
+                    else { continue }
+                    let name = wide
+                        ? "artist-\(artist.id)-wide.mp4"
+                        : "artist-\(artist.id).mp4"
                     let dest = directory.appendingPathComponent(name)
                     if !FileManager.default.fileExists(atPath: dest.path) {
                         try await download(playlist, to: dest)
@@ -1037,7 +1064,15 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// fills left-to-right like the still --
     /// aspect-fill crop top/bottom, never
     /// aspect-fit letterbox bands at the sides.
+    /// batchNY: the wide band's aspect is >=
+    /// the source aspect, so fill never crops
+    /// left/right.
     var fillBox = false
+    /// batchNY: wide form (Duo inner, iPad) --
+    /// the artist motion cover takes Apple's
+    /// wide 16x9 cut, not the square cut whose
+    /// scene is already cropped left/right.
+    var wideVariant = false
     /// Fired once the dynamic cover's first frame
     /// is ready (batchIY, Jack 2026-12-26 #636:
     /// 上滑时有个重叠的封面). Yingxia hides its
@@ -1144,6 +1179,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
          pageWidth: CGFloat,
          yingxiaBackgroundHeight: CGFloat? = nil,
          fillBox: Bool = false,
+         wideVariant: Bool = false,
          onReady: (() -> Void)? = nil,
          onAspect: ((CGFloat) -> Void)? = nil,
          playbackEnabled: Bool = true,
@@ -1153,6 +1189,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         self.pageWidth = pageWidth
         self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
         self.fillBox = fillBox
+        self.wideVariant = wideVariant
         self.onReady = onReady
         self.onAspect = onAspect
         self.playbackEnabled = playbackEnabled
@@ -1169,7 +1206,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             && !UIAccessibility.isReduceMotionEnabled
         if enabled,
            let cached = AlohaMotionCoverStore.shared
-               .cachedCollection(query) {
+               .cachedCollection(query, wide: wideVariant) {
             _videoURL = State(initialValue: cached)
             let aspect = Self.syncAspect(cached) ?? 1
             _videoAspect = State(initialValue: aspect)
@@ -1407,14 +1444,14 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             stableArtworkSide = 0
             stableTopInset = 0
         }
-        .task(id: query.identity + "|\(fetchEnabled)") {
+        .task(id: query.identity + "|\(fetchEnabled)|\(wideVariant)") {
             // Never reset a seeded cached cover:
             // clearing videoURL/aspect here shrank
             // the hero to square after the first
             // frame and the probe then expanded it
             // again — the entry slide (19:07 HST).
             guard fetchEnabled else { videoURL = nil; return }
-            if let cached = AlohaMotionCoverStore.shared.cachedCollection(query) {
+            if let cached = AlohaMotionCoverStore.shared.cachedCollection(query, wide: wideVariant) {
                 // batchLC: report the cached aspect
                 // before ready so the caller's box is
                 // full-width from the first frame.
@@ -1426,7 +1463,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 return
             }
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            if let fetched = await AlohaMotionCoverStore.shared.video(forCollection: query) {
+            if let fetched = await AlohaMotionCoverStore.shared.video(forCollection: query, wide: wideVariant) {
                 // batchLC: probe and report aspect
                 // BEFORE showing, so the box takes
                 // the source ratio first and the
