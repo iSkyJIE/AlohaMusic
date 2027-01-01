@@ -1206,6 +1206,16 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// page backdrop. Square variant (wide:
     /// false at the call site), aspect-fit whole.
     var sidebarSlot = false
+    /// batchOH (Jack 2026-12-31 20:13 HST
+    /// 蒙板没做对位置): the caller lifts
+    /// the video content inside its hero
+    /// frame on wide artist pages; the
+    /// internal 0.86 foot fade shifts
+    /// down by this fraction of the hero
+    /// height so the dissolve stays
+    /// registered to the plate/title,
+    /// not lifted onto the face.
+    var footFadeShift: CGFloat = 0
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     /// The dynamic cover's own aspect (width/height),
@@ -1286,6 +1296,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
          onAspect: ((CGFloat) -> Void)? = nil,
          playbackEnabled: Bool = true,
          sidebarSlot: Bool = false,
+         footFadeShift: CGFloat = 0,
          @ViewBuilder content: @escaping () -> Content) {
         self.query = query
         self.coverURL = coverURL
@@ -1297,6 +1308,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         self.onAspect = onAspect
         self.playbackEnabled = playbackEnabled
         self.sidebarSlot = sidebarSlot
+        self.footFadeShift = footFadeShift
         self.content = content
         // Seed a cached dynamic cover before the
         // first frame, aspect included, so entry
@@ -1869,10 +1881,16 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // the box bottom.
                 let videoHeight = height
                 let foot = min(1, videoHeight / max(height, 1))
+                // batchOH: shift registered to
+                // the plate (see footFadeShift).
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
-                    .init(color: .black, location: foot * 0.86),
-                    .init(color: .clear, location: foot),
+                    .init(color: .black,
+                          location: min(1, foot * 0.86
+                                        + footFadeShift)),
+                    .init(color: .clear,
+                          location: min(1, foot
+                                        + footFadeShift)),
                     .init(color: .clear, location: 1)],
                     startPoint: .top, endPoint: .bottom)
             }

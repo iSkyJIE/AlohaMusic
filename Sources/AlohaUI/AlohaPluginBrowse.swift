@@ -10443,6 +10443,32 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// the measured safe width.
     var pageWidth: CGFloat? = nil
     var enabled = true
+    /// Artist page only (batchOG, Jack
+    /// 2026-12-31 20:12 HST: 歌手页内屏的
+    /// 封面需要适当的上移五分之一; 20:09 HST
+    /// 外屏不要修; batchOH 20:13 HST:
+    /// 主要还是播放和标题蒙板这些没做对
+    /// 位置): on the wide inner form the
+    /// picture/video CONTENT lifts by one
+    /// fifth of the band height inside its
+    /// clipped hero frame, so the face
+    /// clears the title/play row below --
+    /// but the dissolve masks and the
+    /// mirrored wash stay registered to
+    /// the plate (0.72 -> 1.0 hero, wash
+    /// peak at the foot), exactly where
+    /// the title placeholder (batchOF,
+    /// 0.95 hero + 24) puts the title:
+    /// inside the dissolve at the cover
+    /// foot. OG lifted masks and wash with
+    /// the picture, which moved the whole
+    /// dissolve up onto the lower face
+    /// (0.52 -> 0.80 hero) and left plain
+    /// ground between dissolve end and
+    /// title. Album/playlist, narrow outer
+    /// forms, default style and the iPad
+    /// split never set this.
+    var artistWideCoverLift = false
     @State private var paint: AlohaYingxiaPaint?
     @State private var scrollY: CGFloat = 0
     /// Search-drawer inset growth (batchJU, Jack
@@ -10871,6 +10897,19 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // progressive blur) need a new
             // dependency; this form needs none.
             let plateHeight = frameHeight + heroHeight * 0.4
+            // batchOG/OH: one fifth of the
+            // band height (inner portrait band
+            // 329 -> 66pt, inner landscape
+            // band 380 -> 76pt), wide artist
+            // pages only. Only the picture/
+            // video content lifts, inside its
+            // clipped hero frame (tops crop
+            // above the window top, no exposed
+            // band); masks and wash stay in
+            // plate coordinates (see the flag
+            // comment above).
+            let coverLift = artistWideCoverLift
+                && width >= 600 ? heroHeight * 0.2 : 0
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -10993,12 +11032,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // form. batchLU's 1.0 drift
                         // pinned title to plate and
                         // killed that relative motion.
+                        // batchOH: wash NOT lifted --
+                        // its rise/peak/fall stay
+                        // registered to the plate
+                        // dissolve and the title.
                         .offset(y: -max(0, scrollY) * 0.78)
                         .allowsHitTesting(false)
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
                             coverBlur: coverBlur,
-                            fillWidth: width >= 600)
+                            fillWidth: width >= 600,
+                            contentLift: coverLift)
                         // Still hides once the dynamic
                         // cover is ready (batchIY,
                         // Yingxia DiscoverArtwork
@@ -11030,6 +11074,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // hard edge across the title
                         // on scroll-up.
                         .scaleEffect(pullScale, anchor: .top)
+                        // batchOH: plate offset only;
+                        // the picture lift is inside
+                        // artwork(), under its masks.
                         .offset(y: -max(0, scrollY) * 0.78)
                         .opacity(motionReady ? 0 : 1)
                         .animation(.easeInOut(duration: 0.35),
@@ -11080,6 +11127,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   // in the same blur. The mirror
                   // copies this same composite.
                   ZStack(alignment: .top) {
+                    // batchOH: fixed hero frame
+                    // clips the lifted content.
+                    ZStack(alignment: .top) {
                     AlohaDetailMotionArtwork(
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
@@ -11100,8 +11150,24 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                 motionAspect = aspect
                             }
                         },
-                        playbackEnabled: scrollY < heroHeight * 1.3) {
+                        playbackEnabled: scrollY < heroHeight * 1.3,
+                        // batchOH: content lifts
+                        // inside the frame below;
+                        // its internal 0.86 foot
+                        // fade shifts down by the
+                        // same fraction so it stays
+                        // registered to the plate
+                        // dissolve, not the face.
+                        footFadeShift: heroHeight > 0
+                            ? coverLift / heroHeight : 0) {
                         Color.clear.frame(height: 0)
+                    }
+                    // batchOH: lift the video
+                    // content only, clipped by
+                    // this fixed hero frame; the
+                    // outer 0.72 dissolve mask
+                    // below stays plate-registered.
+                    .offset(y: -coverLift)
                     }
                     .frame(width: width, height: heroHeight)
                     .clipped()
@@ -11345,7 +11411,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private func artwork(_ paint: AlohaYingxiaPaint,
                          width: CGFloat, heroHeight: CGFloat,
                          coverBlur: CGFloat,
-                         fillWidth: Bool = false) -> some View {
+                         fillWidth: Bool = false,
+                         contentLift: CGFloat = 0) -> some View {
         // batchKO (Jack 2026-12-27 14:44 HST two
         // screenshots: static JJ Lin foot faded
         // pale and cut off above the title, dynamic
@@ -11402,6 +11469,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                        alignment: .top)
                 // Clip tall art overflow to its frame.
                 .clipped()
+                // batchOH: picture content lifts
+                // inside the hero frame (clipped
+                // by the outer frame below); the
+                // masks after this stay in plate
+                // coordinates.
+                .offset(y: -contentLift)
             // Foot fade: the dynamic layer's own
             // footFade gradient (batchKD/KM/KO
             // above), same stops 0.86 -> 1 in the
@@ -11437,10 +11510,22 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // same plate, not into a uniform
             // solid block.
             .mask {
+                // batchOH: inner fade shifts
+                // down by the content lift
+                // fraction, registered to the
+                // plate like the outer 0.72
+                // dissolve; at lift 0.2 hero it
+                // ends past the foot and the
+                // outer dissolve alone governs,
+                // same as the motion layer.
+                let shift = heroHeight > 0
+                    ? contentLift / heroHeight : 0
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.86),
-                    .init(color: .clear, location: 1)],
+                    .init(color: .black,
+                          location: min(1, 0.86 + shift)),
+                    .init(color: .clear,
+                          location: min(1, 1 + shift))],
                     startPoint: .top, endPoint: .bottom)
             }
             // batchMN: no offset here -- it is
@@ -11589,11 +11674,13 @@ extension View {
     func alohaYingxiaDetailCover(coverURL: URL?,
                                  motionQuery: AlohaDetailMotionQuery? = nil,
                                  pageWidth: CGFloat? = nil,
-                                 enabled: Bool = true) -> some View {
+                                 enabled: Bool = true,
+                                 artistWideCoverLift: Bool = false) -> some View {
         modifier(AlohaYingxiaDetailCover(coverURL: coverURL,
                                          motionQuery: motionQuery,
                                          pageWidth: pageWidth,
-                                         enabled: enabled))
+                                         enabled: enabled,
+                                         artistWideCoverLift: artistWideCoverLift))
     }
 }
 
@@ -12899,7 +12986,11 @@ private struct AlohaPluginSongListPage: View {
             // iPad split: Coda ground is plain and
             // the dynamic cover lives in the
             // sidebar slot, no page backdrop.
-            enabled: immersive && !usesIPadSplit)
+            enabled: immersive && !usesIPadSplit,
+            // batchOG: artist pages only lift
+            // the inner wide cover (see
+            // AlohaYingxiaDetailCover).
+            artistWideCoverLift: artist != nil)
         .tint(highlight)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()

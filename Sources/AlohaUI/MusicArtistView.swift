@@ -269,7 +269,11 @@ struct MusicArtistView: View {
             motionQuery: AlohaDetailMotionQuery(
                 kind: .artist, title: name),
             pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
-            enabled: !usesIPadSplit)
+            enabled: !usesIPadSplit,
+            // batchOG: inner wide cover lifts
+            // one fifth of the band (immersive
+            // only; default style untouched).
+            artistWideCoverLift: immersive)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
