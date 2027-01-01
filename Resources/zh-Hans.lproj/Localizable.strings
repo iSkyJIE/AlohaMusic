@@ -2350,3 +2350,6 @@
 
 "Not found in music sources" = "音乐源里没找到";
 
+
+"coda.mixRefillFailed" = "获取私人漫游数据失败";
+"coda.sceneNoMore" = "汽水暂时没有新的推荐歌曲";

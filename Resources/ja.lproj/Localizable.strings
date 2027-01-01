@@ -2323,3 +2323,6 @@
 
 "Not found in music sources" = "音楽ソースに見つかりません";
 
+
+"coda.mixRefillFailed" = "パーソナルFMを取得できませんでした";
+"coda.sceneNoMore" = "汽水のおすすめは今のところありません";

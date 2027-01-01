@@ -45,13 +45,117 @@ import UIKit
 //   the `.ext` route (ExtProvider's shape), with qq/netease
 //   catalog ids kept so the existing channels can also answer.
 //
-// Stated gaps (not invented): Qishui scenes module + scene/FM
-// continuous playback (getPersonalFm songs do play as a
-// queue; FM/scene refill at queue end), encrypted-stream
+// Stated gaps (not invented): Qishui scenes module,
+// encrypted-stream
 // schemes (qmc etc. — plain URL only), artist section
 // pages (shelf headers carry no chevron/action yet), featured
 // hover play button, HorizontalPagingScrollView windowing,
 // aggregate-grid/search-kind live reload (snapshot routes).
+
+/// Scene-feed paging state (Coda QishuiFeedState,
+/// QishuiFeedModels.swift:34-45).
+struct AlohaSceneFeedState {
+    var startedAt: Int64
+    var requestCount: Int
+    var cursor: String
+    var hasMore: Bool
+    static func fresh() -> AlohaSceneFeedState {
+        AlohaSceneFeedState(
+            startedAt: Int64(Date().timeIntervalSince1970),
+            requestCount: 0, cursor: "", hasMore: true)
+    }
+}
+
+/// Continuous-mix refill source (batchOC, Jack
+/// 2026-12-31 16:47 HST). Coda keeps FM as an
+/// upcoming stream and scenes as queue + cursor
+/// (PlayerService.swift:1403-1467, :642-668,
+/// :1508-1528); Aloha's queue form is kept, so
+/// this only owns fetching the next batch --
+/// the player owns when. FM: no cursor, no
+/// parameters (getPersonalFm). Scene: cursor
+/// state, excluding the queue tail, played
+/// history capped at 20 (QishuiFeedModels
+/// .swift:52-70). Session is not persisted
+/// across relaunch (stated gap; Coda persists
+/// isFM + source).
+@MainActor
+final class AlohaContinuousMixSource {
+    enum Kind { case fm, scene }
+    let kind: Kind
+    let platform: AlohaScriptPlatform
+    let title: String
+    private(set) var sceneState: AlohaSceneFeedState
+    private var played: [(id: String, duration: Double,
+                          playedMillis: Int)] = []
+
+    init(kind: Kind, platform: AlohaScriptPlatform, title: String,
+         sceneState: AlohaSceneFeedState = .fresh()) {
+        self.kind = kind
+        self.platform = platform
+        self.title = title
+        self.sceneState = sceneState
+    }
+
+    var hasMore: Bool { kind == .fm || sceneState.hasMore }
+
+    /// Record a finished / skipped scene song
+    /// (Coda recordPlayed: position > 0, deduped
+    /// by id, capped at 20, played_mills capped
+    /// at the duration).
+    func recordPlayed(track: PlaylistTrack, position: Double) {
+        guard kind == .scene, position > 0,
+              let id = Self.sceneID(of: track) else { return }
+        let duration = track.durationSeconds ?? position
+        let millis = Int(min(position, duration) * 1000)
+        played.removeAll { $0.id == id }
+        played.append((id, duration, millis))
+        if played.count > 20 {
+            played.removeFirst(played.count - 20)
+        }
+    }
+
+    func nextBatch(queueTracks: [PlaylistTrack]) async throws
+        -> [AlohaPluginSong] {
+        switch kind {
+        case .fm:
+            return try await platform.personalFm()
+        case .scene:
+            // Excluding: queue tail 200 + current
+            // (PlaybackQueuePlan.swift:247-251).
+            let excluding = queueTracks.suffix(200)
+                .compactMap { Self.sceneID(of: $0) }
+            let playedJSON: [AlohaJSONValue] = played.map {
+                .object([
+                    "media_id": .string($0.id),
+                    "type": .string("track"),
+                    "duration": .number($0.duration),
+                    "played_mills": .number(Double($0.playedMillis)),
+                ])
+            }
+            let result = try await platform.sceneFeed(
+                state: sceneState, title: title,
+                excluding: excluding, played: playedJSON)
+            sceneState = result.state
+            return result.songs
+        }
+    }
+
+    /// Qishui track id for a queued track: the
+    /// registered song's data.qishui.trackID,
+    /// else the plugin song id.
+    static func sceneID(of track: PlaylistTrack) -> String? {
+        let parts = track.videoId.split(separator: ":",
+                                        maxSplits: 2).map(String.init)
+        guard parts.count == 3, parts[0] == "plugin" else { return nil }
+        if let song = AlohaPluginSongRegistry.shared
+            .song(provider: parts[1], id: parts[2]),
+           let trackID = song.data["qishui"]?["trackID"]?.string {
+            return trackID
+        }
+        return parts[2]
+    }
+}
 
 // MARK: Models (ExploreModels.swift / HomeSection.swift)
 
@@ -171,21 +275,26 @@ extension AlohaScriptPlatform {
     }
 
     /// Qishui default scene feed (Coda
-    /// ScriptPlatform+Capabilities.swift:604-643
+    /// ScriptPlatform+Capabilities.swift:602-638
     /// `continueQishuiFeed`, scene
     /// QishuiFeedModels.swift:10 defaultRecommendation
-    /// mode "default"): first batch only; the queue plays
-    /// it, refill state is the stated gap below.
-    func sceneFeed(title: String) async throws -> [AlohaPluginSong] {
+    /// mode "default"). batchOC: the returned state
+    /// is kept and sent back on refill, only the
+    /// fields the response carries are written
+    /// back (Coda :631-637).
+    func sceneFeed(state: AlohaSceneFeedState, title: String,
+                   excluding: [String],
+                   played: [AlohaJSONValue]) async throws
+        -> (songs: [AlohaPluginSong], state: AlohaSceneFeedState) {
         let request: AlohaJSONValue = .object([
             "state": .object([
-                "startedAt": .number(Date().timeIntervalSince1970),
-                "requestCount": .number(0),
-                "cursor": .string(""),
-                "hasMore": .bool(true),
+                "startedAt": .number(Double(state.startedAt)),
+                "requestCount": .number(Double(state.requestCount)),
+                "cursor": .string(state.cursor),
+                "hasMore": .bool(state.hasMore),
             ]),
-            "excluding": .array([]),
-            "played": .array([]),
+            "excluding": .array(excluding.map { .string($0) }),
+            "played": .array(played),
             "kind": .string("scene"),
             "scene": .object([
                 "title": .string(title),
@@ -194,7 +303,20 @@ extension AlohaScriptPlatform {
             ]),
         ])
         let value = try await call("coda.home@1", "getSceneFeed", request)
-        return AlohaPluginModels.songs(value["songs"], provider: provider)
+        var next = state
+        if let returned = value["state"] {
+            if let count = returned["requestCount"]?.int {
+                next.requestCount = count
+            }
+            if let cursor = returned["cursor"]?.string {
+                next.cursor = cursor
+            }
+            if let hasMore = returned["hasMore"]?.bool {
+                next.hasMore = hasMore
+            }
+        }
+        return (AlohaPluginModels.songs(value["songs"], provider: provider),
+                next)
     }
 
     /// `recommendedPlaylists(limit:)` (:277-279).
@@ -5337,6 +5459,7 @@ struct AlohaRecommendView: View {
         let platform = feature.platform
         do {
             let songs: [AlohaPluginSong]
+            let source: AlohaContinuousMixSource
             switch platform.descriptor.continuousMix {
             case "personalFM", "guessYouLike":
                 guard platform.has("recommendations@1", "getPersonalFm") else {
@@ -5344,18 +5467,29 @@ struct AlohaRecommendView: View {
                     return
                 }
                 songs = try await platform.personalFm()
+                source = AlohaContinuousMixSource(
+                    kind: .fm, platform: platform,
+                    title: feature.headline)
             case "scenes":
                 guard platform.has("coda.home@1", "getSceneFeed") else {
                     AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
                     return
                 }
-                songs = try await platform.sceneFeed(title: feature.headline)
+                // First batch through the same source
+                // the refill uses, so the cursor the
+                // response returns is the one refill
+                // sends back (batchOC).
+                source = AlohaContinuousMixSource(
+                    kind: .scene, platform: platform,
+                    title: feature.headline)
+                songs = try await source.nextBatch(queueTracks: [])
             default:
                 AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
                 return
             }
             guard !songs.isEmpty else { throw SourceError.noResource }
             alohaPlayPluginSongs(songs, at: 0, title: feature.headline, viewModel: viewModel)
+            viewModel.player.beginContinuousMix(source)
         } catch {
             AlohaPluginToastCenter.shared.show(error.localizedDescription)
         }
@@ -6284,6 +6418,7 @@ private struct AlohaBrowseLoading: View {
 private struct AlohaExploreSkeletonShape: View {
     var cornerRadius: CGFloat = 4
     var accent: Color = .secondary
+    @ObservedObject private var thermal = AlohaThermalState.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var sweeping = false
@@ -6292,7 +6427,7 @@ private struct AlohaExploreSkeletonShape: View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(accent.opacity(0.16))
             .overlay {
-                if !reduceMotion, scenePhase == .active {
+                if !reduceMotion, scenePhase == .active, thermal.shimmerAllowed {
                     GeometryReader { geo in
                         LinearGradient(colors: [.clear, accent.opacity(0.22), .clear],
                                        startPoint: .leading, endPoint: .trailing)
@@ -10269,6 +10404,36 @@ extension EnvironmentValues {
     }
 }
 
+/// Wide-form placeholder height in POINTS, published
+/// by AlohaYingxiaDetailCover (batchOB, Jack
+/// 2026-12-31 16:46 HST Apple Music position).
+/// BatchNY published a fraction computed from a
+/// width read imperatively in the modifier body
+/// with nothing invalidating it: folded/rotated,
+/// the fraction kept the old form's value while
+/// consumers multiplied it by the new width --
+/// title at 0.95 x 699 on the inner portrait,
+/// off-screen in landscape. A height in points
+/// cannot be re-multiplied by a second width:
+/// backdrop and every consumer read this one
+/// value, derived from the observed live window
+/// width (AlohaLandscapeState, the batchNV
+/// recommend-shelf route), so fold/rotation
+/// republishes and both sides move together.
+/// Nil on narrow forms (fraction path unchanged)
+/// and where the backdrop is disabled (default
+/// style, iPad split), so those keep the old
+/// 0.25-wide / fraction placeholder exactly.
+private struct AlohaWideCoverPlaceholderHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+extension EnvironmentValues {
+    var alohaWideCoverPlaceholderHeight: CGFloat? {
+        get { self[AlohaWideCoverPlaceholderHeightKey.self] }
+        set { self[AlohaWideCoverPlaceholderHeightKey.self] = newValue }
+    }
+}
+
 struct AlohaYingxiaDetailCover: ViewModifier {
     let coverURL: URL?
     var motionQuery: AlohaDetailMotionQuery? = nil
@@ -10317,6 +10482,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     @State private var motionAspect: CGFloat?
     @Environment(\.horizontalSizeClass)
     private var horizontalSizeClass
+    /// Live window width/insets, observed (batchOB):
+    /// the one width source for backdrop and the
+    /// published placeholder height. Republishes
+    /// on fold/rotation (refreshSoon), unlike the
+    /// imperative safeWidth read batchNY used.
+    @ObservedObject private var landscape =
+        AlohaLandscapeState.shared
+    @ObservedObject private var thermal =
+        AlohaThermalState.shared
     /// This cover's slot in the verdict stack
     /// (`AlohaDetailSchemeVerdict`).
     @State private var verdictToken = UUID()
@@ -10355,6 +10529,50 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // a width fraction (square 0.95, tall 3:4
         // ~1.27, wide proportionally less).
         0.95 / coverAspect
+    }
+
+    /// Live safe width from the observed window
+    /// state; caller pageWidth only until the
+    /// first publish lands (onAppear refresh).
+    private var liveSafeWidth: CGFloat {
+        landscape.windowWidth > 0
+            ? max(1, landscape.windowWidth
+                  - landscape.windowSafeLeft
+                  - landscape.windowSafeRight)
+            : max(1, pageWidth ?? 393)
+    }
+
+    /// Wide band height (batchOB, Jack 2026-12-31
+    /// 16:46 HST Apple Music screenshots, Duo
+    /// inner): cover complete left/right, title
+    /// at the cover foot -- portrait title top
+    /// ~337 of 993, landscape ~384 of 699 (55%).
+    /// Title top = 0.95 x band + 24 (identity
+    /// titleTop), so band = min(380, 0.47 x
+    /// width): inner portrait 699 -> 329, title
+    /// 337; inner landscape 993 -> 380, title
+    /// 385. Capped by width/coverAspect so the
+    /// band aspect is never below the source
+    /// aspect: aspect-fill reaches both edges
+    /// and crops top/bottom only, left/right
+    /// complete (16:9 and square sources both
+    /// clear the cap at these widths). BatchNY's
+    /// 300 Coda cap put the landscape title at
+    /// 309, well above Apple Music's foot.
+    private func heroHeight(width: CGFloat) -> CGFloat {
+        width < 600
+            ? width / coverAspect
+            : min(380, width * 0.47, width / coverAspect)
+    }
+
+    /// Placeholder height in points for wide
+    /// forms, nil narrow (see the environment
+    /// key): 0.95 of the band, title inside the
+    /// foot dissolve exactly as narrow forms.
+    private var widePlaceholderHeight: CGFloat? {
+        let width = liveSafeWidth
+        guard width >= 600 else { return nil }
+        return heroHeight(width: width) * 0.95
     }
 
     func body(content: Content) -> some View {
@@ -10410,6 +10628,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 content
                     .environment(\.alohaYingxiaPlaceholderFraction,
                                  placeholderFraction)
+                    .environment(\.alohaWideCoverPlaceholderHeight,
+                                 widePlaceholderHeight)
                     .offset(y: -searchInsetDelta)
             }
             .ignoresSafeArea(edges: .top)
@@ -10446,6 +10666,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // while showing, cleared on leaving so
                 // the page/theme verdict switches back.
                 .onAppear {
+                    landscape.refresh()
                     AlohaDetailSchemeVerdict.shared.set(
                         verdictToken,
                         isDark: paint?.isDark ?? true)
@@ -10504,7 +10725,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // screen, centred, extension off.
             let metrics = AlohaDetailPageWidth.windowMetrics(
                 fallback: geometry.size.width)
-            let safeWidth = metrics.safeWidth
+            // batchOB: backdrop and placeholder
+            // height share the observed live width;
+            // windowMetrics is only the pre-publish
+            // fallback. GeometryReader remains the
+            // fold/rotation re-render trigger.
+            let safeWidth = landscape.windowWidth > 0
+                ? liveSafeWidth : metrics.safeWidth
             // Compact width (Duo outer, straight
             // iPhone -- official size class): the
             // container IS the safe width, never a
@@ -10532,9 +10759,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // ratio), whole cover, no crop; wide
             // forms keep the capped band, aspect-fit
             // whole inside it.
-            let heroHeight = width < 600
-                ? width / coverAspect
-                : min(760, width * 0.7)
+            let heroHeight = heroHeight(width: width)
             // Framework extends down (batchKG,
             // Jack 2026-12-27 08:16 HST: 不是扩大
             // 框架，是封面整比扩大时框架没有跟随
@@ -10595,7 +10820,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 scrollY / max(heroHeight, 1)))
             let blurProgress = max(0,
                 (scrollProgress - 0.5) * 2)
-            let coverBlur = (blurProgress * 24)
+            // Thermal cap (batchOC): serious halves
+            // the scroll blur, critical none.
+            let coverBlur = (blurProgress * thermal.coverBlurCap)
                 .rounded()
             let solidProgress = min(1, max(0,
                 (scrollProgress - 2.0 / 3.0) * 3))
@@ -10858,6 +11085,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         pageWidth: width,
                         yingxiaBackgroundHeight: heroHeight,
                         fillBox: width >= 600,
+                        wideVariant: width >= 600,
                         onReady: {
                             // batchMZ: level-triggered
                             // onReady; same-value @State
@@ -11287,19 +11515,32 @@ private struct AlohaYingxiaScrollReporter: ViewModifier {
 struct AlohaYingxiaCoverPlaceholder: View {
     @Environment(\.alohaYingxiaPlaceholderFraction)
     private var placeholderFraction
+    @Environment(\.alohaWideCoverPlaceholderHeight)
+    private var widePlaceholderHeight
     var body: some View {
-        GeometryReader { geometry in
-            let width = min(geometry.size.width, 1240)
-            Color.clear.frame(
-                height: width < 600
-                    ? width * placeholderFraction
-                    : width * 0.25)
+        Group {
+            if let widePlaceholderHeight {
+                // batchOB: point height from the
+                // backdrop's own live width, never
+                // re-multiplied by this view's width.
+                Color.clear.frame(height: widePlaceholderHeight)
+                    .animation(.easeInOut(duration: 0.35),
+                               value: widePlaceholderHeight)
+            } else {
+                GeometryReader { geometry in
+                    let width = min(geometry.size.width, 1240)
+                    Color.clear.frame(
+                        height: width < 600
+                            ? width * placeholderFraction
+                            : width * 0.25)
+                }
+                .aspectRatio(1 / max(placeholderFraction, 0.01),
+                             contentMode: .fit)
+                .frame(maxHeight: 310)
+                .animation(.easeInOut(duration: 0.35),
+                           value: placeholderFraction)
+            }
         }
-        .aspectRatio(1 / max(placeholderFraction, 0.01),
-                     contentMode: .fit)
-        .frame(maxHeight: 310)
-        .animation(.easeInOut(duration: 0.35),
-                   value: placeholderFraction)
         .accessibilityHidden(true)
     }
 }
@@ -11347,17 +11588,26 @@ struct AlohaVideoSearchCapsule: View {
     /// Theme.swift:106); the drawer row keeps
     /// Aloha's 40.
     var height: CGFloat = 40
+    /// Coda sidebar capsule (PlaylistDetailHero
+    /// .swift:216-253): magnifier title3, no mic
+    /// (iOS trailing is the text field's clear),
+    /// compatGlass capsule. Aloha keeps its
+    /// SwiftUI TextField (Coda UITextField) --
+    /// stated difference, input behaviour same
+    /// surface: no autocap/autocorrect, search
+    /// return key.
+    var codaSidebar = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.body)
+                .font(codaSidebar ? .title3 : .body)
                 .foregroundStyle(.secondary)
             TextField(L.string(placeholderKey), text: $text)
                 .focused(focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
-            if text.isEmpty {
+            if text.isEmpty, !codaSidebar {
                 Image(systemName: "mic.fill")
                     .font(.body)
                     .foregroundStyle(.secondary)
@@ -11376,7 +11626,8 @@ struct AlohaVideoSearchCapsule: View {
         }
         .padding(.horizontal, 16)
         .frame(height: height)
-        .modifier(AlohaSearchCapsuleSurface(frostedGlass: frostedGlass))
+        .modifier(AlohaSearchCapsuleSurface(
+            frostedGlass: frostedGlass || codaSidebar))
         .disabled(disabled)
     }
 }
@@ -11450,6 +11701,57 @@ extension EnvironmentValues {
     }
 }
 
+/// Coda musicLibraryContentWidth
+/// (SongCollectionSplitPage.swift:98): the right
+/// column's width, injected so rows can decide
+/// their column count (TrackListScrollView
+/// .swift:26-29).
+private struct AlohaSplitRightWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+private struct AlohaSplitColumnsKey: EnvironmentKey {
+    static let defaultValue: Int = 1
+}
+extension EnvironmentValues {
+    var alohaSplitRightWidth: CGFloat {
+        get { self[AlohaSplitRightWidthKey.self] }
+        set { self[AlohaSplitRightWidthKey.self] = newValue }
+    }
+    var alohaSplitColumns: Int {
+        get { self[AlohaSplitColumnsKey.self] }
+        set { self[AlohaSplitColumnsKey.self] = newValue }
+    }
+}
+
+/// WindowLayout compact state with hysteresis
+/// (Coda GlassTabBar.swift:41-63, MainWindow
+/// .swift:116,266-339): root @State there; a
+/// shared observable here because Aloha pages
+/// read the gate in computed vars with no root
+/// plumbing -- same resolve rule, stated
+/// deviation. Initial / foreground reads use
+/// plain width < 760; size changes resolve
+/// with the 16pt band.
+@MainActor
+final class AlohaCompactWindowLayout: ObservableObject {
+    static let shared = AlohaCompactWindowLayout()
+    @Published private(set) var compact: Bool?
+    private init() {}
+    func note(width: CGFloat) {
+        guard width > 0 else { return }
+        let next = AlohaCodaIPadLayout.resolveCompact(
+            width: width, current: compact)
+        if next != compact {
+            // Never publish inside a view update:
+            // usesSplit is read from body.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.compact != next else { return }
+                self.compact = next
+            }
+        }
+    }
+}
+
 enum AlohaCodaIPadLayout {
     /// WindowLayout.compactWidth (GlassTabBar.swift:44).
     static let compactWidth: CGFloat = 760
@@ -11457,10 +11759,35 @@ enum AlohaCodaIPadLayout {
     /// PhonePageLayout.isEnabled inverted for iOS
     /// (GlassTabBar.swift:29-38), immersive only:
     /// 默认 style iPad stays Yingxia untouched.
+    /// WindowLayout.resolveCompact
+    /// (GlassTabBar.swift:44-63): compact stays
+    /// compact below 776, wide stays wide at or
+    /// above 744; no current state is the plain
+    /// initial width < 760 read.
+    static func resolveCompact(width: CGFloat,
+                               current: Bool?) -> Bool {
+        guard width > 0 else { return current ?? true }
+        guard let current else { return width < compactWidth }
+        return current ? width < compactWidth + 16
+                       : width < compactWidth - 16
+    }
+
+    @MainActor
     static func usesSplit(immersive: Bool, width: CGFloat) -> Bool {
-        immersive
-            && UIDevice.current.userInterfaceIdiom == .pad
-            && width >= compactWidth
+        guard immersive,
+              UIDevice.current.userInterfaceIdiom == .pad
+        else { return false }
+        AlohaCompactWindowLayout.shared.note(width: width)
+        let compact = AlohaCompactWindowLayout.shared.compact
+            ?? (width < compactWidth)
+        return !compact
+    }
+
+    /// TrackListScrollView columns
+    /// (TrackListScrollView.swift:26-29): right
+    /// column >= 700pt is two song columns.
+    static func columns(rightWidth: CGFloat) -> Int {
+        rightWidth >= 700 ? 2 : 1
     }
 
     /// SongCollectionSplitPage.sidebarWidth
@@ -11522,6 +11849,11 @@ struct AlohaCodaIPadSplitPage<Sidebar: View, Content: View>: View {
                     VStack(alignment: .leading, spacing: 20) {
                         content()
                     }
+                    .environment(\.alohaSplitRightWidth, rightWidth)
+                    .environment(
+                        \.alohaSplitColumns,
+                        AlohaCodaIPadLayout.columns(
+                            rightWidth: rightWidth))
                     // Pad insets: contentInset 24 /
                     // trackListInset 12 (Theme.swift:
                     // 97-115) vs phone 20 / 8 the rows
@@ -11545,6 +11877,50 @@ struct AlohaCodaIPadSplitPage<Sidebar: View, Content: View>: View {
         // (DetailArtworkBackground.swift:115-136,
         // Theme.swift:15-22).
         .background(Color(uiColor: .systemBackground))
+    }
+}
+
+/// Right-column song rows (Coda TrackList
+/// .swift:953-973): one column below 700pt
+/// right width, two flexible columns at/above
+/// it, dividedColumnSpacing 32 (Theme.swift
+/// :104), row spacing 1, centre divider 0.5pt
+/// primary 0.05 when two columns. Rows keep
+/// their own form; their separator condition
+/// reads alohaSplitColumns (hasFollowingRow,
+/// TrackList.swift:1053-1060).
+struct AlohaSplitSongGrid<Row: View>: View {
+    let count: Int
+    var spacing: CGFloat = 1
+    @ViewBuilder var row: (Int) -> Row
+    @Environment(\.alohaSplitColumns) private var columns
+
+    var body: some View {
+        if columns >= 2 {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 32),
+                          GridItem(.flexible(), spacing: 32)],
+                spacing: spacing
+            ) {
+                ForEach(0..<count, id: \.self) { index in
+                    row(index)
+                }
+            }
+            .overlay {
+                if count > 1 {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.05))
+                        .frame(width: 0.5)
+                        .allowsHitTesting(false)
+                }
+            }
+        } else {
+            LazyVStack(spacing: spacing) {
+                ForEach(0..<count, id: \.self) { index in
+                    row(index)
+                }
+            }
+        }
     }
 }
 
@@ -11643,6 +12019,17 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// system search drawer stays Aloha's own
     /// (16:43 HST), revealed above the cover top.
     var yingxiaCover = false
+    /// Loading skeleton header (Coda
+    /// MusicLibraryHeaderSkeleton ->
+    /// PlaylistHeader(isLoading:), TrackList
+    /// ScrollView.swift:535-543): sidebar form
+    /// swaps search/cover/title/subtitle/
+    /// metadata/actions for skeleton shapes at
+    /// the same geometry (PlaylistDetailHero
+    /// .swift:111-113,130-131,147-148,163-164,
+    /// 186-187,584-598). Colour stays Aloha's
+    /// theme-pale premise, not Coda quaternary.
+    var isLoading = false
     @ViewBuilder var more: () -> More
     @State private var measuredWidth: CGFloat = 393
     private var effectiveWidth: CGFloat {
@@ -11659,6 +12046,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.alohaYingxiaPlaceholderFraction)
     private var placeholderFraction
+    @Environment(\.alohaWideCoverPlaceholderHeight)
+    private var widePlaceholderHeight
     /// Coda detailSidebarLayout
     /// (SongCollectionSplitPage.swift:85-88):
     /// inside the iPad split page's left column
@@ -11767,11 +12156,13 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             if yingxiaCover {
                 VStack(spacing: 0) {
                     Color.clear.frame(
-                        height: effectiveWidth < 600
-                            ? effectiveWidth * placeholderFraction
-                            : effectiveWidth * 0.25)
+                        height: widePlaceholderHeight
+                            ?? (effectiveWidth < 600
+                                ? effectiveWidth * placeholderFraction
+                                : effectiveWidth * 0.25))
                         .animation(.easeInOut(duration: 0.35),
-                                   value: placeholderFraction)
+                                   value: widePlaceholderHeight
+                                       ?? placeholderFraction)
                     identityBlock()
                 }
             } else if let motionQuery, artwork == nil {
@@ -11886,18 +12277,28 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         let cover = AlohaCodaIPadLayout.coverSize(
             layout: layout, hasSearch: filter != nil)
         return VStack(spacing: 0) {
-            if let filter {
+            if isLoading, filter != nil {
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(accent.opacity(0.14))
+                    .frame(height: 44)
+                    .padding(.top, 8)
+                    .accessibilityHidden(true)
+            } else if let filter {
                 AlohaVideoSearchCapsule(
                     text: filter, focused: $searchFocused,
                     disabled: searchDisabled,
                     placeholderKey: searchPlaceholderKey,
-                    accent: accent, height: 44)
+                    accent: accent, height: 44,
+                    codaSidebar: true)
                     .padding(.top, 8)
             }
             Spacer(minLength: 12)
             VStack(spacing: 0) {
                 Group {
-                    if let motionQuery, artwork == nil {
+                    if isLoading {
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(accent.opacity(0.14))
+                    } else if let motionQuery, artwork == nil {
                         AlohaDetailMotionArtwork(
                             query: motionQuery, coverURL: coverURL,
                             pageWidth: cover, sidebarSlot: true) {
@@ -11920,11 +12321,16 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 .shadow(color: .black.opacity(0.16),
                         radius: 18, y: 10)
                 .accessibilityHidden(true)
-                identityBlock(
-                    titleTop: short ? 12 : 16,
-                    metadataTop: 4,
-                    actionsTop: short ? 16 : 24,
-                    actionsHorizontalPadding: 0)
+                if isLoading {
+                    sidebarSkeletonIdentity(
+                        layout: layout, short: short)
+                } else {
+                    identityBlock(
+                        titleTop: short ? 12 : 16,
+                        metadataTop: 4,
+                        actionsTop: short ? 16 : 24,
+                        actionsHorizontalPadding: 0)
+                }
             }
             .frame(maxWidth: .infinity)
             Spacer(minLength: 12)
@@ -11934,6 +12340,40 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity,
                alignment: .top)
         .foregroundStyle(.primary)
+    }
+
+    /// Skeleton title/subtitle/metadata/actions
+    /// at Coda geometry (see isLoading).
+    @ViewBuilder
+    private func sidebarSkeletonIdentity(
+        layout: AlohaDetailSidebarLayout, short: Bool
+    ) -> some View {
+        let innerWidth = max(220, layout.width - 24 - 16)
+        RoundedRectangle(cornerRadius: 6)
+            .fill(accent.opacity(0.14))
+            .frame(width: min(innerWidth * 0.72, 200), height: 26)
+            .padding(.top, short ? 12 : 16)
+        RoundedRectangle(cornerRadius: 6)
+            .fill(accent.opacity(0.10))
+            .frame(width: 112, height: 20)
+            .padding(.top, 8)
+        RoundedRectangle(cornerRadius: 6)
+            .fill(accent.opacity(0.10))
+            .frame(width: 168, height: 18)
+            .padding(.top, 4)
+        HStack(spacing: 12) {
+            if isSaved != nil {
+                Circle().fill(accent.opacity(0.14))
+                    .frame(width: 56, height: 56)
+            }
+            RoundedRectangle(cornerRadius: 28)
+                .fill(accent.opacity(0.14))
+                .frame(minWidth: 116, maxWidth: 328, height: 56)
+            Circle().fill(accent.opacity(0.14))
+                .frame(width: 56, height: 56)
+        }
+        .padding(.top, short ? 16 : 24)
+        .accessibilityHidden(true)
     }
 
     private var artworkPlaceholder: some View {
@@ -12175,6 +12615,8 @@ private struct AlohaPluginSongListPage: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.alohaYingxiaPlaceholderFraction)
     private var placeholderFraction
+    @Environment(\.alohaWideCoverPlaceholderHeight)
+    private var widePlaceholderHeight
 
     init(title: String, subtitle: String, coverURL: URL?,
          songs: [AlohaPluginSong], isLoading: Bool, error: String?,
@@ -12281,6 +12723,8 @@ private struct AlohaPluginSongListPage: View {
     }
     @Environment(\.alohaDetailSidebarLayout)
     private var sidebarLayout
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
 
     var body: some View {
         if let switchedRoute {
@@ -12937,11 +13381,13 @@ private struct AlohaPluginSongListPage: View {
                 // 17:31 HST, batchIG).
                 VStack(spacing: 0) {
                     Color.clear.frame(
-                        height: width < 600
-                            ? width * placeholderFraction
-                            : width * 0.25)
+                        height: widePlaceholderHeight
+                            ?? (width < 600
+                                ? width * placeholderFraction
+                                : width * 0.25))
                         .animation(.easeInOut(duration: 0.35),
-                                   value: placeholderFraction)
+                                   value: widePlaceholderHeight
+                                       ?? placeholderFraction)
                     identityBlock()
                 }
             } else {
@@ -14377,8 +14823,9 @@ private struct AlohaPluginSongListPage: View {
             // every row up front, and a cloud drive's
             // thousands of songs froze the page once
             // before it showed (Jack 2026-12-15).
-            LazyVStack(spacing: 1) {
-                ForEach(Array(displayed.enumerated()), id: \.offset) { index, song in
+            AlohaSplitSongGrid(count: displayed.count) { index in
+                let song = displayed[index]
+                Group {
                     Button {
                         alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
                     } label: {
@@ -14388,7 +14835,7 @@ private struct AlohaPluginSongListPage: View {
                     .buttonStyle(.plain)
                     .alohaSongMenu(spec: rowSpec(song, index: index)) { alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel) }
                     .overlay(alignment: .bottom) {
-                        if index + 1 < displayed.count {
+                        if index + splitColumns < displayed.count {
                             Rectangle().fill(Color.primary.opacity(0.06))
                                 .frame(height: 0.5)
                                 .padding(.leading, 72)

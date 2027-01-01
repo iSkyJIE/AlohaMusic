@@ -4261,6 +4261,16 @@ struct HistoryAllView: View {
     @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
     @State private var confirmsClear = false
     @State private var isLoaded = false
+    /// Coda Recents split (LibraryPages.swift:65,
+    /// SongCollectionSplitPage): immersive pad
+    /// wide only; 默认 Yingxia untouched.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: 0))
+    }
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
 
     var body: some View {
         Group {
@@ -4279,8 +4289,10 @@ struct HistoryAllView: View {
         }
         .alohaYingxiaDetailCover(
             coverURL: entries.compactMap(\.track).first?.coverURL,
-            enabled: immersive)
-        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+            enabled: immersive && !usesIPadSplit)
+        .alohaDetailSearchDrawer(
+            filter: $filter,
+            enabled: immersive && !usesIPadSplit)
         // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
         // the page is titled "Recently Played", the same as the home
         // section — not "全部最近播放".
@@ -4571,7 +4583,15 @@ struct HistoryAllView: View {
         viewModel.player.playShuffled(playlist: displayedPlaylist)
     }
 
+    @ViewBuilder
     private var immersiveBody: some View {
+        if usesIPadSplit {
+            AlohaCodaIPadSplitPage {
+                immersiveHeader
+            } content: {
+                immersiveContent
+            }
+        } else {
         // SongCollectionSplitPage phone form
         // (SongCollectionSplitPage.swift:55-65): one scroll,
         // header above the tracks.
@@ -4585,6 +4605,7 @@ struct HistoryAllView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        }
     }
 
     /// Coda MusicLibraryHeader for recents
@@ -4623,7 +4644,8 @@ struct HistoryAllView: View {
             leadingDisabled: displayedTracks.isEmpty,
             onLeading: { playShuffledDisplayed() },
             accent: .primary,
-            yingxiaCover: true
+            yingxiaCover: true,
+            isLoading: !isLoaded && entries.isEmpty
         ) {
             AlohaCollectionSortMenu(sort: $sortOrder)
             if !entries.isEmpty {
@@ -4702,8 +4724,11 @@ struct HistoryAllView: View {
             // row 64 / cover 48, no like button; panel inset
             // trackListInset = contentInset 20 - row inset 12
             // = 8 (Theme.swift:97-115).
-            ForEach(Array(displayedEntries.enumerated()), id: \.element.id) { index, entry in
-                immersiveRow(entry, isLast: index + 1 == displayedEntries.count)
+            AlohaSplitSongGrid(count: displayedEntries.count) { index in
+                immersiveRow(
+                    displayedEntries[index],
+                    isLast: index + splitColumns
+                        >= displayedEntries.count)
                     .padding(.horizontal, 8)
             }
         }
@@ -5082,6 +5107,16 @@ struct TrackListView: View {
     /// 经典 keeps Yingxia's playlist page.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var immersive: Bool { miniBarStyle == .coda }
+    /// Coda own-playlist split (PlaylistDetail
+    /// View.swift:201): immersive pad wide only;
+    /// 默认 List/Yingxia untouched.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: 0))
+    }
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
 
     init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
         self.playlist = playlist
@@ -5138,6 +5173,14 @@ struct TrackListView: View {
         // YouTube playlist that repeated work landed in
         // scroll frames (Jack 2026-12-31 一卡一卡).
         let shown = shownTracks
+        Group {
+        if usesIPadSplit {
+            AlohaCodaIPadSplitPage {
+                codaHeader
+            } content: {
+                splitContent(shown)
+            }
+        } else {
         List {
             if immersive {
                 codaHeaderSection
@@ -5164,6 +5207,8 @@ struct TrackListView: View {
         // track-list page is its collection page, a ScrollView
         // + LazyVStack on the canvas (`MusicCollectionView`,
         // MusicView.swift:854), rows with no separators.
+        }
+        }
         .listStyle(.plain)
         // (1.0.47) Yingxia's sections sit 2pt apart
         // (`MusicLayout.rowSpacing`, `MusicView.swift:387`): the
@@ -5180,8 +5225,10 @@ struct TrackListView: View {
         }
         .alohaYingxiaDetailCover(
             coverURL: currentPlaylist.tracks.first?.coverURL,
-            enabled: immersive)
-        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+            enabled: immersive && !usesIPadSplit)
+        .alohaDetailSearchDrawer(
+            filter: $filter,
+            enabled: immersive && !usesIPadSplit)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -5738,6 +5785,15 @@ struct TrackListView: View {
     /// stay classic-only.
     private var codaHeaderSection: some View {
         Section {
+            codaHeader
+            .padding(.bottom, 12)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private var codaHeader: some View {
             AlohaCodaCollectionHeader(
                 coverURL: currentPlaylist.tracks.first?.coverURL,
                 artwork: hasCustomPhoto ? AnyView(
@@ -5784,11 +5840,79 @@ struct TrackListView: View {
                 }
                 .disabled(currentPlaylist.tracks.isEmpty)
             }
-            .padding(.bottom, 12)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+    }
+
+    /// Split right column: notes, empty state and
+    /// the two-column-adaptive rows (same row
+    /// form/menu as the List section).
+    @ViewBuilder
+    private func splitContent(
+        _ shown: [PlaylistTrack]) -> some View {
+        if !currentPlaylist.isComplete {
+            Label(L.string("tracklist.incompleteNote"),
+                  systemImage: "exclamationmark.triangle")
+                .font(.footnote).foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
         }
+        if currentPlaylist.effectiveSource == .spotify {
+            Label(L.string("tracklist.spotifyNote"),
+                  systemImage: "info.circle")
+                .font(.footnote).foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+        }
+        if [.qq, .netease, .kuwo, .migu, .ext]
+            .contains(currentPlaylist.effectiveSource) {
+            Label(L.string("tracklist.sourceNote"),
+                  systemImage: "info.circle")
+                .font(.footnote).foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+        }
+        if shown.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: currentPlaylist.tracks.isEmpty
+                      ? "music.note.list" : "magnifyingglass")
+                    .font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                Text(L.string(currentPlaylist.tracks.isEmpty
+                     ? "tracklist.noSongs"
+                     : "favorites.noMatchingSongs"))
+                    .font(.headline)
+            }
+            .frame(maxWidth: .infinity, minHeight: 180)
+        } else {
+            let downloadedIDs = Set(downloadsStore.tracks.map(\.id))
+            AlohaSplitSongGrid(count: shown.count) { index in
+                trackRow(
+                    shown[index], shown: shown,
+                    downloadedIDs: downloadedIDs,
+                    divider: index + splitColumns < shown.count)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private func trackRow(
+        _ track: PlaylistTrack, shown: [PlaylistTrack],
+        downloadedIDs: Set<String>, divider: Bool
+    ) -> some View {
+        MusicTrackRow(track: track, viewModel: viewModel,
+                      downloadedMark: downloadedIDs.contains(track.videoId),
+                      picker: picker, pickable: shown,
+                      codaDetail: immersive,
+                      codaDivider: divider) {
+            playShown(track)
+        }
+            .contentShape(Rectangle())
+            .alohaTrackRowMenu(TrackRowMenu(
+                viewModel: viewModel,
+                track: track,
+                play: { playShown(track) },
+                removeFromPlaylist: {
+                    Task { await viewModel.removeTrack(track, from: currentPlaylist) }
+                }
+            )) {
+                if picker.active { picker.toggle(track) } else { playShown(track) }
+            }
     }
 }
 
@@ -6466,7 +6590,7 @@ struct NowPlayingPanel: View {
                     Image(systemName: "forward.fill").frame(width: 22)
                 }
                 .buttonStyle(GlassButtonStyle())
-                .disabled(player.queue?.hasNext != true)
+                .disabled(!player.canAdvanceToNext)
                 .accessibilityLabel(L.string("player.next"))
             }
             // (1.0.48) Yingxia `MusicNowPlaying.controls`
@@ -6754,7 +6878,7 @@ struct PlayerBar: View {
     /// next, or first again under Repeat All with >1 track).
     /// Aloha's `hasNext` is that same predicate over play
     /// order (PlaybackQueue.swift:103-105).
-    private var canAdvance: Bool { player.queue?.hasNext == true }
+    private var canAdvance: Bool { player.canAdvanceToNext }
     /// Yingxia swipe-previous gate (App/MusicMiniPlayer.swift:102,109):
     /// `queue.hasPrevious` is plain `index > 0`
     /// (Sources/TVCore/MusicQueue.swift:30) — no Repeat-All

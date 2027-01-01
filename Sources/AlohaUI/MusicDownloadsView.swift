@@ -239,14 +239,16 @@ struct AlohaDownloadedView: View {
         player.isCurrentQueue(trackIDs: displayedTracks.map(\.videoId))
     }
 
-    /// Coda `SongCollectionSplitPage` sidebar width
-    /// (Detail/SongCollectionSplitPage.swift:48-54).
-    private static func sidebarWidth(for totalWidth: CGFloat) -> CGFloat {
-        guard totalWidth.isFinite, totalWidth > 0 else { return 340 }
-        let proportional = (totalWidth * 0.32).rounded()
-        let preferred = min(384, max(312, proportional))
-        return min(preferred, max(280, (totalWidth * 0.45).rounded()))
+    /// Coda Downloaded split (DownloadedMusicView
+    /// .swift:32): pad idiom wide only -- the old
+    /// width-only gate split Duo inner too.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: true,
+            width: AlohaDetailPageWidth.safeWidth(fallback: 0))
     }
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
 
     var body: some View {
         // SongCollectionSplitPage (DownloadedMusicView.swift:
@@ -258,35 +260,17 @@ struct AlohaDownloadedView: View {
         // header, not Coda MusicLibraryHeader's wide sidebar
         // form (detailSidebarLayout centering,
         // SongCollectionSplitPage.swift:3-8,81-86).
-        GeometryReader { geometry in
-            if geometry.size.width >= 760 {
-                let leftWidth = Self.sidebarWidth(for: geometry.size.width)
-                let rightWidth = max(1, geometry.size.width - leftWidth)
-                HStack(alignment: .top, spacing: 0) {
-                    ScrollView {
-                        header
+        Group {
+            if usesIPadSplit {
+                AlohaCodaIPadSplitPage {
+                    header
+                } content: {
+                    if isSelecting {
+                        selectionHeader
                             .padding(.bottom, 12)
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    .frame(width: leftWidth, height: geometry.size.height, alignment: .top)
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if isSelecting {
-                                selectionHeader
-                                    .padding(.bottom, 12)
-                            }
-                            // MusicLibraryTrackLayout.columns
-                            // (TrackListScrollView.swift:26-29):
-                            // two columns once the list pane
-                            // itself is 700pt or wider.
-                            content(columns: rightWidth >= 700 ? 2 : 1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .frame(width: rightWidth, height: geometry.size.height, alignment: .top)
+                    content
                 }
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -297,7 +281,7 @@ struct AlohaDownloadedView: View {
                             header
                                 .padding(.bottom, 12)
                         }
-                        content(columns: 1)
+                        content
                     }
                     .frame(maxWidth: 1240)
                     .frame(maxWidth: .infinity)
@@ -310,8 +294,9 @@ struct AlohaDownloadedView: View {
             coverURL: downloadsStore.tracks.first.flatMap {
                 downloadsStore.localArtworkURL(for: $0)
                     ?? $0.coverURLString.flatMap(URL.init(string:))
-            }, enabled: true)
-        .alohaDetailSearchDrawer(filter: $filter, enabled: true)
+            }, enabled: !usesIPadSplit)
+        .alohaDetailSearchDrawer(
+            filter: $filter, enabled: !usesIPadSplit)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -478,7 +463,7 @@ struct AlohaDownloadedView: View {
     }
 
     @ViewBuilder
-    private func content(columns: Int) -> some View {
+    private var content: some View {
         if downloadsStore.tracks.isEmpty {
             // DownloadedMusicView.swift:56-58.
             codaEmptyState(icon: "arrow.down.circle",
@@ -490,18 +475,11 @@ struct AlohaDownloadedView: View {
                            title: L.string("coda.noMatchingSongs"),
                            subtitle: L.string("coda.noMatchingSongsHint"),
                            minHeight: 180)
-        } else if columns == 2 {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16),
-                                GridItem(.flexible(), spacing: 16)],
-                      alignment: .leading, spacing: 0) {
-                ForEach(Array(displayed.enumerated()), id: \.element.id) { index, track in
-                    row(track, at: index, isLast: index + 1 == displayed.count)
-                        .padding(.horizontal, 8)
-                }
-            }
         } else {
-            ForEach(Array(displayed.enumerated()), id: \.element.id) { index, track in
-                row(track, at: index, isLast: index + 1 == displayed.count)
+            AlohaSplitSongGrid(count: displayed.count) { index in
+                row(displayed[index], at: index,
+                    isLast: index + splitColumns
+                        >= displayed.count)
                     .padding(.horizontal, 8)
             }
         }
@@ -1363,16 +1341,21 @@ private struct MusicDownloadedCollectionView: View {
 
     /// The songs still on their way — Yingxia `:195`:
     /// `items.filter(\.isPending)`.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: 0))
+    }
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
+
     private var pendingItems: [PendingDownload] {
         guard let entry, let queue = player.downloadQueue else { return [] }
         return queue.pending.filter { entry.trackIDs.contains($0.id) }
     }
 
-    var body: some View {
-        if let collection = entry?.collection {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if immersive {
+    private func immersiveHeader(
+        _ collection: MusicCollection) -> some View {
                         AlohaCodaCollectionHeader(
                             coverURL: collection.artworkURL,
                             title: collection.title,
@@ -1413,10 +1396,11 @@ private struct MusicDownloadedCollectionView: View {
                             }
                         }
                         .padding(.bottom, 12)
-                    } else {
-                        header(collection, savedTracks)
-                            .padding(.bottom, 24)
-                    }
+    }
+
+    @ViewBuilder
+    private func immersiveContent(
+        _ collection: MusicCollection) -> some View {
                     if !pendingItems.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(pendingItems) { item in
@@ -1438,7 +1422,11 @@ private struct MusicDownloadedCollectionView: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 180)
                     } else if !displayedTracks.isEmpty {
-                        ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
+                        AlohaSplitSongGrid(
+                            count: displayedTracks.count,
+                            spacing: immersive ? 1 : 2) { index in
+                            let track = displayedTracks[index]
+                            Group {
                             // Yingxia `MusicDownloadedCollectionView`
                             // (`App/MusicDownloadsView.swift:217-218`):
                             // the shared `MusicTrackRow`, with its
@@ -1477,12 +1465,34 @@ private struct MusicDownloadedCollectionView: View {
                                               removeDownload: { removeDownload(track) },
                                               export: { share(track) }).spec : nil,
                                           codaDetail: immersive,
-                                          codaDivider: index + 1 < displayedTracks.count) {
+                                          codaDivider: index + splitColumns < displayedTracks.count) {
                                 player.playLocalTracks(displayedTracks, at: index)
                             }
                             .padding(.horizontal, immersive ? 8 : 0)
+                            }
                         }
                     }
+    }
+
+    var body: some View {
+        if let collection = entry?.collection {
+            Group {
+            if usesIPadSplit {
+                AlohaCodaIPadSplitPage {
+                    immersiveHeader(collection)
+                } content: {
+                    immersiveContent(collection)
+                }
+            } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if immersive {
+                        immersiveHeader(collection)
+                    } else {
+                        header(collection, savedTracks)
+                            .padding(.bottom, 24)
+                    }
+                    immersiveContent(collection)
                 }
             }
             // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
@@ -1491,12 +1501,14 @@ private struct MusicDownloadedCollectionView: View {
             .padding(immersive ? 0 : 16)
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
+            }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if !immersive { ThemeBackdrop(settings: player.themeSettings) }
             }
-            .alohaYingxiaDetailCover(coverURL: collection.artworkURL, enabled: immersive)
-            .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+            .alohaYingxiaDetailCover(coverURL: collection.artworkURL, enabled: immersive && !usesIPadSplit)
+            .alohaDetailSearchDrawer(filter: $filter, enabled: immersive && !usesIPadSplit)
             .navigationTitle(immersive ? "" : collection.title)
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)

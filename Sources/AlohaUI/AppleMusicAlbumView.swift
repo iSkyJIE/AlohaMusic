@@ -97,6 +97,9 @@ struct AppleMusicAlbumView: View {
             width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
     }
 
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
+
     private var codaHeader: some View {
                     AlohaCodaCollectionHeader(
                         coverURL: metadata.artworkURL,
@@ -168,7 +171,11 @@ struct AppleMusicAlbumView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
             } else if !displayedTracks.isEmpty {
-                ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
+                AlohaSplitSongGrid(
+                    count: displayedTracks.count,
+                    spacing: immersive ? 1 : 2) { index in
+                    let track = displayedTracks[index]
+                    Group {
                         // Yingxia `MusicTrackRow` (`MusicView.swift:473`), numbered form: number
                         // `.subheadline` monospacedDigit secondary in an art×0.6 column, title
                         // `.headline`, subtitle `.subheadline` secondary (artist only on numbered rows),
@@ -221,7 +228,7 @@ struct AppleMusicAlbumView: View {
                         .padding(.vertical, immersive ? 8 : 10)
                         .frame(height: immersive ? 64 : nil)
                         .overlay(alignment: .bottom) {
-                            if immersive, index + 1 < displayedTracks.count {
+                            if immersive, index + splitColumns < displayedTracks.count {
                                 Rectangle().fill(Color.primary.opacity(0.06))
                                     .frame(height: 0.5)
                                     .padding(.leading, 72)
@@ -231,6 +238,7 @@ struct AppleMusicAlbumView: View {
                         }
                         .padding(.horizontal, immersive ? 8 : 0)
                     }
+                }
                     // (1.0.52) Yingxia's numbered-row rhythm
                     // (`MusicView.swift:387,521`): 2pt between rows,
                     // 10pt above and below, so number to number is

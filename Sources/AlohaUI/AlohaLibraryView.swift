@@ -2191,6 +2191,7 @@ private struct AlohaLibraryReorderSheet: View {
 private struct AlohaLibrarySkeleton: View {
     let cornerRadius: CGFloat
     let panel: Color
+    @ObservedObject private var thermal = AlohaThermalState.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var sweeping = false
@@ -2199,7 +2200,7 @@ private struct AlohaLibrarySkeleton: View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(panel.opacity(0.5))
             .overlay {
-                if !reduceMotion, scenePhase == .active {
+                if !reduceMotion, scenePhase == .active, thermal.shimmerAllowed {
                     GeometryReader { geo in
                         LinearGradient(colors: [.clear, .primary.opacity(0.08), .clear],
                                        startPoint: .leading, endPoint: .trailing)

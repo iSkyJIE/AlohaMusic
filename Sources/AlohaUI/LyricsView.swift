@@ -170,6 +170,13 @@ final class LyricsStore: ObservableObject {
     /// over the saved one; offline both return nil and the saved
     /// lyric stays.
     var savedLyrics: ((PlaylistTrack) -> Lyrics?)?
+    /// Stall gate (batchOC supplement): injected
+    /// by the player; online provider work waits
+    /// for a stable playback buffer so the
+    /// all-provider race does not compete with
+    /// the song's first seconds. Local mirror /
+    /// imported / saved lyrics never wait.
+    var onlineWorkGate: (@MainActor (PlaylistTrack) async -> Bool)?
 
     private let mirror: LyricsMirrorStore
     private let session: URLSession
@@ -824,6 +831,12 @@ final class LyricsStore: ObservableObject {
     /// track's saved time offset is restored here, so an offset
     /// adjusted for this song returns when it plays again
     /// (Yingxia `MusicLyricsChoice.offset(for:)`).
+    private func onlineGateOpen(
+        _ track: PlaylistTrack) async -> Bool {
+        guard let onlineWorkGate else { return true }
+        return await onlineWorkGate(track)
+    }
+
     func load(for track: PlaylistTrack?) async {
         let key = track.map { LyricsMirrorStore.trackKey($0) }
         // Same track already loaded (or still loading): nothing
@@ -896,11 +909,22 @@ final class LyricsStore: ObservableObject {
             isLoading = false
             if let mirrored = await loader.mirror.lyrics(for: track) {
                 if stillCurrent() { lyrics = mirrored }
-            } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
+            } else if let ttml = loader.ttml,
+                      await onlineGateOpen(track),
+                      let online = await ttml.lyrics(for: track) {
                 if stillCurrent() { lyrics = online }
             }
             return
         }
+        // Stall gate: the provider race starts
+        // only once playback is stable (local
+        // sources above already showed).
+        if let onlineWorkGate,
+           await onlineWorkGate(track) == false {
+            if stillCurrent() { isLoading = false }
+            return
+        }
+        guard stillCurrent() else { return }
         // One parallel round, Coda's automatic selection
         // (`AlternativeLyricsAPI.automatic`): every provider
         // asked at once, interim best shown as providers land,

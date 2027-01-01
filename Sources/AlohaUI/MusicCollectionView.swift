@@ -335,6 +335,9 @@ struct MusicCollectionView: View {
             width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
     }
 
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
+
     @ViewBuilder private var collectionRows: some View {
             if immersive, isLoading, tracks.isEmpty {
                 // Coda MusicLibraryLoadingView skeleton rows
@@ -391,7 +394,11 @@ struct MusicCollectionView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
             } else if !displayedTracks.isEmpty {
-                ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
+                AlohaSplitSongGrid(
+                    count: displayedTracks.count,
+                    spacing: immersive ? 1 : 2) { index in
+                    let track = displayedTracks[index]
+                    Group {
                         // (G1) Yingxia `MusicTrackRow`
                         // (`App/MusicView.swift:1070`): the row
                         // takes the picker, so a tap picks while the
@@ -424,11 +431,12 @@ struct MusicCollectionView: View {
                                           track: track, viewModel: viewModel,
                                           play: { playTracks(from: index, in: displayedTracks) }).spec : nil,
                                       codaDetail: immersive,
-                                      codaDivider: index + 1 < displayedTracks.count) {
+                                      codaDivider: index + splitColumns < displayedTracks.count) {
                             playTracks(from: index, in: displayedTracks)
                         }
                         .padding(.horizontal, immersive ? 8 : 0)
                     }
+                }
                     // (1.0.52) Yingxia's row rhythm
                     // (`MusicView.swift:387,521`): the LazyVStack
                     // holds the rows 2pt apart and a numbered row

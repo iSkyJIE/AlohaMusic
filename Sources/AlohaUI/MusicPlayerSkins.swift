@@ -873,7 +873,7 @@ struct GlassSkinView: View {
             playButton
             Spacer(minLength: 0)
             roundButton("forward.fill", size: 24, frame: 50, label: L.string("player.next")) { player.nextTrack() }
-                .disabled(player.queue?.hasNext != true)
+                .disabled(!player.canAdvanceToNext)
             Spacer(minLength: 0)
             roundButton(repeatIcon, size: 15, frame: 38, on: (player.queue?.repeatMode ?? .off) != .off, label: repeatLabel) { player.cycleRepeatMode() }
         }
@@ -1678,7 +1678,7 @@ struct StudioSkinView: View {
             StudioRoundButtonView(symbol: "forward.fill", label: L.string("player.next"), diameter: 56) {
                 player.nextTrack()
             }
-            .disabled(player.queue?.hasNext != true)
+            .disabled(!player.canAdvanceToNext)
         }
         .padding(8)
         .background {
@@ -3308,7 +3308,7 @@ struct TurntableSkinView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(player.queue?.hasNext != true)
+            .disabled(!player.canAdvanceToNext)
             .accessibilityLabel(L.string("player.next"))
         }
     }

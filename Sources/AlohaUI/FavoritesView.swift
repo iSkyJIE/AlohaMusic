@@ -54,6 +54,15 @@ struct LikedSongsView: View {
     /// unliking it on its platform stays there (no fake
     /// mutation).
     @State private var platformFavorites = AlohaPlatformFavorites()
+    /// Coda LikedSongs split (LikedSongsView
+    /// .swift:66): immersive pad wide only.
+    private var usesIPadSplit: Bool {
+        AlohaCodaIPadLayout.usesSplit(
+            immersive: immersive,
+            width: AlohaDetailPageWidth.safeWidth(fallback: 0))
+    }
+    @Environment(\.alohaSplitColumns)
+    private var splitColumns
     @State private var loadingPlatforms = false
     @State private var loadedOnce = false
 
@@ -128,31 +137,7 @@ struct LikedSongsView: View {
         }
     }
 
-    var body: some View {
-        // (1.0.47) Yingxia's container, not a List:
-        // `MusicLikedView` (`MusicView.swift:1021`) is a ScrollView
-        // + LazyVStack with `.pageContainer()` (16pt gutter,
-        // maxWidth 1240). A List row here is only ~361pt wide — the
-        // List respects the Duo side bar's safe area, while Yingxia's
-        // ScrollView lays out on the full 466pt window — so even
-        // Yingxia's own button widths (374pt) would not fit, and
-        // ours wrapped. The ScrollView gives 434pt of room; the
-        // same change also removes the List's ~37pt of section
-        // spacing that pushed the first row 62.7pt below the header
-        // (Yingxia: 27.7pt — 20 header padding + 2 stack spacing +
-        // 6 row padding). The pinned search field, title, sheet and
-        // task attach to the ScrollView exactly as they did to the
-        // List (`PushedSearchField` is a plain `safeAreaInset`
-        // modifier, no List needed).
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-            // Yingxia `MusicLayout.rowSpacing` = 2
-            // (`MusicView.swift:387`).
-            // Page header — Yingxia `MusicLikedView.header`: VStack
-            // spacing 14, count `.subheadline` monospacedDigit
-            // secondary, then the buttons in an HStack spacing 10,
-            // all disabled while the shown list is empty.
-                if immersive {
+    private var immersiveHeader: some View {
                     AlohaCodaCollectionHeader(
                         coverURL: mergedTracks.first?.coverURL,
                         title: L.string("home.likedSongs"),
@@ -175,7 +160,9 @@ struct LikedSongsView: View {
                             }
                         },
                         accent: .primary,
-                        yingxiaCover: true
+                        yingxiaCover: true,
+                        isLoading: mergedTracks.isEmpty
+                            && (loadingPlatforms || !loadedOnce)
                     ) {
                         // Coda liked-playlist menu
                         // (PlaylistDetailView.swift:351-390):
@@ -196,56 +183,10 @@ struct LikedSongsView: View {
                         .disabled(mergedTracks.isEmpty)
                     }
                     .padding(.bottom, 12)
-                } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(String(format: L.string("home.likedSongsCount"), filteredTracks.count))
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 10) {
-                        Button {
-                            playFiltered(from: 0)
-                        } label: {
-                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
-                        }
-                        // Yingxia `.controlButton(prominent:)`: the
-                        // prominent Play button is tinted with the theme
-                        // accent (`Brand.accent`).
-                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
-                        .disabled(filteredTracks.isEmpty)
-                        Button {
-                            playShuffledFiltered()
-                        } label: {
-                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
-                        }
-                        .buttonStyle(GlassButtonStyle())
-                        .disabled(filteredTracks.isEmpty)
-                        Button {
-                            viewModel.player.enqueue(tracks: filteredTracks)
-                        } label: {
-                            ControlButtonLabel(title: L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
-                        }
-                        .buttonStyle(GlassButtonStyle())
-                        .disabled(filteredTracks.isEmpty)
-                    }
-                    // (1.0.48) `.fixedSize()` is Yingxia's own
-                    // (`MusicLikedView.header`, `MusicView.swift:1306`):
-                    // without it the narrow host column (the Duo
-                    // side bar takes ~84pt of the 466pt window)
-                    // compresses the row and the rightmost label
-                    // truncates — Jack's 1.0.47 report. The 1.0.44
-                    // hazard (labels measuring ~zero width under
-                    // `.fixedSize()`) was a List row: this page is
-                    // a ScrollView + LazyVStack like Yingxia's, so
-                    // the HStack takes its ideal width and every
-                    // label renders in full.
-                    .fixedSize()
-                }
-                // Yingxia's header carries `.padding(.bottom, 20)`
-                // before the first row.
-                .padding(.bottom, 20)
-                }
+    }
 
+    @ViewBuilder
+    private var immersiveContent: some View {
             if mergedTracks.isEmpty {
                 if loadingPlatforms || !loadedOnce {
                     ProgressView()
@@ -256,14 +197,18 @@ struct LikedSongsView: View {
             } else if filteredTracks.isEmpty {
                     emptyState(symbol: "magnifyingglass", title: L.string("favorites.noMatchingSongs"), message: nil, settings: viewModel.settingsStore.settings)
             } else {
-                    ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
+                    AlohaSplitSongGrid(
+                        count: filteredTracks.count,
+                        spacing: immersive ? 1 : 2) { index in
+                        let track = filteredTracks[index]
+                        Group {
                         // Yingxia `MusicLikedView` (`MusicView.swift:1042-1050`):
                         // the row (with no favorite mark of its own) and
                         // the heart beside it, in an HStack spacing 10.
                         HStack(spacing: 10) {
                             MusicTrackRow(track: track, viewModel: viewModel, showsFavoriteMark: false,
                                           codaDetail: immersive,
-                                          codaDivider: track.id != filteredTracks.last?.id)
+                                          codaDivider: index + splitColumns < filteredTracks.count)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -351,7 +296,95 @@ struct LikedSongsView: View {
                     // to clear, so the `.listRowBackground` /
                     // `.listRowSeparator` modifiers are gone with the
                     // List.
+                    }
                 }
+    }
+
+    var body: some View {
+        // (1.0.47) Yingxia's container, not a List:
+        // `MusicLikedView` (`MusicView.swift:1021`) is a ScrollView
+        // + LazyVStack with `.pageContainer()` (16pt gutter,
+        // maxWidth 1240). A List row here is only ~361pt wide — the
+        // List respects the Duo side bar's safe area, while Yingxia's
+        // ScrollView lays out on the full 466pt window — so even
+        // Yingxia's own button widths (374pt) would not fit, and
+        // ours wrapped. The ScrollView gives 434pt of room; the
+        // same change also removes the List's ~37pt of section
+        // spacing that pushed the first row 62.7pt below the header
+        // (Yingxia: 27.7pt — 20 header padding + 2 stack spacing +
+        // 6 row padding). The pinned search field, title, sheet and
+        // task attach to the ScrollView exactly as they did to the
+        // List (`PushedSearchField` is a plain `safeAreaInset`
+        // modifier, no List needed).
+        Group {
+        if usesIPadSplit {
+            AlohaCodaIPadSplitPage {
+                immersiveHeader
+            } content: {
+                immersiveContent
+            }
+        } else {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+            // Yingxia `MusicLayout.rowSpacing` = 2
+            // (`MusicView.swift:387`).
+            // Page header — Yingxia `MusicLikedView.header`: VStack
+            // spacing 14, count `.subheadline` monospacedDigit
+            // secondary, then the buttons in an HStack spacing 10,
+            // all disabled while the shown list is empty.
+                if immersive {
+                    immersiveHeader
+                } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(String(format: L.string("home.likedSongsCount"), filteredTracks.count))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button {
+                            playFiltered(from: 0)
+                        } label: {
+                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        // Yingxia `.controlButton(prominent:)`: the
+                        // prominent Play button is tinted with the theme
+                        // accent (`Brand.accent`).
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        .disabled(filteredTracks.isEmpty)
+                        Button {
+                            playShuffledFiltered()
+                        } label: {
+                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(filteredTracks.isEmpty)
+                        Button {
+                            viewModel.player.enqueue(tracks: filteredTracks)
+                        } label: {
+                            ControlButtonLabel(title: L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(filteredTracks.isEmpty)
+                    }
+                    // (1.0.48) `.fixedSize()` is Yingxia's own
+                    // (`MusicLikedView.header`, `MusicView.swift:1306`):
+                    // without it the narrow host column (the Duo
+                    // side bar takes ~84pt of the 466pt window)
+                    // compresses the row and the rightmost label
+                    // truncates — Jack's 1.0.47 report. The 1.0.44
+                    // hazard (labels measuring ~zero width under
+                    // `.fixedSize()`) was a List row: this page is
+                    // a ScrollView + LazyVStack like Yingxia's, so
+                    // the HStack takes its ideal width and every
+                    // label renders in full.
+                    .fixedSize()
+                }
+                // Yingxia's header carries `.padding(.bottom, 20)`
+                // before the first row.
+                .padding(.bottom, 20)
+                }
+
+            immersiveContent
             }
             // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
             // on all sides, content capped at 1240pt wide.
@@ -362,15 +395,17 @@ struct LikedSongsView: View {
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`): the
         // ScrollView sits on it directly — no List, so no opaque
         // section cards and no separators to clear.
+        }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
         .alohaYingxiaDetailCover(
             coverURL: mergedTracks.first?.coverURL,
-            enabled: immersive)
+            enabled: immersive && !usesIPadSplit)
         .modifier(LikedSearchGate(active: !immersive, query: $filter))
-        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive && !usesIPadSplit)
         .alohaPhoneCoverFlow(
             title: L.string("home.likedSongs"),
             items: filteredTracks.enumerated().map { index, track in

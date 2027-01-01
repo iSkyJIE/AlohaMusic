@@ -2350,3 +2350,6 @@
 
 "Not found in music sources" = "Not found in music sources";
 
+
+"coda.mixRefillFailed" = "Couldn’t load Personal FM";
+"coda.sceneNoMore" = "No new Qishui recommendations right now";

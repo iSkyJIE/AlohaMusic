@@ -303,6 +303,8 @@ struct CodaPlayerSkinView: View {
     /// cover never moved, Jack 2026-12-29).
     @ObservedObject private var foreground =
         AlohaForegroundState.shared
+    @ObservedObject private var thermal =
+        AlohaThermalState.shared
     @Environment(\.duoCorner) private var duoCorner
 
     private var accent: Color { player.themeAccent }
@@ -314,7 +316,7 @@ struct CodaPlayerSkinView: View {
     private var motionCoverEnabled: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
             && motionCoverSetting && !reduceMotion
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && thermal.motionFetchAllowed
     }
     /// Coda showsMotionCover (:249-251): ready for this track,
     /// artwork page shown, portrait layout.
@@ -484,8 +486,17 @@ struct CodaPlayerSkinView: View {
         .task(id: AlohaMotionCoverRequest(
             trackID: player.currentTrack?.videoId,
             enabled: motionCoverEnabled)) {
-            await motionCover.load(
-                motionCoverEnabled ? player.currentTrack : nil)
+            // Stall supplement: motion search +
+            // download wait for a stable buffer;
+            // the still cover shows meanwhile.
+            if motionCoverEnabled, let track = player.currentTrack {
+                guard await player.waitForStablePlayback(
+                    trackID: track.videoId, work: "motion-cover")
+                else { return }
+                await motionCover.load(track)
+            } else {
+                await motionCover.load(nil)
+            }
         }
         // 音源优选 sheet for the quality badge, shared by the
         // floating controls and the iPad split column.
@@ -734,7 +745,8 @@ struct CodaPlayerSkinView: View {
                     AlohaNowPlayingMotionCover(
                         cover: cover,
                         playing: immersive && player.isPlaying
-                            && foreground.isActive,
+                            && foreground.isActive
+                            && thermal.motionPlayAllowed,
                         onReady: { motionCover.markReady(cover) })
                         .opacity(immersive ? 1 : 0)
                         .animation(.easeInOut(duration: 0.45),
@@ -757,22 +769,26 @@ struct CodaPlayerSkinView: View {
                 // under the motion cover or paused it fed an
                 // invisible background.
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && player.isPlaying && !immersive)
+                    !reduceMotion && player.isPlaying && !immersive && thermal.spectrumAllowed)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduced && player.isPlaying && !immersive)
+                    !reduced && player.isPlaying && !immersive && thermal.spectrumAllowed)
             }
             .onChange(of: player.isPlaying) { _, playing in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && playing && !immersive)
+                    !reduceMotion && playing && !immersive && thermal.spectrumAllowed)
             }
             .onChange(of: immersive) { _, covered in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && player.isPlaying && !covered)
+                    !reduceMotion && player.isPlaying && !covered && thermal.spectrumAllowed)
+            }
+            .onChange(of: thermal.thermal) { _, _ in
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduceMotion && player.isPlaying && !immersive && thermal.spectrumAllowed)
             }
     }
 
@@ -7990,10 +8006,12 @@ struct AlohaFluidBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @ObservedObject private var thermal = AlohaThermalState.shared
 
     var body: some View {
         AlohaFluidSurface(artwork: artwork, artworkKey: artworkKey, colors: colors,
-                          running: playing && !reduceMotion,
+                          running: playing && !reduceMotion && thermal.fluidFPS > 0,
+                          fps: thermal.fluidFPS, limit: thermal.fluidLimit,
                           dark: colorScheme == .dark,
                           increasedContrast: contrast == .increased,
                           reduceMotion: reduceMotion)
@@ -8008,6 +8026,8 @@ private struct AlohaFluidSurface: UIViewRepresentable {
     let artworkKey: String?
     let colors: AlohaReportArtworkColors
     let running: Bool
+    let fps: Int
+    let limit: CGFloat
     let dark: Bool
     let increasedContrast: Bool
     let reduceMotion: Bool
@@ -8020,7 +8040,7 @@ private struct AlohaFluidSurface: UIViewRepresentable {
     func updateUIView(_ view: AlohaFluidNativeView, context: Context) { update(view) }
     private func update(_ view: AlohaFluidNativeView) {
         view.update(artwork: artwork, artworkKey: artworkKey, colors: colors,
-                    running: running, dark: dark,
+                    running: running, fps: fps, limit: limit, dark: dark,
                     increasedContrast: increasedContrast,
                     reduceMotion: reduceMotion)
     }
@@ -8513,6 +8533,8 @@ final class AlohaFluidNativeView: UIView {
     private var link: CADisplayLink?
     private var lastTime: CFTimeInterval?
     private var running = false
+    private var fps = 30
+    private var limit: CGFloat = 640
     private var needsFrame = false
     private var reducedMotion = false
     private var motion = FluidBackgroundMotion()
@@ -8577,11 +8599,21 @@ final class AlohaFluidNativeView: UIView {
     }
 
     func update(artwork: UIImage?, artworkKey: String?, colors: AlohaReportArtworkColors, running: Bool,
+                fps: Int, limit: CGFloat,
                 dark: Bool, increasedContrast: Bool, reduceMotion: Bool) {
         let redraw = self.running != running || self.increasedContrast != increasedContrast
             || self.reducedMotion != reduceMotion
             || (reduceMotion && targetDark != (dark ? 1 : 0))
         self.running = running
+        if self.fps != fps {
+            self.fps = fps
+            link?.preferredFramesPerSecond = fps
+            if fps == 0 { link?.invalidate(); link = nil; lastTime = nil }
+        }
+        if self.limit != limit {
+            self.limit = limit
+            setNeedsLayout()
+        }
         self.reducedMotion = reduceMotion
         self.increasedContrast = increasedContrast
         targetDark = dark ? 1 : 0
@@ -8637,7 +8669,7 @@ final class AlohaFluidNativeView: UIView {
         // blurred wash — 640 on the long side is
         // indistinguishable from 960 and renders 2.25x fewer
         // Metal pixels at 30 fps while the player is open.
-        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 480 : 640
+        let limit = self.limit
         let fit = min(1, limit / max(bounds.width, bounds.height))
         let size = CGSize(width: max(1, (bounds.width * fit).rounded()),
                           height: max(1, (bounds.height * fit).rounded()))
@@ -8657,9 +8689,13 @@ final class AlohaFluidNativeView: UIView {
             link?.invalidate(); link = nil; lastTime = nil
             return
         }
+        guard fps > 0 else {
+            link?.invalidate(); link = nil; lastTime = nil
+            return
+        }
         guard link == nil else { return }
         let display = CADisplayLink(target: target, selector: #selector(AlohaFluidLinkTarget.step(_:)))
-        display.preferredFramesPerSecond = 30
+        display.preferredFramesPerSecond = fps
         display.add(to: .main, forMode: .common)
         link = display
     }
@@ -8667,7 +8703,7 @@ final class AlohaFluidNativeView: UIView {
     fileprivate func step(_ display: CADisplayLink) {
         let now = CACurrentMediaTime()
         guard let lastTime else { self.lastTime = now; return }
-        guard now - lastTime >= 1.0 / 32 else { return }
+        guard now - lastTime >= 1.0 / Double(fps + 2) else { return }
         let delta = min(now - lastTime, 0.1)
         self.lastTime = now
         dark += (targetDark - dark) * Float(1 - exp(-delta / 0.25))

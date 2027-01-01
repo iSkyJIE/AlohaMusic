@@ -2323,3 +2323,6 @@
 
 "Not found in music sources" = "음악 소스에서 찾을 수 없음";
 
+
+"coda.mixRefillFailed" = "개인 FM 데이터를 가져오지 못했습니다";
+"coda.sceneNoMore" = "지금은 새로운 치수이 추천이 없습니다";

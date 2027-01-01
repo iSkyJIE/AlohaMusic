@@ -542,6 +542,13 @@ public final class PlayerViewModel {
     /// window an aged preparation is refreshed once, not kept
     /// stale against address expiry.
     private var preparedStartedAt: Date?
+    /// Stall-gate diagnostics (batchOC supplement):
+    /// one defer/release line per work+track, so a
+    /// device log shows buffered-ahead at each
+    /// auxiliary start without tick spam. The 8 s
+    /// forward buffer itself is unchanged -- 8->16
+    /// needs a device A/B, not a guess.
+    private var stallGateLogged: Set<String> = []
     /// The next own song's stream, found while this one ends
     /// (1.0.106): Yingxia prepares an own song's selection too
     /// (`MusicPlaybackSession.prepareNextIfDue`,
@@ -718,6 +725,17 @@ public final class PlayerViewModel {
     /// the seed, for the next batch. Nil when no radio plays.
     private var radioSeed: PlaylistTrack?
     private var radioTask: Task<Void, Never>?
+    /// Continuous-mix refill session (batchOC):
+    /// the source the recommend big card started,
+    /// its in-flight refill, and whether the last
+    /// refill drained (play key then retries the
+    /// refill instead of resuming the last song,
+    /// Coda PlayerService.swift:700-703).
+    private var mixSource: AlohaContinuousMixSource?
+    private var mixTask: Task<Void, Never>?
+    private var mixDrained = false
+    private var mixPrefetchLatchTail: Int?
+    public private(set) var isRefillingMix = false
     /// Instrumental versions found, offered to pick from (Yingxia
     /// `MusicInstrumentalChoice`, `MusicRadioViews.swift:16-20`).
     public var instrumentalChoice: (original: PlaylistTrack, versions: [PlaylistTrack])?
@@ -1154,6 +1172,11 @@ public final class PlayerViewModel {
         // 'self.log' used before being initialized" — a closure
         // may not capture self while any stored property is
         // still unassigned.
+        self.lyricsStore?.onlineWorkGate = { [weak self] track in
+            guard let self else { return true }
+            return await self.waitForStablePlayback(
+                trackID: track.videoId, work: "lyrics")
+        }
         self.lyricsStore?.savedLyrics = { [weak self] track in
             self?.downloadsStore?.lyrics(for: track)
                 ?? self?.ownLyrics(for: track)
@@ -1564,6 +1587,7 @@ public final class PlayerViewModel {
             }
             self.prepareNextIfDue()
             self.refillRadioIfDue()
+            self.refillMixIfDue()
             // (1.0.106) Levelling follows the loudness heard so
             // far, and a crossfade may be due (Yingxia tick:
             // `sound.follow(player.currentItem)` and
@@ -1695,6 +1719,7 @@ public final class PlayerViewModel {
     /// Nil for loose track lists (search results, saved playlists,
     /// history) — those record the track.
     public func play(playlist: SavedPlaylist, at index: Int, collection: MusicCollection? = nil, savedPlaylist: SavedPlaylist? = nil) {
+        endContinuousMix()
         self.playlist = playlist
         detachedTrack = nil
         dropPrepared()
@@ -1716,6 +1741,7 @@ public final class PlayerViewModel {
     /// mid-playback `toggleShuffle` still keeps the current track
     /// first — that one matches Yingxia and stays.)
     public func playShuffled(playlist: SavedPlaylist, collection: MusicCollection? = nil, savedPlaylist: SavedPlaylist? = nil) {
+        endContinuousMix()
         self.playlist = playlist
         detachedTrack = nil
         dropPrepared()
@@ -1744,6 +1770,7 @@ public final class PlayerViewModel {
     /// instead of a stale playlist's title.
     public func playLocalTracks(_ tracks: [PlaylistTrack], at index: Int) {
         guard !tracks.isEmpty else { return }
+        endContinuousMix()
         playlist = SavedPlaylist(
             playlistId: "downloads",
             title: L.string("downloads.title"),
@@ -1767,6 +1794,7 @@ public final class PlayerViewModel {
     /// whole list shuffled, first track random too
     /// (`playShuffled`'s shape, 1.0.42).
     public func playLocalTracksShuffled(_ tracks: [PlaylistTrack]) {
+        endContinuousMix()
         guard !tracks.isEmpty else { return }
         playlist = SavedPlaylist(
             playlistId: "downloads",
@@ -1813,6 +1841,13 @@ public final class PlayerViewModel {
     }
 
     public func togglePlayPause() {
+        // Drained mix: play retries the refill,
+        // pause cancels an in-flight one (Coda
+        // PlayerService.swift:693-703).
+        if mixDrained, player.timeControlStatus != .playing {
+            mixDrained = false
+            if advanceByMixRefill() { return }
+        }
         if player.timeControlStatus == .playing {
             pause()
         } else if !isResolving, stagedRun == nil {
@@ -1833,6 +1868,11 @@ public final class PlayerViewModel {
     }
 
     private func pause() {
+        if mixTask != nil {
+            mixTask?.cancel(); mixTask = nil
+            isRefillingMix = false
+            if mixSource != nil { mixDrained = true }
+        }
         // (1.0.106) A fading-out tail ends now, faded away
         // within 80 ms rather than cut (Yingxia `pause`,
         // `MusicPlaybackSession.swift:694-701`).
@@ -1882,6 +1922,7 @@ public final class PlayerViewModel {
     /// it (Yingxia `startRadio`, `MusicPlaybackSession.swift:739-754`):
     /// the seed playing now plays on, radio songs after it.
     public func startRadio(from seed: PlaylistTrack) {
+        endContinuousMix()
         if let current = currentTrack, current.videoId == seed.videoId, isPlaying || queue != nil {
             dropPrepared(); dropIncoming()
             playlist = SavedPlaylist(playlistId: "similar", title: L.string("nowplaying.similar.title"),
@@ -1924,6 +1965,186 @@ public final class PlayerViewModel {
         }
     }
 
+    // MARK: - Continuous-mix refill (batchOC)
+
+    /// The recommend big card hands its source over
+    /// after the first batch is queued (Coda
+    /// startFM / playQishuiScene state,
+    /// PlayerService.swift:1403-1427, :642-668).
+    /// Aloha keeps its queue form (previous /
+    /// shuffle / repeat stay -- stated deviation
+    /// from Coda's FM stream); only refill is new.
+    public func beginContinuousMix(_ source: AlohaContinuousMixSource) {
+        mixTask?.cancel(); mixTask = nil
+        mixSource = source
+        mixDrained = false
+        mixPrefetchLatchTail = nil
+        isRefillingMix = false
+        endRadio()
+    }
+
+    private func endContinuousMix() {
+        mixTask?.cancel(); mixTask = nil
+        mixSource = nil
+        mixDrained = false
+        mixPrefetchLatchTail = nil
+        isRefillingMix = false
+    }
+
+    /// Next is reachable past the queue end while
+    /// a mix session can refill (Coda advance plan
+    /// FM / qishuiFeed.hasMore,
+    /// PlaybackQueuePlan.swift:219-233).
+    public var canAdvanceToNext: Bool {
+        if queue?.hasNext == true { return true }
+        guard let mixSource else { return false }
+        return mixSource.hasMore
+    }
+
+    private var mixAtQueueEnd: Bool {
+        mixSource != nil && upNextTracks.isEmpty
+    }
+
+    /// FM prefetch (Coda fmAdvance :1457-1467),
+    /// stall-gated (batchOC supplement): Coda
+    /// fetches as soon as the last song starts,
+    /// which is the early shape NH removed for
+    /// the next-song resolve -- a plugin batch
+    /// racing the head buffer brought the stall
+    /// back. Aloha fetches only inside the lead
+    /// window with a stable buffer, at utility
+    /// priority; the advance fallback still
+    /// refills at the end whatever the buffer.
+    /// Failure latches
+    /// on this queue tail so the tick does not
+    /// hammer the plugin -- the advance fallback
+    /// below retries properly. Scenes never
+    /// prefetch (Coda loads only past the end).
+    private func refillMixIfDue() {
+        guard let source = mixSource, source.kind == .fm,
+              mixTask == nil, !mixDrained, let queue,
+              upNextTracks.isEmpty,
+              mixPrefetchLatchTail != queue.tracks.count,
+              MusicPreparedSelection.isDue(
+                position: currentTime, duration: duration),
+              playbackBufferStable
+        else { return }
+        if let currentID = currentTrack?.videoId {
+            stallGateLog("mix-refill", trackID: currentID,
+                         phase: "release")
+        }
+        let tail = queue.tracks.count
+        let currentID = currentTrack?.videoId
+        mixTask = Task(priority: .utility) { [weak self] in
+            let songs = try? await source.nextBatch(
+                queueTracks: queue.tracks)
+            guard let self, !Task.isCancelled,
+                  self.mixSource === source else { return }
+            self.mixTask = nil
+            guard self.currentTrack?.videoId == currentID,
+                  let songs, self.appendMixSongs(songs) > 0
+            else {
+                self.mixPrefetchLatchTail = tail
+                return
+            }
+        }
+    }
+
+    /// Append a refill batch order-kept, deduped
+    /// against the whole queue (a repeated
+    /// videoId would break jump/remove firstIndex
+    /// assumptions -- stated deviation from
+    /// Coda's no-dedupe). New songs are
+    /// remembered before queueing so plugin data
+    /// survives resolution.
+    @discardableResult
+    private func appendMixSongs(_ songs: [AlohaPluginSong]) -> Int {
+        guard var queue else { return 0 }
+        let hadNext = !upNextTracks.isEmpty
+        let known = Set(queue.tracks.map(\.videoId))
+        let fresh = songs.filter {
+            !known.contains($0.playlistTrack.videoId)
+        }
+        guard !fresh.isEmpty else { return 0 }
+        AlohaPluginSongRegistry.shared.remember(fresh)
+        let added = queue.appendTracks(fresh.map(\.playlistTrack))
+        self.queue = queue
+        if !hadNext { dropPrepared() }
+        return added
+    }
+
+    /// Advance past the queue end by refilling
+    /// (Coda fmAdvance fallback :1448-1456, three
+    /// tries a second apart; loadMoreQishui
+    /// :1508-1528, single try, pause while
+    /// loading). Returns true when it took over
+    /// the advance; false leaves the caller's
+    /// end-of-queue behaviour. Repeat-all does
+    /// not wrap a mix queue (Coda :232).
+    @discardableResult
+    private func advanceByMixRefill() -> Bool {
+        guard let source = mixSource, mixAtQueueEnd,
+              source.hasMore else { return false }
+        if mixTask != nil { return true }
+        if let track = currentTrack {
+            source.recordPlayed(track: track,
+                                position: currentTime)
+        }
+        let currentID = currentTrack?.videoId
+        isRefillingMix = true
+        mixTask = Task { [weak self] in
+            var added = 0
+            var failure: Error?
+            let attempts = source.kind == .fm ? 3 : 1
+            for attempt in 0..<attempts {
+                if attempt > 0 {
+                    try? await Task.sleep(
+                        nanoseconds: 1_000_000_000)
+                }
+                guard let self, !Task.isCancelled,
+                      self.mixSource === source else { return }
+                do {
+                    let songs = try await source.nextBatch(
+                        queueTracks: self.queue?.tracks ?? [])
+                    guard self.mixSource === source,
+                          self.currentTrack?.videoId == currentID
+                    else { return }
+                    added = self.appendMixSongs(songs)
+                    if added > 0 { break }
+                    failure = nil
+                } catch {
+                    failure = error
+                }
+            }
+            guard let self, !Task.isCancelled,
+                  self.mixSource === source else { return }
+            self.mixTask = nil
+            self.isRefillingMix = false
+            if added > 0 {
+                self.mixDrained = false
+                self.mixPrefetchLatchTail = nil
+                guard var queue = self.queue,
+                      queue.next() != nil else { return }
+                self.queue = queue
+                self.launchLoad()
+                return
+            }
+            self.mixDrained = true
+            self.player.pause()
+            self.isPlaying = false
+            if let failure {
+                self.flash(failure.localizedDescription)
+            } else if source.kind == .fm {
+                self.flash(L.string("coda.mixRefillFailed"))
+            } else {
+                self.flash(L.string("coda.sceneNoMore"))
+            }
+            self.saveResumePoint(force: true)
+            self.updateNowPlaying()
+        }
+        return true
+    }
+
     /// Looks for a song's instrumental version and plays it (Yingxia
     /// `MusicInstrumentalSearch.start`, `MusicRadioViews.swift:47-58`):
     /// at once when one fits, the listener's pick when several do.
@@ -1961,6 +2182,13 @@ public final class PlayerViewModel {
             launchLoad()
             return
         }
+        if let mixSource, let track = currentTrack {
+            mixSource.recordPlayed(track: track,
+                                   position: currentTime)
+        }
+        // Continuous mix: past the end refills
+        // instead of wrapping / stopping (batchOC).
+        if mixAtQueueEnd, advanceByMixRefill() { return }
         guard var queue else { return }
         guard queue.next() != nil else {
             // Nowhere to move to (the end, with repeat off or
@@ -2166,6 +2394,11 @@ public final class PlayerViewModel {
             return
         }
         listeningRecorder.discontinuity()
+        if mixSource?.kind == .scene, mixTask != nil {
+            mixTask?.cancel(); mixTask = nil
+            isRefillingMix = false
+            mixDrained = false
+        }
         // (1.0.106) Yingxia `seek` ends the tail
         // (`MusicPlaybackSession.swift:703-706`); the incoming
         // crossfade song was timed for the old position, so it
@@ -2183,6 +2416,7 @@ public final class PlayerViewModel {
     public func stop() {
         restoredResumePosition = nil
         endRadio()
+        endContinuousMix()
         listeningRecorder.finish()
         recordHistoryPosition()
         saveResumePoint(force: true)
@@ -5953,7 +6187,18 @@ public final class PlayerViewModel {
         var autoMixDecidedNoFade = false
         if AlohaAutoMixPreferences.shared.enabled {
             let configuration = AlohaAutoMixPreferences.shared.configuration
+            // Stall supplement: analysis downloads
+            // the streams at utility priority
+            // (AlohaAutoMixPlanner.prepare) and
+            // never starts on a thin buffer or in
+            // the same moment as the lead resolve;
+            // the tick retries. AutoMix itself is
+            // not degraded -- only its download
+            // timing moves.
             if duration - currentTime <= max(configuration.preloadLeadTime, 60) + 12,
+               prepareTask == nil,
+               (bufferedAheadSeconds ?? 0) >= 4
+                || playbackBufferStable,
                let nextInput = autoMixInput(for: next) {
                 AlohaAutoMixPlanner.prepare(
                     current: AlohaAutoMixTrackInput(
@@ -6328,6 +6573,86 @@ public final class PlayerViewModel {
         await task.value
     }
 
+    /// Seconds of audio loaded ahead of the playhead
+    /// in the range containing it (AVPlayerItem
+    /// loadedTimeRanges tail). Nil with no item or
+    /// no range covering the playhead.
+    private var bufferedAheadSeconds: Double? {
+        guard let item = player.currentItem else { return nil }
+        let now = item.currentTime().seconds
+        guard now.isFinite else { return nil }
+        var best: Double?
+        for value in item.loadedTimeRanges {
+            let range = value.timeRangeValue
+            let start = range.start.seconds
+            let end = start + range.duration.seconds
+            guard start.isFinite, end.isFinite else { continue }
+            if now >= start - 0.5, now <= end {
+                best = max(best ?? 0, end - now)
+            }
+        }
+        return best
+    }
+
+    /// Buffer stable enough for auxiliary network
+    /// work (batchOC stall supplement): actually
+    /// playing, and either most of the 8 s forward
+    /// buffer is loaded ahead or the loaded range
+    /// already reaches the song's end (short /
+    /// fully-buffered songs never wait forever).
+    var playbackBufferStable: Bool {
+        guard player.timeControlStatus == .playing else { return false }
+        guard let ahead = bufferedAheadSeconds else { return false }
+        if ahead >= 6 { return true }
+        let remaining = duration - currentTime
+        return remaining > 0 && ahead >= remaining - 0.5
+    }
+
+    private func stallGateLog(_ work: String, trackID: String,
+                              phase: String) {
+        let key = work + "|" + trackID + "|" + phase
+        guard stallGateLogged.insert(key).inserted else { return }
+        if stallGateLogged.count > 256 { stallGateLogged.removeAll() }
+        let ahead = bufferedAheadSeconds.map {
+            String(format: "%.1f", $0)
+        } ?? "nil"
+        log("Stall gate \(phase) \(work) track=\(trackID) "
+            + "pos=\(String(format: "%.1f", currentTime)) "
+            + "bufferedAhead=\(ahead) "
+            + "status=\(player.timeControlStatus.rawValue)")
+    }
+
+    /// Wait (utility work only) until the current
+    /// song is playing with a stable buffer before
+    /// starting auxiliary downloads that used to
+    /// race the first seconds: all-provider lyrics,
+    /// motion-cover search/download, 1024 artwork.
+    /// False when the track changed / playback
+    /// stopped / 30 s passed with no stable buffer
+    /// (then the caller proceeds anyway -- a song
+    /// on a poor network must not lose lyrics and
+    /// artwork for its whole length; the deferral
+    /// only covers the fragile head).
+    func waitForStablePlayback(trackID: String,
+                               work: String) async -> Bool {
+        if playbackBufferStable { return true }
+        // Restored / paused: nothing is competing,
+        // do not hold the work hostage.
+        guard isPlaying else { return true }
+        stallGateLog(work, trackID: trackID, phase: "defer")
+        let deadline = Date().addingTimeInterval(30)
+        while !Task.isCancelled {
+            guard currentTrack?.videoId == trackID else { return false }
+            if playbackBufferStable || !isPlaying
+                || Date() >= deadline {
+                stallGateLog(work, trackID: trackID, phase: "release")
+                return currentTrack?.videoId == trackID
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return false
+    }
+
     /// Find the next song's channel during the last seconds of
     /// this one, so it plays as soon as this one ends (1.0.104,
     /// G13): the search of the channels took seconds of silence
@@ -6375,6 +6700,28 @@ public final class PlayerViewModel {
         else { return }
         var copy = queue
         guard let next = copy.next() else { return }
+        // Stall supplement: even inside the lead
+        // window, do not start the channel race
+        // while the playing song's loaded range
+        // tail is thin -- the race then eats the
+        // last buffered seconds. The tick retries;
+        // a range reaching the song end always
+        // passes. Half the 8 s forward buffer.
+        if preparedFor != next.videoId {
+            let ahead = bufferedAheadSeconds ?? 0
+            let remaining = duration - currentTime
+            let reachesEnd = remaining > 0
+                && ahead >= remaining - 0.5
+            guard ahead >= 4 || reachesEnd else {
+                stallGateLog("lead-resolve",
+                             trackID: next.videoId,
+                             phase: "defer")
+                return
+            }
+            stallGateLog("lead-resolve",
+                         trackID: next.videoId,
+                         phase: "release")
+        }
         if preparedFor == next.videoId {
             // Inside the lead window an aged selection
             // refreshes once, against address expiry; a
@@ -6723,6 +7070,11 @@ public final class PlayerViewModel {
             recordedPlay = false
             return
         }
+        if let mixSource, let track = currentTrack {
+            mixSource.recordPlayed(track: track,
+                                   position: duration)
+        }
+        if mixAtQueueEnd, advanceByMixRefill() { return }
         guard queue.next() != nil else {
             // The queue is over: pause at the start of the last
             // track and save that as the resume point, so stopping
@@ -6778,7 +7130,7 @@ public final class PlayerViewModel {
         // the real repeat / shuffle mode. This runs even with no
         // track, so a stopped player leaves no stale state.
         let center = MPRemoteCommandCenter.shared()
-        center.nextTrackCommand.isEnabled = queue?.hasNext ?? false
+        center.nextTrackCommand.isEnabled = canAdvanceToNext
         center.previousTrackCommand.isEnabled = queue?.hasPrevious ?? false
         switch queue?.repeatMode {
         case .one: center.changeRepeatModeCommand.currentRepeatType = .one
@@ -6850,7 +7202,7 @@ public final class PlayerViewModel {
            // bool(forKey:) read false until first toggle,
            // so the switch showed on while lock stayed off.
            AlohaMotionCoverSwitch.isEnabled,
-           !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           AlohaThermalState.shared.motionFetchAllowed,
            !UIAccessibility.isReduceMotionEnabled {
             if let (key, animated) = lockMotionArtwork(for: track),
                MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
@@ -7491,7 +7843,7 @@ public final class PlayerViewModel {
         })))
         observationTokens.remoteCommandTokens.append((center.nextTrackCommand, center.nextTrackCommand.addTarget(handler: { [weak self] (_: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
-            guard self.queue?.hasNext == true else { return .noSuchContent }
+            guard self.canAdvanceToNext else { return .noSuchContent }
             Task { @MainActor in self.nextTrack() }
             return .success
         })))
@@ -7642,7 +7994,13 @@ public final class PlayerViewModel {
             lockMotionAttempted.removeAll()
         }
         if tall == nil, lockMotionAttempted.insert(baseID).inserted {
-            Task { [weak self] in
+            Task(priority: .utility) { [weak self] in
+                // Stall supplement: motion search +
+                // download after the buffer settles.
+                guard let self,
+                      await self.waitForStablePlayback(
+                        trackID: track.videoId, work: "lock-motion")
+                else { return }
                 let got = await AlohaMotionCoverStore.shared.lockVideo(for: track)
                 // Heat (Jack 2026-12-27): a miss used to clear
                 // the attempt mark and refresh Now Playing,
@@ -7650,7 +8008,7 @@ public final class PlayerViewModel {
                 // (negative-cache hit) or unspaced network
                 // retries (unmatched). Keep the mark; only a
                 // landed tall cut needs the refresh.
-                if got != nil { self?.updateNowPlaying() }
+                if got != nil { self.updateNowPlaying() }
             }
         }
         guard let video = tall
@@ -7728,7 +8086,14 @@ public final class PlayerViewModel {
             return
         }
         guard let url = track.coverURL else { return }
-        Task {
+        Task(priority: .utility) { [weak self] in
+            // Stall supplement: the 1024 download
+            // waits for a stable buffer instead of
+            // racing the song's first seconds.
+            guard let self,
+                  await self.waitForStablePlayback(
+                    trackID: track.videoId, work: "artwork1024")
+            else { return }
             // 1024 tier first, original as fallback.
             for candidate in [Self.artwork1024URL(url), url] {
                 let data: Data?

@@ -1705,7 +1705,8 @@ private final class AlohaMixCloudsView: UIView {
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
             .map { _ in false }
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification).map { _ in true },
-                   NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { [weak self] _ in self?.appVisible ?? true })
+                   NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { [weak self] _ in self?.appVisible ?? true },
+                   NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).map { [weak self] _ in self?.appVisible ?? true })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in
                 MainActor.assumeIsolated {
@@ -1807,7 +1808,9 @@ private final class AlohaMixCloudsView: UIView {
     // Flow (FlowingMixArtwork.swift:402-518).
     private func updateFlow() {
         guard sourceID != nil, window != nil, !reduceMotion,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              ProcessInfo.processInfo.thermalState != .serious,
+              ProcessInfo.processInfo.thermalState != .critical else {
             stopFlow()
             return
         }

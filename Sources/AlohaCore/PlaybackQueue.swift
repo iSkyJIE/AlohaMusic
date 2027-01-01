@@ -188,6 +188,22 @@ public struct PlaybackQueue: Sendable {
         return false
     }
 
+    /// Append refill tracks at the tail, order kept
+    /// (batchOC continuous-mix refill; Coda scene
+    /// queue.append + shuffledQueue.append,
+    /// PlayerService.swift:1524-1525). Current track
+    /// and existing play order never move -- unlike
+    /// replaceTracks, which reshuffles the rest.
+    /// Returns how many were appended.
+    @discardableResult
+    public mutating func appendTracks(_ newTracks: [PlaylistTrack]) -> Int {
+        guard !newTracks.isEmpty else { return 0 }
+        let start = tracks.count
+        tracks.append(contentsOf: newTracks)
+        order.append(contentsOf: (start..<(start + newTracks.count)))
+        return newTracks.count
+    }
+
     /// Rebuild `order` around the current track after the list
     /// changed (shuffled: current first, rest re-shuffled).
     private mutating func rebuildOrderKeepingCurrent() {

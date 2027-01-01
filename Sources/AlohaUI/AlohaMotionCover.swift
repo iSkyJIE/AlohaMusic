@@ -103,6 +103,95 @@ final class AlohaForegroundState: ObservableObject {
     }
 }
 
+/// Thermal / low-power load shedding (batchOC, Jack
+/// 2026-12-31 16:47 HST 未做的一起做; expanded Duo
+/// hotter, 15:14 HST). Apple, "Responding to power
+/// notifications" + ProcessInfo.thermalState:
+/// nominal enable all; fair defer work not needed
+/// immediately; serious reduce screen updates and
+/// animations; critical reduce or stop all work
+/// and power-intensive subsystems. One shared
+/// observer in the AlohaForegroundState shape:
+/// direct isLowPowerModeEnabled reads never
+/// re-render a page already open, so a state
+/// change mid-page paused nothing. Same-value
+/// guard before publish (batchMZ lesson).
+/// Playback itself and AutoMix are never shed.
+@MainActor
+final class AlohaThermalState: ObservableObject {
+    static let shared = AlohaThermalState()
+    @Published private(set) var thermal =
+        ProcessInfo.processInfo.thermalState
+    @Published private(set) var lowPower =
+        ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var observers: [NSObjectProtocol] = []
+    private init() {
+        let center = NotificationCenter.default
+        for name in [ProcessInfo.thermalStateDidChangeNotification,
+                     .NSProcessInfoPowerStateDidChange,
+                     UIApplication.didBecomeActiveNotification] {
+            observers.append(center.addObserver(
+                forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            })
+        }
+    }
+    private func refresh() {
+        let nextThermal = ProcessInfo.processInfo.thermalState
+        if nextThermal != thermal { thermal = nextThermal }
+        let nextLow = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if nextLow != lowPower { lowPower = nextLow }
+    }
+    /// fair defers new work: no new dynamic-cover
+    /// fetch; one already playing keeps playing.
+    var motionFetchAllowed: Bool {
+        thermal == .nominal && !lowPower
+    }
+    /// serious reduces animations: dynamic cover
+    /// pauses on its still; critical same.
+    var motionPlayAllowed: Bool {
+        thermal != .serious && thermal != .critical && !lowPower
+    }
+    /// Fluid frame rate: 30 nominal, halved at
+    /// fair, 10 at serious, stopped at critical.
+    var fluidFPS: Int {
+        switch thermal {
+        case .nominal: return 30
+        case .fair: return 15
+        case .serious: return 10
+        case .critical: return 0
+        @unknown default: return 10
+        }
+    }
+    /// Fluid drawable long side: the existing
+    /// 640 / low-power 480 values, thermal takes
+    /// the stricter of the two signals.
+    var fluidLimit: CGFloat {
+        (thermal == .nominal && !lowPower) ? 640 : 480
+    }
+    /// Spectrum sampling (tap + FFT) is pure
+    /// computation: off from serious. The sound
+    /// tap AutoMix needs is independent
+    /// (MusicSoundController), never shed.
+    var spectrumAllowed: Bool {
+        thermal != .serious && thermal != .critical
+    }
+    var shimmerAllowed: Bool {
+        thermal != .serious && thermal != .critical
+    }
+    /// Scroll cover-blur cap: 24 nominal/fair,
+    /// halved at serious, none at critical (the
+    /// solid reconnect still runs).
+    var coverBlurCap: CGFloat {
+        switch thermal {
+        case .nominal, .fair: return 24
+        case .serious: return 12
+        case .critical: return 0
+        @unknown default: return 12
+        }
+    }
+}
+
 /// Reads the data Apple Music's public web pages embed for their own rendering
 /// (`serialized-server-data`). No account or developer token is involved. The
 /// shape is undocumented, so everything here is optional: a page that no longer
@@ -486,6 +575,9 @@ final class AlohaMotionCoverStore {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 15; c.timeoutIntervalForResource = 120
         c.allowsConstrainedNetworkAccess = false
+        // Stall supplement: search/download is
+        // background work, never ahead of audio.
+        c.networkServiceType = .background
         c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"]
         return URLSession(configuration: c)
     }()
@@ -564,7 +656,8 @@ final class AlohaMotionCoverStore {
     /// that poisoned entry must not serve the
     /// first-song query for a day.
     private static func collectionKey(
-        _ query: AlohaDetailMotionQuery) -> String {
+        _ query: AlohaDetailMotionQuery,
+        wide: Bool = false) -> String {
         // collection3 (batchMY, Jack 2026-12-30
         // 02:38 HST): the matcher now cleans
         // YouTube presentation suffixes / Topic
@@ -585,10 +678,18 @@ final class AlohaMotionCoverStore {
         // under artist keys must not serve again.
         let base = query.track != nil
             ? "collection4t|" : "collection4|"
-        return base + "\(query.kind.rawValue)|"
+        // batchOB (restoring batchNY): the artist
+        // wide cut caches apart from the square
+        // cut, so a square file cached on the
+        // outer screen never serves the wide
+        // inner form (and the reverse).
+        let variant = wide && query.kind == .artist
+            ? "wide|" : ""
+        return base + variant + "\(query.kind.rawValue)|"
             + AlohaMotionCoverMatcher.normalized(query.title)
     }
-    func cachedCollection(_ query: AlohaDetailMotionQuery) -> URL? {
+    func cachedCollection(_ query: AlohaDetailMotionQuery,
+                          wide: Bool = false) -> URL? {
         if query.kind == .album, let track = query.track {
             if let hit = cached(for: track) { return hit }
             for fallback in query.fallbackTracks {
@@ -596,12 +697,13 @@ final class AlohaMotionCoverStore {
             }
             return nil
         }
-        let key = Self.collectionKey(query)
+        let key = Self.collectionKey(query, wide: wide)
         guard let f = entries[key]?.file else { return nil }
         let u = directory.appendingPathComponent(f)
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
-    func video(forCollection query: AlohaDetailMotionQuery) async -> URL? {
+    func video(forCollection query: AlohaDetailMotionQuery,
+               wide: Bool = false) async -> URL? {
         if query.kind == .album, let track = query.track {
             // First song first, then the page's
             // next songs (batchMY): one unmatched
@@ -614,7 +716,7 @@ final class AlohaMotionCoverStore {
             }
             return nil
         }
-        let key = Self.collectionKey(query)
+        let key = Self.collectionKey(query, wide: wide)
         if let f = entries[key]?.file {
             let u = directory.appendingPathComponent(f)
             if FileManager.default.fileExists(atPath: u.path) { return u }
@@ -623,7 +725,8 @@ final class AlohaMotionCoverStore {
            Date().timeIntervalSince(e.checkedAt) < (e.matched ? 7 * 86_400 : 86_400) { return nil }
         if let task = inflight[key] { return await task.value }
         let task = Task<URL?, Never> { [weak self] in
-            await self?.loadCollection(query, key: key)
+            await self?.loadCollection(query, key: key,
+                                       wide: wide)
         }
         inflight[key] = task
         defer { inflight[key] = nil }
@@ -684,7 +787,8 @@ final class AlohaMotionCoverStore {
     }
 
     private func loadCollection(_ query: AlohaDetailMotionQuery,
-                                key: String) async -> URL? {
+                                key: String,
+                                wide: Bool = false) async -> URL? {
         do {
             let kind = query.kind.rawValue
             if query.kind == .artist {
@@ -701,8 +805,19 @@ final class AlohaMotionCoverStore {
                     guard let artist = AppleMusicPage.artist(try await page("artist/\(hit.id)")),
                           AlohaMotionCoverMatcher.normalized(artist.name) == wanted else { continue }
                     matched = true
-                    guard let playlist = artist.squareVideo ?? artist.wideVideo else { continue }
-                    let name = "artist-\(artist.id).mp4"
+                    // batchOB (restoring batchNY):
+                    // wide forms take Apple's wide
+                    // 16:9 cut first -- the square
+                    // cut already crops the scene
+                    // left/right at the source.
+                    // Compact/sidebar keep square.
+                    guard let playlist = wide
+                        ? (artist.wideVideo ?? artist.squareVideo)
+                        : (artist.squareVideo ?? artist.wideVideo)
+                    else { continue }
+                    let name = wide
+                        ? "artist-\(artist.id)-wide.mp4"
+                        : "artist-\(artist.id).mp4"
                     let dest = directory.appendingPathComponent(name)
                     if !FileManager.default.fileExists(atPath: dest.path) {
                         try await download(playlist, to: dest)
@@ -1038,6 +1153,11 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// aspect-fill crop top/bottom, never
     /// aspect-fit letterbox bands at the sides.
     var fillBox = false
+    /// batchOB: wide form (Duo inner) -- artist
+    /// motion cover takes Apple's wide 16:9
+    /// cut, not the square cut cropped at the
+    /// source. Sidebar slot passes false.
+    var wideVariant = false
     /// Fired once the dynamic cover's first frame
     /// is ready (batchIY, Jack 2026-12-26 #636:
     /// 上滑时有个重叠的封面). Yingxia hides its
@@ -1152,6 +1272,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// the plugin's dynamic cover never moved).
     @ObservedObject private var foreground =
         AlohaForegroundState.shared
+    @ObservedObject private var thermal =
+        AlohaThermalState.shared
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = true
 
@@ -1159,6 +1281,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
          pageWidth: CGFloat,
          yingxiaBackgroundHeight: CGFloat? = nil,
          fillBox: Bool = false,
+         wideVariant: Bool = false,
          onReady: (() -> Void)? = nil,
          onAspect: ((CGFloat) -> Void)? = nil,
          playbackEnabled: Bool = true,
@@ -1169,6 +1292,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         self.pageWidth = pageWidth
         self.yingxiaBackgroundHeight = yingxiaBackgroundHeight
         self.fillBox = fillBox
+        self.wideVariant = wideVariant
         self.onReady = onReady
         self.onAspect = onAspect
         self.playbackEnabled = playbackEnabled
@@ -1183,10 +1307,11 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // environment values.
         let enabled = AlohaMotionCoverSwitch.isEnabled
             && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && ProcessInfo.processInfo.thermalState == .nominal
             && !UIAccessibility.isReduceMotionEnabled
         if enabled,
            let cached = AlohaMotionCoverStore.shared
-               .cachedCollection(query) {
+               .cachedCollection(query, wide: wideVariant) {
             _videoURL = State(initialValue: cached)
             let aspect = Self.syncAspect(cached) ?? 1
             _videoAspect = State(initialValue: aspect)
@@ -1195,8 +1320,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     }
 
     private var fetchEnabled: Bool {
-        motionEnabled
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled && !reduceMotion
+        motionEnabled && thermal.motionFetchAllowed && !reduceMotion
     }
 
     var body: some View {
@@ -1430,14 +1554,14 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             stableArtworkSide = 0
             stableTopInset = 0
         }
-        .task(id: query.identity + "|\(fetchEnabled)") {
+        .task(id: query.identity + "|\(fetchEnabled)|\(wideVariant)") {
             // Never reset a seeded cached cover:
             // clearing videoURL/aspect here shrank
             // the hero to square after the first
             // frame and the probe then expanded it
             // again — the entry slide (19:07 HST).
             guard fetchEnabled else { videoURL = nil; return }
-            if let cached = AlohaMotionCoverStore.shared.cachedCollection(query) {
+            if let cached = AlohaMotionCoverStore.shared.cachedCollection(query, wide: wideVariant) {
                 // batchLC: report the cached aspect
                 // before ready so the caller's box is
                 // full-width from the first frame.
@@ -1449,7 +1573,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 return
             }
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            if let fetched = await AlohaMotionCoverStore.shared.video(forCollection: query) {
+            if let fetched = await AlohaMotionCoverStore.shared.video(forCollection: query, wide: wideVariant) {
                 // batchLC: probe and report aspect
                 // BEFORE showing, so the box takes
                 // the source ratio first and the
@@ -1609,7 +1733,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // layer around the whole dynamic cover.
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
-                                     playing: onScreen && foreground.isActive && !reduceMotion && playbackEnabled,
+                                     playing: onScreen && foreground.isActive && !reduceMotion && playbackEnabled && thermal.motionPlayAllowed,
                                      // Hero form whole;
                                      // Yingxia box fills the
                                      // safe width (batchID:
@@ -2027,8 +2151,11 @@ final class AlohaLoopingVideoView: UIView {
             // there, but a cached one kept decoding and
             // looping on every detail page (heat, Jack
             // 2026-12-27).
-            let run = playing && !ProcessInfo.processInfo.isLowPowerModeEnabled
-            let was = oldValue && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            let allowed = !ProcessInfo.processInfo.isLowPowerModeEnabled
+                && ProcessInfo.processInfo.thermalState != .serious
+                && ProcessInfo.processInfo.thermalState != .critical
+            let run = playing && allowed
+            let was = oldValue && allowed
             if run != was { run ? player.play() : player.pause() }
         }
     }
@@ -2080,7 +2207,10 @@ final class AlohaLoopingVideoView: UIView {
             forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            if self.playing, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            if self.playing,
+               !ProcessInfo.processInfo.isLowPowerModeEnabled,
+               ProcessInfo.processInfo.thermalState != .serious,
+               ProcessInfo.processInfo.thermalState != .critical {
                 self.player.play()
             }
         }

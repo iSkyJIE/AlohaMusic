@@ -542,7 +542,12 @@ struct LiquidGlassTabBarOverlay: PlatformViewRepresentable {
         #if os(iOS)
         view.contentScaleFactor = UIScreen.main.scale
         view.autoResizeDrawable = true
-        view.preferredFramesPerSecond = max(60, min(120, UIScreen.main.maximumFramesPerSecond))
+        // Thermal shedding (batchOC): above
+        // nominal the glass caps at 60fps.
+        view.preferredFramesPerSecond =
+            ProcessInfo.processInfo.thermalState == .nominal
+            ? max(60, min(120, UIScreen.main.maximumFramesPerSecond))
+            : 60
         view.isOpaque = false
         view.backgroundColor = .clear
         view.layer.isOpaque = false
@@ -561,6 +566,13 @@ struct LiquidGlassTabBarOverlay: PlatformViewRepresentable {
     }
 
     private func updateMetalView(_ view: MTKView, coordinator: LiquidGlassTabBarRenderer) {
+        #if os(iOS)
+        let thermalCap = ProcessInfo.processInfo.thermalState == .nominal
+            ? max(60, min(120, UIScreen.main.maximumFramesPerSecond)) : 60
+        if view.preferredFramesPerSecond != thermalCap {
+            view.preferredFramesPerSecond = thermalCap
+        }
+        #endif
         coordinator.updateConfig(
             icons: icons,
             barSize: barSize,

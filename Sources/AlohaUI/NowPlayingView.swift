@@ -1218,7 +1218,7 @@ struct NowPlayingView: View {
             // `nextIndex(repeat:) != nil`); our `hasNext` is the
             // same rule (`PlaybackQueue.swift`: a later track in
             // play order, or the first again under Repeat All).
-            .disabled(player.queue?.hasNext != true)
+            .disabled(!player.canAdvanceToNext)
             Spacer()
         }
         .frame(height: compact ? 64 : 84)

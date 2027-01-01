@@ -2323,3 +2323,6 @@
 
 "Not found in music sources" = "音樂源裡沒找到";
 
+
+"coda.mixRefillFailed" = "獲取私人漫遊數據失敗";
+"coda.sceneNoMore" = "汽水暫時沒有新的推薦歌曲";
