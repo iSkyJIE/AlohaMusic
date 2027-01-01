@@ -11150,10 +11150,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                         / max(frameworkDrop
                                               + heroHeight
                                               * 1.75, 1)))
-                            .blur(radius: 24, opaque: true)
-                            .saturation(0.85)
+                            .blur(radius: 14, opaque: true)
+                            .saturation(0.95)
                             .overlay(paint.color
-                                .opacity(0.15))
+                                .opacity(0.05))
                             .mask {
                                 LinearGradient(
                                     stops: Self.frostStops(
@@ -11163,7 +11163,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                     startPoint: .top,
                                     endPoint: .bottom)
                             }
-                            .opacity(0.9)
+                            .opacity(1)
                             .scaleEffect(pullScale,
                                          anchor: .top)
                             .offset(y: -max(0, scrollY)
@@ -11652,7 +11652,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// top or bottom edge, full width.
     private static func frostStops(
         heroHeight: CGFloat,
-        frameworkDrop: CGFloat) -> [Gradient.Stop] {
+        frameworkDrop: CGFloat,
+        peakAlpha: CGFloat = 1) -> [Gradient.Stop] {
         // batchOO: plate extends to drop +
         // 1.75 hero (picture extension below
         // the foot); frost full at the foot,
@@ -11668,8 +11669,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         let riseStart = (frameworkDrop
                          + heroHeight * 0.72) / plate
         let peak = (frameworkDrop + heroHeight) / plate
+        // batchOP (Jack 2027-01-01 01:48
+        // HST: 实色底太低，应该在播放按钮
+        // 位置中间，蒙板太厚不够透): hold
+        // ends at the play button centre --
+        // title placeholder (drop + 0.95
+        // hero + 24) + title-to-play 104 +
+        // half the 52pt play row = drop +
+        // 0.95 hero + 154 (portrait 500,
+        // landscape 553) -- where the solid
+        // ground takes over; frost and
+        // continuation fall clear 0.22 hero
+        // below it, no hard edge.
         let hold = (frameworkDrop
-                    + heroHeight * 1.55) / plate
+                    + heroHeight * 0.95 + 154) / plate
+        let fallEnd = min(1, (frameworkDrop
+                    + heroHeight * 0.95 + 154
+                    + heroHeight * 0.22) / plate)
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
             .init(color: .black.opacity(0),
@@ -11678,17 +11694,27 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             let t = CGFloat(step) / 8
             stops.append(.init(
                 color: .black.opacity(
-                    3 * t * t - 2 * t * t * t),
+                    peakAlpha
+                        * (3 * t * t - 2 * t * t * t)),
                 location: riseStart + (peak - riseStart) * t))
         }
-        stops.append(.init(color: .black,
-                           location: hold))
+        stops.append(.init(
+            color: .black.opacity(peakAlpha),
+            location: hold))
         for step in 1...8 {
             let t = CGFloat(step) / 8
             stops.append(.init(
                 color: .black.opacity(
-                    1 - (3 * t * t - 2 * t * t * t)),
-                location: hold + (1 - hold) * t))
+                    peakAlpha
+                        * (1 - (3 * t * t
+                                - 2 * t * t * t))),
+                location: hold
+                    + (fallEnd - hold) * t))
+        }
+        if fallEnd < 1 {
+            stops.append(.init(
+                color: .black.opacity(0),
+                location: 1))
         }
         return stops
     }
@@ -11743,16 +11769,22 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         ZStack(alignment: .top) {
             Rectangle().fill(.ultraThinMaterial)
             Rectangle()
-                .fill(paint.color.opacity(0.22))
+                .fill(paint.color.opacity(0.08))
         }
         .frame(width: width,
                height: plateFrameHeight,
                alignment: .top)
         .mask {
             LinearGradient(
+                // batchOP: peak 0.55 -- the
+                // ultraThin material at full
+                // mask read too thick; picture
+                // shows through, title stays
+                // readable on the continuation.
                 stops: Self.frostStops(
                     heroHeight: heroHeight,
-                    frameworkDrop: frameworkDrop),
+                    frameworkDrop: frameworkDrop,
+                    peakAlpha: 0.55),
                 startPoint: .top,
                 endPoint: .bottom)
         }
