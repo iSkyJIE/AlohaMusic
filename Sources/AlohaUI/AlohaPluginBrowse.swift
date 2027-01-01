@@ -11038,13 +11038,39 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // same wash over the same zone),
                     // same drift and pull scale as
                     // the cover, one transform.
+                    // batchOL (Jack 2026-12-31
+                    // 23:06 HST, scheme 1): wide
+                    // artist pages stretch the
+                    // reflection horizontally so
+                    // its centre content extends
+                    // to both edges. The wash was
+                    // already full width with a
+                    // vertical-only mask; the
+                    // source's pale sides flipped
+                    // into the pale ground and
+                    // vanished, leaving only the
+                    // middle ~60% visible. A 1.75
+                    // horizontal stretch puts the
+                    // centre ~57% across the
+                    // whole width -- edge
+                    // extension with no seam or
+                    // repeated texture, same one
+                    // blurred layer, mask/ground/
+                    // title untouched. Album/
+                    // playlist share this wash
+                    // but stay gated out (Jack:
+                    // only the inner artist page;
+                    // outer screen coverLift is
+                    // 0 and keeps 1.05).
                     Image(decorative: paint.image, scale: 1)
                         .resizable().scaledToFill()
                         .frame(width: width,
                                height: heroHeight * 0.68
                                    + pull * 0.28)
                         .clipped()
-                        .scaleEffect(x: 1.05, y: -1.05)
+                        .scaleEffect(
+                            x: coverLift > 0 ? 1.75 : 1.05,
+                            y: -1.05)
                         .blur(radius: 28)
                         .saturation(0.7)
                         .overlay(paint.color.opacity(0.45))
