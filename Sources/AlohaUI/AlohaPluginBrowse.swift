@@ -11682,10 +11682,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // foot so cover -> frost -> solid
         // reads as one gradient, no seam.
         let hold = (frameworkDrop
-                    + heroHeight * 0.95 + 154
+                    + heroHeight * 0.95 + 159
                     + transitionDrop) / plate
         let fallEnd = min(1, (frameworkDrop
-                    + heroHeight * 0.95 + 154
+                    + heroHeight * 0.95 + 159
                     + transitionDrop
                     + heroHeight * 0.45) / plate)
         var stops: [Gradient.Stop] = [
@@ -13004,7 +13004,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 }
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(isSaved ? accent : Color.primary)
-                .frame(width: 56, height: 56)
+                .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
             }
@@ -13020,7 +13020,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             Button { onLeading() } label: {
                 Image(systemName: leadingIcon)
                     .font(.title2.weight(.semibold))
-                    .frame(width: 56, height: 56)
+                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .contentShape(Circle())
                     .overlay(alignment: .topTrailing) {
@@ -13066,9 +13066,15 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         if circularPlayButton {
             Button { onPlay() } label: {
                 Image(systemName: showsPause ? "pause.fill" : "play.fill")
-                    .font(.title2.weight(.semibold))
+                    // batchOV (Jack 2027-01-01 06:20 HST:
+                    // 播放圆钮也不是苹果音乐那个一样):
+                    // Apple frame measured play:side =
+                    // 110:73 = 1.5, gap ~0.47 side.
+                    // Play 66, sides 44, gap 20.
+                    .font(.system(size: 26, weight: .semibold))
+                    .offset(x: showsPause ? 0 : 2)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 56, height: 56)
+                    .frame(width: 66, height: 66)
                     .foregroundStyle(colorScheme == .dark ? .black : .white)
                     .background(colorScheme == .dark ? Color.white : Color.black, in: Circle())
                     .contentShape(Circle())
@@ -13098,7 +13104,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         Button { onShuffle() } label: {
             Image(systemName: "shuffle")
                 .font(.title2.weight(.semibold))
-                .frame(width: 56, height: 56)
+                .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
         }
@@ -13112,7 +13118,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private func actionRow(
         horizontalPadding: CGFloat = 20
     ) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        HStack(alignment: circularPlayButton ? .center : .bottom, spacing: circularPlayButton ? 20 : 12) {
             if shuffleFavoriteActions {
                 shuffleButton
                 playButton
@@ -13126,7 +13132,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.title2.weight(.semibold))
-                    .frame(width: 56, height: 56)
+                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .clipShape(Circle())
                     .contentShape(Circle())
@@ -14381,7 +14387,7 @@ private struct AlohaPluginSongListPage: View {
                 }
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(isSaved ? accent : Color.primary)
-                    .frame(width: 56, height: 56)
+                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .contentShape(Circle())
             }
@@ -14421,9 +14427,15 @@ private struct AlohaPluginSongListPage: View {
                 }
             } label: {
                 Image(systemName: showsPause ? "pause.fill" : "play.fill")
-                    .font(.title2.weight(.semibold))
+                    // batchOV (Jack 2027-01-01 06:20 HST:
+                    // 播放圆钮也不是苹果音乐那个一样):
+                    // Apple frame measured play:side =
+                    // 110:73 = 1.5, gap ~0.47 side.
+                    // Play 66, sides 44, gap 20.
+                    .font(.system(size: 26, weight: .semibold))
+                    .offset(x: showsPause ? 0 : 2)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 56, height: 56)
+                    .frame(width: 66, height: 66)
                     .foregroundStyle(colorScheme == .dark ? .black : .white)
                     .background(colorScheme == .dark ? Color.white : Color.black, in: Circle())
                     .contentShape(Circle())
@@ -14462,7 +14474,7 @@ private struct AlohaPluginSongListPage: View {
         } label: {
             Image(systemName: "shuffle")
                 .font(.title2.weight(.semibold))
-                .frame(width: 56, height: 56)
+                .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
         }
@@ -14476,7 +14488,7 @@ private struct AlohaPluginSongListPage: View {
     private func actionRow(
         horizontalPadding: CGFloat = 20
     ) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        HStack(alignment: circularPlayButton ? .center : .bottom, spacing: circularPlayButton ? 20 : 12) {
             if album != nil || playlist != nil {
                 shuffleButton
                 playButton
@@ -14593,7 +14605,7 @@ private struct AlohaPluginSongListPage: View {
             } else {
                 Image(systemName: "ellipsis")
                     .font(.title2.weight(.semibold))
-                    .frame(width: 56, height: 56)
+                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .clipShape(Circle())
                     .contentShape(Circle())
