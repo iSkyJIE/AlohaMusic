@@ -1679,7 +1679,12 @@ public final class PlayerViewModel {
         if self.settingsStore?.settings.lyricsInNowPlaying == true,
            let lyrics = self.lyricsStore?.lyrics, lyrics.synced {
             let index = lyrics.lineIndex(at: self.currentTime + (self.lyricsStore?.timeOffset ?? 0))
-            if index != self.lastNowPlayingLyricIndex {
+            // CarPlay Scrolling (Yingxia MusicRemoteControl
+            // .swift:128-165): the slice moves within the
+            // line, so the tick republishes while it does.
+            let scrolling = UserDefaults.standard.string(forKey: "aloha.lyricsInNowPlayingMode") == "scrolling"
+                && AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio }
+            if index != self.lastNowPlayingLyricIndex || scrolling {
                 self.lastNowPlayingLyricIndex = index
                 self.updateNowPlaying()
             }
@@ -2213,8 +2218,13 @@ public final class PlayerViewModel {
             return
         }
         guard var queue else { return }
-        // Within the first 3 seconds, "previous" restarts the track.
-        if currentTime > 3 {
+        // Yingxia Previous Always Goes to Previous Song
+        // (MusicPlayerViews.swift:1312-1319): on, Previous
+        // goes to the song before however far into this
+        // one; off, within the first 3 seconds it restarts
+        // the track, past them it restarts too.
+        if currentTime > 3,
+           !UserDefaults.standard.bool(forKey: "aloha.musicPreviousAlwaysTrack") {
             seek(to: 0)
             return
         }
@@ -7121,6 +7131,46 @@ public final class PlayerViewModel {
         }
     }
 
+    /// The line for Now Playing, sliced for the car in
+    /// Scrolling mode (Yingxia `MusicRemoteControl.line`,
+    /// App/MusicRemoteControl.swift:128-165): measured
+    /// against the 153pt car title width budget, the
+    /// window sliding across the line as it is sung.
+    /// Full Line, and off the car, the line is whole.
+    private static func nowPlayingLyricLine(lyrics: Lyrics, index: Int, at time: Double) -> String {
+        let text = lyrics.lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty,
+              UserDefaults.standard.string(forKey: "aloha.lyricsInNowPlayingMode") == "scrolling",
+              AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .carAudio })
+        else { return text }
+        let font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        let budget: CGFloat = 153
+        let characters = Array(text)
+        let totalWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        guard totalWidth > budget else { return text }
+        let start = lyrics.lines[index].time
+        let rawEnd = lyrics.lines[index].endTime
+            ?? (index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].time : start + 4)
+        let end = rawEnd > start ? rawEnd : start + 4
+        let elapsed = time - start
+        let duration = min(end - start, max(2, Double(characters.count) * 0.25))
+        let ratio = elapsed.isFinite && duration.isFinite && duration > 0
+            ? min(max(elapsed / duration, 0), 1) : 0
+        func fits(_ range: Range<Int>) -> Bool {
+            (String(characters[range]) as NSString).size(withAttributes: [.font: font]).width <= budget
+        }
+        func slice(from offset: Int) -> String {
+            var sliceEnd = offset + 1
+            while sliceEnd < characters.count, fits(offset..<(sliceEnd + 1)) { sliceEnd += 1 }
+            return String(characters[offset..<sliceEnd])
+        }
+        var maxOffset = 0
+        while maxOffset < characters.count - 1, !fits(maxOffset..<characters.count) { maxOffset += 1 }
+        let hold = 0.15
+        let t = min(max((ratio - hold) / (1 - 2 * hold), 0), 1)
+        return slice(from: min(Int(t * Double(maxOffset + 1)), maxOffset))
+    }
+
     /// Push the current track + position to the lock screen / Control
     /// Center / Dynamic Island. No-ops when nothing is playing.
     private func updateNowPlaying() {
@@ -7163,7 +7213,9 @@ public final class PlayerViewModel {
            let lyrics = lyricsStore?.lyrics, lyrics.synced,
            let index = lyrics.lineIndex(at: currentTime + (lyricsStore?.timeOffset ?? 0)),
            lyrics.lines.indices.contains(index) {
-            let line = lyrics.lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = Self.nowPlayingLyricLine(
+                lyrics: lyrics, index: index,
+                at: currentTime + (lyricsStore?.timeOffset ?? 0))
             if !line.isEmpty {
                 infoTrack = PlaylistTrack(
                     videoId: track.videoId, title: line, artist: track.title,

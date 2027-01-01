@@ -285,6 +285,13 @@
 "settings.lyricsAutoHideNote" = "With the lyrics open while a song plays, the title, progress bar and buttons fade after the chosen delay, in both the standard and immersive players. Tap to bring them back.";
 "settings.lyricsInNowPlaying" = "Lyrics in Now Playing";
 "settings.lyricsInNowPlayingNote" = "Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it.";
+"settings.lyricsUnderCoverNote" = "In the Standard player held upright, shows the line being sung and the next ones under the song's title when its lyrics are timed. Tap them to open the lyrics.";
+"settings.lyricsUnderCover" = "Lyrics Under the Cover";
+"settings.previousAlwaysTrackNote" = "Previous goes to the song before however far into this one you are, instead of restarting it once a few seconds have played.";
+"settings.previousAlwaysTrack" = "Previous Always Goes to Previous Song";
+"settings.carPlayFullLine" = "Full Line";
+"settings.carPlayScrolling" = "Scrolling";
+"settings.carPlayLongLines" = "CarPlay Long Lines";
 "nowplaying.menu.channels" = "Channels";
 "nowplaying.channels.empty" = "No source has been tried for this song yet.";
 "nowplaying.channels.playable" = "Playable";
@@ -773,9 +780,11 @@
 "more.favorites" = "Favorites";
 "more.cache" = "Cache";
 "more.layout" = "Layout";
-"more.layout.tiles" = "Tiles";
+"more.layout.tiles" = "Large Tiles";
 "more.version" = "Version %@";
 "more.layout.list" = "List";
+"more.layout.small" = "Small Tiles";
+"more.layout.medium" = "Medium Tiles";
 "settings.account.later" = "Account coming later";
 "settings.general" = "General";
 "settings.library" = "Library";

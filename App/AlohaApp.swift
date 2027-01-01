@@ -643,9 +643,14 @@ private struct AlohaMainNavigation: View {
         // appearance — app dark over system light is the
         // white strip a rotation uncovers. The windows
         // carry the same resolved scheme as the pages.
-        .onAppear { Self.applyWindowStyle(resolvedScheme) }
+        .onAppear { Self.applyWindowStyle(resolvedScheme, fade: false) }
         .onChange(of: resolvedScheme) { _, scheme in
-            Self.applyWindowStyle(scheme)
+            // Yingxia FloatingTabBar turn (App/
+            // FloatingTabBar.swift:443-453): a new page's
+            // look fades in over 0.25s instead of
+            // snapping (#10710); default form only,
+            // immersive keeps Coda's apply as it was.
+            Self.applyWindowStyle(scheme, fade: miniBarStyle != .coda)
         }
     }
 
@@ -699,7 +704,7 @@ private struct AlohaMainNavigation: View {
 
     /// Coda `applyWindowStyle` (IOSMainWindow.swift:
     /// 851-860), scheme for appearance.
-    private static func applyWindowStyle(_ scheme: ColorScheme?) {
+    private static func applyWindowStyle(_ scheme: ColorScheme?, fade: Bool) {
         let style: UIUserInterfaceStyle = switch scheme {
         case .light: .light
         case .dark: .dark
@@ -708,7 +713,19 @@ private struct AlohaMainNavigation: View {
         for scene in UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
-                window.overrideUserInterfaceStyle = style
+                guard window.overrideUserInterfaceStyle != style else { continue }
+                // Yingxia FloatingTabBar.swift:446-453:
+                // cross-dissolve 0.25s, interaction kept,
+                // no fade under Reduce Motion or off-window.
+                guard fade, window.windowScene != nil, !window.isHidden,
+                      !UIAccessibility.isReduceMotionEnabled else {
+                    window.overrideUserInterfaceStyle = style
+                    continue
+                }
+                UIView.transition(with: window, duration: 0.25,
+                                  options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]) {
+                    window.overrideUserInterfaceStyle = style
+                }
             }
         }
     }
@@ -1245,10 +1262,31 @@ private struct LiftButtonStyle: ButtonStyle {
     }
 }
 
+/// Yingxia `MoreLayout` (App/MoreView.swift:311-331): tiles
+/// in three sizes, or one list of rows (#2849, #11350);
+/// `tiles` is the large one, as saved before there were
+/// others, so a saved value keeps its form.
 private enum MoreLayout: String, CaseIterable, Identifiable {
-    case tiles, list
+    case tiles, medium, small, list
     var id: String { rawValue }
-    var title: String { self == .tiles ? L.string("more.layout.tiles") : L.string("more.layout.list") }
+    var title: String {
+        switch self {
+        case .tiles: L.string("more.layout.tiles")
+        case .medium: L.string("more.layout.medium")
+        case .small: L.string("more.layout.small")
+        case .list: L.string("more.layout.list")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .tiles: "square.grid.2x2"
+        case .medium: "rectangle.grid.1x2"
+        case .small: "square.grid.3x3"
+        case .list: "list.bullet"
+        }
+    }
+    static let mediumColumns = [GridItem(.adaptive(minimum: 150), spacing: 10)]
+    static let smallColumns = [GridItem(.adaptive(minimum: 76), spacing: 12, alignment: .top)]
 }
 
 /// More (Yingxia App/MoreView.swift:183-248): the sections not
@@ -1370,6 +1408,7 @@ private struct AppMorePage: View {
                  tint: tint(entry),
                  count: count(entry),
                  badge: entry == .festival && AlohaFestivals.shared.isNew,
+                 size: layout,
                  version: entry == .settings && wide
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
                          .map { String(format: L.string("more.version"), $0) }
@@ -1408,32 +1447,47 @@ private struct AppMorePage: View {
         .contentShape(.rect(cornerRadius: 14))
     }
 
+    /// Yingxia `entries` (App/MoreView.swift:408-431).
+    @ViewBuilder private var entriesView: some View {
+        switch layout {
+        case .tiles:
+            VStack(spacing: 12) {
+                // Pairs; an odd last tile spans the row
+                // instead of leaving a hole.
+                ForEach(Array(stride(from: 0, to: entries.count, by: 2)), id: \.self) { start in
+                    HStack(spacing: 12) {
+                        let row = entries[start..<min(start + 2, entries.count)]
+                        ForEach(row, id: \.self) { entry in
+                            entryLink(entry) { tile(entry, wide: row.count == 1) }
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .medium:
+            LazyVGrid(columns: MoreLayout.mediumColumns, spacing: 10) {
+                ForEach(entries, id: \.self) { entry in entryLink(entry) { tile(entry) } }
+            }
+        case .small:
+            LazyVGrid(columns: MoreLayout.smallColumns, spacing: 18) {
+                ForEach(entries, id: \.self) { entry in entryLink(entry) { tile(entry) } }
+            }
+            .padding(.top, 4)
+        case .list:
+            LazyVStack(spacing: 12) {
+                ForEach(entries, id: \.self) { entry in entryLink(entry) { row(entry) } }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                if layout == .list {
-                    // One list of rows: name, count, chevron
-                    // (MoreView.swift:199-207).
-                    LazyVStack(spacing: 2) {
-                        ForEach(entries, id: \.self) { entry in
-                            entryLink(entry) { row(entry) }
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                } else {
-                    // Pairs; an odd last tile spans the row
-                    // instead of leaving a hole
-                    // (MoreView.swift:208-218).
-                    ForEach(Array(stride(from: 0, to: entries.count, by: 2)), id: \.self) { start in
-                        HStack(spacing: 12) {
-                            let row = entries[start..<min(start + 2, entries.count)]
-                            ForEach(row, id: \.self) { entry in
-                                entryLink(entry) { tile(entry, wide: row.count == 1) }
-                            }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            // One size gives way to another as a whole:
+            // nothing slides across the page (Yingxia
+            // MoreView.swift:353-356 entries + transition).
+            VStack(spacing: 0) {
+                entriesView.id(layout).transition(.opacity)
             }
             .padding(16)
             .frame(maxWidth: 1240)
@@ -1449,8 +1503,8 @@ private struct AppMorePage: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker(L.string("more.layout"), selection: $layout) {
-                        ForEach(MoreLayout.allCases) { Text($0.title).tag($0) }
+                    Picker(L.string("more.layout"), selection: $layout.animation(.smooth(duration: 0.35))) {
+                        ForEach(MoreLayout.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                     }
                     .pickerStyle(.inline)
                     // Yingxia More menu (Jack 2026-12-20
@@ -1467,8 +1521,7 @@ private struct AppMorePage: View {
                         }
                     }
                 } label: {
-                    Label(L.string("more.layout"),
-                          systemImage: layout == .tiles ? "list.bullet" : "square.grid.2x2")
+                    Label(L.string("more.layout"), systemImage: layout.symbol)
                 }
                 .accessibilityIdentifier("more.layout")
             }
@@ -1516,9 +1569,86 @@ private struct MoreTile: View {
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     let count: Int?
     var badge = false
+    var size = MoreLayout.tiles
     var version: String? = nil
 
+    @ViewBuilder private func glyph(_ glyphSize: CGFloat, alignment: Alignment = .center) -> some View {
+        if style == .kubai {
+            GlyphTile(symbol: kubai, tint: tint, size: glyphSize)
+        } else {
+            SectionGlyph(icon: icon, tint: tint, size: glyphSize - 4)
+                .frame(width: glyphSize, height: glyphSize, alignment: alignment)
+        }
+    }
+
+    private var detail: String? {
+        count.flatMap { $0 > 0 ? $0.formatted() : nil } ?? version
+    }
+
+    private func wash(_ radius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.03)],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    @ViewBuilder private var corner: some View {
+        if badge {
+            Circle().fill(.red).frame(width: 11, height: 11)
+                .accessibilityLabel(L.string("New"))
+        }
+    }
+
+    /// Yingxia `MoreSmallerTile` (App/MoreView.swift:
+    /// 581-647): medium icon beside name/detail, small
+    /// icon plate over the name.
+    @ViewBuilder private var smaller: some View {
+        if size == .small {
+            VStack(spacing: 7) {
+                glyph(34)
+                    .frame(width: 62, height: 62)
+                    .background { wash(18) }
+                    .contentPanel(cornerRadius: 18)
+                    .overlay(alignment: .topTrailing) { corner.offset(x: 3, y: -3) }
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(badge ? L.string("New") : detail ?? "")
+        } else {
+            HStack(spacing: 9) {
+                glyph(30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        .lineLimit(detail == nil ? 2 : 1).minimumScaleFactor(0.85)
+                    if let detail {
+                        Text(detail).font(.caption.weight(.medium)).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                corner
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background { wash(18) }
+            .contentPanel(cornerRadius: 18)
+            .contentShape(.rect(cornerRadius: 18))
+        }
+    }
+
     var body: some View {
+        if size != .tiles {
+            smaller
+        } else {
+            large
+        }
+    }
+
+    private var large: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 8) {
                 // Yingxia MoreTile :348-352: kubai GlyphTile 42 /

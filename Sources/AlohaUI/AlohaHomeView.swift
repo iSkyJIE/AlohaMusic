@@ -1603,16 +1603,35 @@ private struct AlohaPluginNavigationPage: View {
             // 199-218): pairs per row, an odd last tile
             // spans the row; list rows 52pt, 14pt radius,
             // primary 6% fill (MoreRow :248-289).
+            // Yingxia MoreLayout three tile sizes + list
+            // (App/MoreView.swift:311-331,408-431), same
+            // forms as the app More page.
             Group {
-                if layout == "list" {
-                    LazyVStack(spacing: 2) {
+                switch layout {
+                case "list":
+                    LazyVStack(spacing: 12) {
                         ForEach(sections) { tab in
                             NavigationLink(value: tab) { row(tab) }
                                 .buttonStyle(KubaiRowButtonStyle())
                         }
                     }
                     .padding(.horizontal, 2)
-                } else {
+                case "medium":
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                        ForEach(sections) { tab in
+                            NavigationLink(value: tab) { smallerTile(tab, small: false) }
+                                .buttonStyle(KubaiRowButtonStyle())
+                        }
+                    }
+                case "small":
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12, alignment: .top)], spacing: 18) {
+                        ForEach(sections) { tab in
+                            NavigationLink(value: tab) { smallerTile(tab, small: true) }
+                                .buttonStyle(KubaiRowButtonStyle())
+                        }
+                    }
+                    .padding(.top, 4)
+                default:
                     VStack(spacing: 12) {
                         ForEach(Array(stride(from: 0, to: sections.count, by: 2)), id: \.self) { start in
                             let pair = sections[start..<min(start + 2, sections.count)]
@@ -1627,6 +1646,7 @@ private struct AlohaPluginNavigationPage: View {
                     }
                 }
             }
+            .id(layout).transition(.opacity)
             .padding(16)
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
@@ -1641,9 +1661,11 @@ private struct AlohaPluginNavigationPage: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker(L.string("more.layout"), selection: $layout) {
-                        Text(L.string("more.layout.tiles")).tag("tiles")
-                        Text(L.string("more.layout.list")).tag("list")
+                    Picker(L.string("more.layout"), selection: $layout.animation(.smooth(duration: 0.35))) {
+                        Label(L.string("more.layout.tiles"), systemImage: "square.grid.2x2").tag("tiles")
+                        Label(L.string("more.layout.medium"), systemImage: "rectangle.grid.1x2").tag("medium")
+                        Label(L.string("more.layout.small"), systemImage: "square.grid.3x3").tag("small")
+                        Label(L.string("more.layout.list"), systemImage: "list.bullet").tag("list")
                     }
                     .pickerStyle(.inline)
                     // Yingxia More menu (Jack 2026-12-20
@@ -1661,7 +1683,9 @@ private struct AlohaPluginNavigationPage: View {
                     }
                 } label: {
                     Label(L.string("more.layout"),
-                          systemImage: layout == "tiles" ? "list.bullet" : "square.grid.2x2")
+                          systemImage: layout == "medium" ? "rectangle.grid.1x2"
+                              : layout == "small" ? "square.grid.3x3"
+                              : layout == "list" ? "list.bullet" : "square.grid.2x2")
                 }
                 .accessibilityIdentifier("more.layout")
             }
@@ -1756,6 +1780,60 @@ private struct AlohaPluginNavigationPage: View {
         }
         .contentPanel(cornerRadius: 22)
         .contentShape(.rect(cornerRadius: 22))
+    }
+
+    /// Yingxia `MoreSmallerTile` (App/MoreView.swift:
+    /// 581-647), plugin form of the app More page's.
+    @ViewBuilder
+    private func smallerTile(_ tab: AlohaMainTab, small: Bool) -> some View {
+        let tint = tab.glyphTint(viewModel.settingsStore.settings)
+        let detail = count(tab).flatMap { $0 > 0 ? $0.formatted() : nil }
+        if small {
+            VStack(spacing: 7) {
+                glyph(tab, size: 34, symbolSize: 30)
+                    .frame(width: 62, height: 62)
+                    .background {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.03)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    .contentPanel(cornerRadius: 18)
+                    .overlay(alignment: .topTrailing) {
+                        if tab == .festival, AlohaFestivals.shared.isNew {
+                            Circle().fill(.red).frame(width: 11, height: 11).offset(x: 3, y: -3)
+                        }
+                    }
+                Text(tab.title).font(.caption.weight(.medium)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+            .contentShape(Rectangle())
+        } else {
+            HStack(spacing: 9) {
+                glyph(tab, size: 30, symbolSize: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tab.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        .lineLimit(detail == nil ? 2 : 1).minimumScaleFactor(0.85)
+                    if let detail {
+                        Text(detail).font(.caption.weight(.medium)).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if tab == .festival, AlohaFestivals.shared.isNew {
+                    Circle().fill(.red).frame(width: 11, height: 11)
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.03)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .contentPanel(cornerRadius: 18)
+            .contentShape(.rect(cornerRadius: 18))
+        }
     }
 
     /// Kubai artwork or system symbol, per Icon Style

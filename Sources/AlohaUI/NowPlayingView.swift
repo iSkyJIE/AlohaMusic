@@ -261,6 +261,10 @@ struct NowPlayingView: View {
     /// Music Settings › Auto-Hide Controls in Lyrics (#8165, Yingxia
     /// `MusicNowPlayingScreen.swift:19-20`): off unless switched on.
     @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    /// Music Settings › Lyrics Under the Cover (#9276,
+    /// Yingxia `MusicNowPlayingScreen.swift:22,212`): off
+    /// unless switched on.
+    @AppStorage("aloha.musicLyricsUnderCover") private var lyricsUnderCover = false
     @AppStorage("aloha.musicLyricsAutoHideSeconds") private var lyricsAutoHideSeconds = 3
     /// Full-height lyrics: the title's and controls' measured heights, and the safe area the lines run into
     /// (Yingxia :21-23).
@@ -660,6 +664,9 @@ struct NowPlayingView: View {
                             coverPlaceholder
                             Spacer(minLength: 12)
                             header(compact: false, corner: corner)
+                            if lyricsUnderCover {
+                                coverLyrics
+                            }
                         }
                         VStack(spacing: 0) { controls(corner: corner) }
                             .modifier(AlohaChromeFade(hidden: lyricsAlone))
@@ -668,6 +675,42 @@ struct NowPlayingView: View {
             }
             .frame(width: width, height: proxy.size.height)
             .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
+    /// Yingxia `MusicCoverLyrics`
+    /// (`MusicNowPlayingScreen.swift:1217-1252`, #9276):
+    /// the line being sung and the next ones under the
+    /// cover and title, tap opens the lyrics. Only timed
+    /// lyrics; fixed height so the controls don't move.
+    @ViewBuilder private var coverLyrics: some View {
+        if let store = player.lyricsStore, let lyrics = store.lyrics,
+           lyrics.synced, !lyrics.lines.isEmpty {
+            let current = lyrics.lineIndex(at: player.currentTime + store.timeOffset)
+            let count = UIScreen.main.bounds.height < 700 ? 2 : 3
+            let start = min(max(current ?? 0, 0), max(lyrics.lines.count - 1, 0))
+            let indices = Array(start..<min(start + count, lyrics.lines.count))
+            Button {
+                withAnimation(.smooth(duration: 0.35)) { panel = .lyrics }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(indices, id: \.self) { index in
+                        let text = lyrics.lines[index].text.trimmingCharacters(in: .whitespaces)
+                        Text(text.isEmpty ? "♪" : text)
+                            .font(.system(size: 15, weight: index == current ? .semibold : .regular))
+                            .foregroundStyle(index == current ? .white : .white.opacity(0.55))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 15 * 1.3, maxHeight: 15 * 1.3,
+                                   alignment: .leading)
+                    }
+                }
+                .frame(height: CGFloat(count) * 15 * 1.3 + CGFloat(count - 1) * 4, alignment: .top)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 10)
+            .accessibilityIdentifier("music.coverLyrics")
+            .animation(.easeInOut(duration: 0.25), value: current)
         }
     }
 

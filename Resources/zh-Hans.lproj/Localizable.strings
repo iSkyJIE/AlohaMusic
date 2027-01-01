@@ -285,6 +285,13 @@
 "settings.lyricsAutoHideNote" = "播放时打开歌词，标题、进度条和按钮会在所选时间后淡出，标准与沉浸播放器都生效。点一下即可恢复。";
 "settings.lyricsInNowPlaying" = "锁屏显示歌词";
 "settings.lyricsInNowPlayingNote" = "在 CarPlay 和锁定屏幕上，用正在唱的那句歌词作为标题，歌名和歌手显示在它下面。";
+"settings.lyricsUnderCoverNote" = "在标准播放器竖屏时，有同步歌词就把正在唱的和接下来的几句显示在歌名下面。点按可打开歌词。";
+"settings.lyricsUnderCover" = "封面下显示歌词";
+"settings.previousAlwaysTrackNote" = "无论这首歌播了多久，上一首都回到前一首歌，而不是播了几秒后从头重播这首。";
+"settings.previousAlwaysTrack" = "上一首始终回到上一首歌";
+"settings.carPlayFullLine" = "整句显示";
+"settings.carPlayScrolling" = "滚动显示";
+"settings.carPlayLongLines" = "CarPlay 长句歌词";
 "nowplaying.menu.channels" = "播放渠道";
 "nowplaying.channels.empty" = "这首歌还没有试过任何音源。";
 "nowplaying.channels.playable" = "可播放";
@@ -773,9 +780,11 @@
 "more.favorites" = "收藏";
 "more.cache" = "缓存";
 "more.layout" = "布局";
-"more.layout.tiles" = "磁贴";
+"more.layout.tiles" = "大磁贴";
 "more.version" = "版本 %@";
 "more.layout.list" = "列表";
+"more.layout.small" = "小磁贴";
+"more.layout.medium" = "中磁贴";
 "settings.account.later" = "账户功能稍后推出";
 "settings.general" = "通用";
 "settings.library" = "资料库";

@@ -267,6 +267,13 @@
 "settings.lyricsAutoHideNote" = "再生中に歌詞を開いていると、選択した時間の後にタイトル、再生バー、ボタンがフェードアウトします。標準と没入プレーヤーの両方に適用されます。タップすると戻ります。";
 "settings.lyricsInNowPlaying" = "「再生中」に歌詞を表示";
 "settings.lyricsInNowPlayingNote" = "CarPlay とロック画面で、歌っている行をタイトルとして表示し、その下に曲名とアーティストを表示します。";
+"settings.lyricsUnderCoverNote" = "標準プレーヤーを縦向きで使うとき、タイミング付き歌詞があれば、歌っている行と次の行を曲名の下に表示します。タップすると歌詞が開きます。";
+"settings.lyricsUnderCover" = "カバーの下に歌詞";
+"settings.previousAlwaysTrackNote" = "この曲をどれだけ再生していても、前へで前の曲に戻ります。数秒再生後にこの曲を最初から再生し直すことはありません。";
+"settings.previousAlwaysTrack" = "前へは常に前の曲へ";
+"settings.carPlayFullLine" = "行全体";
+"settings.carPlayScrolling" = "スクロール";
+"settings.carPlayLongLines" = "CarPlay の長い行";
 "nowplaying.menu.channels" = "再生チャンネル";
 "nowplaying.channels.empty" = "この曲ではまだどのソースも試されていません。";
 "nowplaying.channels.playable" = "再生可能";
@@ -749,9 +756,11 @@
 "more.favorites" = "お気に入り";
 "more.cache" = "キャッシュ";
 "more.layout" = "レイアウト";
-"more.layout.tiles" = "タイル";
+"more.layout.tiles" = "大タイル";
 "more.version" = "バージョン %@";
 "more.layout.list" = "リスト";
+"more.layout.small" = "小タイル";
+"more.layout.medium" = "中タイル";
 "settings.account.later" = "アカウントは後日対応";
 "settings.general" = "一般";
 "settings.library" = "ライブラリ";

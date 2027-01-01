@@ -963,6 +963,7 @@ struct SettingsView: View {
                 sourcePickerSection
                 music140SoundSection
                 playerStyleSection
+                previousAlwaysTrackSection
                 colorThemeSection
                 autoSyncSection
                 if !subscription.listing.channels.isEmpty
@@ -970,6 +971,7 @@ struct SettingsView: View {
                     channelsSection
                 }
                 music140LyricsAppearanceSection
+                lyricsUnderCoverSection
                 lyricsAutoHideSection
                 lyricsInNowPlayingSection
                 music140TtmlSection
@@ -1189,6 +1191,7 @@ struct SettingsView: View {
                 // storage key, both stay in sync.
                 playerStyleSection
                 lyricsAppearanceSection
+                lyricsUnderCoverSection
                 lyricsAutoHideSection
                 lyricsInNowPlayingSection
                 ttmlSection
@@ -1421,11 +1424,53 @@ struct SettingsView: View {
         return base.contains(current) ? base : (base + [current]).sorted()
     }
 
+    /// Yingxia MusicSettingsView (MusicPlayerViews.swift:
+    /// 1328-1342): Lyrics in Now Playing, and while it is
+    /// on the CarPlay Long Lines mode — Scrolling slices a
+    /// long line to the car title's width
+    /// (MusicRemoteControl.swift:44-45,128-165), Full Line
+    /// shows it whole. Same storage keys the player reads.
+    @AppStorage("aloha.lyricsInNowPlayingMode") private var lyricMode = "full"
     private var lyricsInNowPlayingSection: some View {
         Section {
             Toggle(L.string("settings.lyricsInNowPlaying"), isOn: $settingsStore.settings.lyricsInNowPlaying)
-                        } footer: {
+                .accessibilityIdentifier("music.lyricsInNowPlaying")
+            if settingsStore.settings.lyricsInNowPlaying {
+                Picker(L.string("settings.carPlayLongLines"), selection: $lyricMode) {
+                    Text(L.string("settings.carPlayScrolling")).tag("scrolling")
+                    Text(L.string("settings.carPlayFullLine")).tag("full")
+                }
+                .accessibilityIdentifier("music.lyricsInNowPlayingMode")
+            }
+        } footer: {
             Text(L.string("settings.lyricsInNowPlayingNote"))
+        }
+    }
+
+    /// Yingxia MusicSettingsView (MusicPlayerViews.swift:
+    /// 1312-1319): Previous Always Goes to Previous Song.
+    /// Off unless switched on; same key the player reads.
+    @AppStorage("aloha.musicPreviousAlwaysTrack") private var previousAlwaysTrack = false
+    private var previousAlwaysTrackSection: some View {
+        Section {
+            Toggle(L.string("settings.previousAlwaysTrack"), isOn: $previousAlwaysTrack)
+                .accessibilityIdentifier("music.previousAlwaysTrack")
+        } footer: {
+            Text(L.string("settings.previousAlwaysTrackNote"))
+        }
+    }
+
+    /// Yingxia MusicSettingsView (MusicPlayerViews.swift:
+    /// 1321-1327, #9276): Lyrics Under the Cover in the
+    /// Standard player held upright. Off unless switched
+    /// on; same key the player reads.
+    @AppStorage("aloha.musicLyricsUnderCover") private var lyricsUnderCover = false
+    private var lyricsUnderCoverSection: some View {
+        Section {
+            Toggle(L.string("settings.lyricsUnderCover"), isOn: $lyricsUnderCover)
+                .accessibilityIdentifier("music.lyricsUnderCover")
+        } footer: {
+            Text(L.string("settings.lyricsUnderCoverNote"))
         }
     }
 
