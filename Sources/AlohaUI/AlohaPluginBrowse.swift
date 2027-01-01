@@ -11062,15 +11062,34 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // only the inner artist page;
                     // outer screen coverLift is
                     // 0 and keeps 1.05).
+                    // batchOM (Jack 2026-12-31
+                    // 23:28 HST: 不太理想，做苹果
+                    // 那种封面脚原样镜像): the wide
+                    // artist form replaces this wash
+                    // (and batchOL's 1.75 horizontal
+                    // stretch, withdrawn) with an
+                    // exact foot mirror -- same
+                    // picture/video sampling as the
+                    // cover above, flipped about the
+                    // cover foot, dissolving down
+                    // into the ground under title
+                    // and play row. Every other form
+                    // keeps the wash below unchanged.
+                    if coverLift > 0 {
+                        artistFootReflection(
+                            paint, width: width,
+                            heroHeight: heroHeight,
+                            coverLift: coverLift,
+                            frameworkDrop: frameworkDrop,
+                            pullScale: pullScale)
+                    } else {
                     Image(decorative: paint.image, scale: 1)
                         .resizable().scaledToFill()
                         .frame(width: width,
                                height: heroHeight * 0.68
                                    + pull * 0.28)
                         .clipped()
-                        .scaleEffect(
-                            x: coverLift > 0 ? 1.75 : 1.05,
-                            y: -1.05)
+                        .scaleEffect(x: 1.05, y: -1.05)
                         .blur(radius: 28)
                         .saturation(0.7)
                         .overlay(paint.color.opacity(0.45))
@@ -11122,6 +11141,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         .offset(y: frameworkDrop
                                 - max(0, scrollY) * 0.78)
                         .allowsHitTesting(false)
+                    }
                     artwork(paint, width: width,
                             heroHeight: heroHeight,
                             coverBlur: coverBlur,
@@ -11510,6 +11530,209 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 location: peak + (1 - peak) * t))
         }
         return stops
+    }
+
+    /// batchOM reflection alpha in window
+    /// points over the plate frame (drop +
+    /// 1.4 hero tall): clear through the
+    /// cover's clear zone, smoothstep rise
+    /// over the cover's own dissolve
+    /// (drop + 0.72 hero -> foot at drop +
+    /// hero), peak at the foot -- the mirror
+    /// line -- then smoothstep fall to clear
+    /// at the plate foot (drop + 1.4 hero),
+    /// where title and play row have ridden
+    /// inside the dissolve. Same shape as
+    /// washStops, drop-aware, peak a touch
+    /// lower so the recognisable mirror does
+    /// not fight the title.
+    private static func reflectionStops(
+        heroHeight: CGFloat,
+        frameworkDrop: CGFloat) -> [Gradient.Stop] {
+        let plate = frameworkDrop + heroHeight * 1.4
+        let riseStart = (frameworkDrop
+                         + heroHeight * 0.72) / plate
+        let peak = (frameworkDrop + heroHeight) / plate
+        let peakAlpha = 0.82
+        var stops: [Gradient.Stop] = [
+            .init(color: .black.opacity(0), location: 0),
+            .init(color: .black.opacity(0),
+                  location: riseStart)]
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            stops.append(.init(
+                color: .black.opacity(
+                    peakAlpha * (3 * t * t - 2 * t * t * t)),
+                location: riseStart + (peak - riseStart) * t))
+        }
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            stops.append(.init(
+                color: .black.opacity(
+                    peakAlpha * (1 - (3 * t * t - 2 * t * t * t))),
+                location: peak + (1 - peak) * t))
+        }
+        return stops
+    }
+
+    /// Apple Music form foot mirror (batchOM,
+    /// Jack 2026-12-31 23:28 HST), wide artist
+    /// pages only (coverLift > 0: Duo inner
+    /// portrait/landscape; outer screen,
+    /// album/playlist, default style and the
+    /// iPad split never reach here).
+    ///
+    /// Sampling is the cover's own, not a
+    /// second crop: the still takes artwork()'s
+    /// exact frame (hero + drop + lift tall,
+    /// aspect-fill, lifted by the lift), with
+    /// the clip extended 0.4 hero below the
+    /// foot so the picture's own continuation
+    /// under the foot is in hand; flipping
+    /// that layer about the foot line
+    /// (drop + hero) puts the foot row on
+    /// itself, the rows above the foot
+    /// mirrored below it (title/play zone),
+    /// and the continuation rows mirrored
+    /// into the dissolve zone above the foot,
+    /// where the cover itself is fading out
+    /// -- one continuous cross-dissolve, no
+    /// seam at the mirror line, full width
+    /// both sides because the source is the
+    /// full-width cover sampling itself.
+    /// batchOL's 1.75 horizontal stretch is
+    /// gone; nothing is stretched.
+    ///
+    /// Dynamic cover: a second
+    /// AlohaDetailMotionArtwork with the
+    /// cover's exact box (hero + lift + drop,
+    /// fillBox, wide variant), lifted and
+    /// clipped to the foot exactly as the
+    /// cover layer, flipped about its bottom
+    /// edge (the foot). It follows the video,
+    /// not the still, so the mirror under a
+    /// playing dynamic cover is the video's
+    /// own foot. Cost, stated plainly:
+    /// AlohaLoopingVideoView owns its player,
+    /// so this is a second decode of the same
+    /// cached file (fetch is inflight-deduped
+    /// in the store, no second download),
+    /// gated exactly as the cover -- paused
+    /// past 1.3 hero, thermal serious/critical
+    /// and low power stop it inside the
+    /// artwork -- and its loop phase can sit
+    /// a fraction off the cover's, invisible
+    /// under the blur/dissolve. The still
+    /// mirror stays beneath it: it carries
+    /// the dissolve zone above the foot
+    /// (the video box clips at the foot, so
+    /// the flipped video exists below the
+    /// foot only) and the whole reflection
+    /// until the video is ready, fading
+    /// under the video mirror exactly as
+    /// the still cover does. footFadeShift
+    /// 1 makes the artwork's internal 0.86
+    /// foot fade opaque to its foot: the
+    /// reflection mask below is the one
+    /// dissolve, no double fade.
+    ///
+    /// Blur 16 / saturation 0.8 / ground
+    /// overlay 0.28 (wash was 28 / 0.7 /
+    /// 0.45): the mirror stays recognisable
+    /// as the cover foot, dissolving into
+    /// the sampled ground, title readable
+    /// over it. Same pull scale (top anchor)
+    /// and 0.78 drift as the cover layers,
+    /// so pull-down and scroll-up move the
+    /// mirror with the plate; title/play
+    /// placeholder untouched.
+    @ViewBuilder
+    private func artistFootReflection(
+        _ paint: AlohaYingxiaPaint,
+        width: CGFloat, heroHeight: CGFloat,
+        coverLift: CGFloat,
+        frameworkDrop: CGFloat,
+        pullScale: CGFloat) -> some View {
+        let foot = frameworkDrop + heroHeight
+        let depth = heroHeight * 0.4
+        let plateFrameHeight = frameworkDrop
+            + heroHeight * 1.4
+        ZStack(alignment: .top) {
+            Image(decorative: paint.image, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: width,
+                       height: heroHeight
+                           + frameworkDrop + coverLift,
+                       alignment: .top)
+                .offset(y: -coverLift)
+                .frame(width: width,
+                       height: foot + depth,
+                       alignment: .top)
+                .clipped()
+                .scaleEffect(
+                    x: 1, y: -1,
+                    anchor: UnitPoint(
+                        x: 0.5,
+                        y: foot / (foot + depth)))
+                .blur(radius: 16)
+                .saturation(0.8)
+                .overlay(paint.color.opacity(0.28))
+                .frame(width: width,
+                       height: plateFrameHeight,
+                       alignment: .top)
+                .mask {
+                    LinearGradient(
+                        stops: Self.reflectionStops(
+                            heroHeight: heroHeight,
+                            frameworkDrop: frameworkDrop),
+                        startPoint: .top,
+                        endPoint: .bottom)
+                }
+            if let motionQuery {
+                AlohaDetailMotionArtwork(
+                    query: motionQuery, coverURL: nil,
+                    pageWidth: width,
+                    yingxiaBackgroundHeight: heroHeight
+                        + coverLift + frameworkDrop,
+                    fillBox: true,
+                    wideVariant: true,
+                    playbackEnabled:
+                        scrollY < heroHeight * 1.3,
+                    footFadeShift: 1) {
+                    Color.clear.frame(height: 0)
+                }
+                .offset(y: -coverLift)
+                .frame(width: width, height: foot,
+                       alignment: .top)
+                .clipped()
+                .scaleEffect(x: 1, y: -1,
+                             anchor: .bottom)
+                .blur(radius: 16)
+                .saturation(0.8)
+                .overlay(paint.color.opacity(0.28))
+                .frame(width: width,
+                       height: plateFrameHeight,
+                       alignment: .top)
+                .mask {
+                    LinearGradient(
+                        stops: Self.reflectionStops(
+                            heroHeight: heroHeight,
+                            frameworkDrop: frameworkDrop),
+                        startPoint: .top,
+                        endPoint: .bottom)
+                }
+                .opacity(motionReady ? 1 : 0)
+                .animation(.easeInOut(duration: 0.35),
+                           value: motionReady)
+            }
+        }
+        .frame(width: width,
+               height: plateFrameHeight,
+               alignment: .top)
+        .scaleEffect(pullScale, anchor: .top)
+        .offset(y: -max(0, scrollY) * 0.78)
+        .allowsHitTesting(false)
     }
 
     private static func smoothstepStops(
