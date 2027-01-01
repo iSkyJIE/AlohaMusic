@@ -10950,6 +10950,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // below lifts by lift + drop so its
             // net position is unchanged.
             let frameworkDrop = frameworkDrop(width: width)
+            // batchOR (Jack 2027-01-01 03:12 HST:
+            // 对了，但是做高了可以低一点点到
+            // 播放按钮位置): #754 one-plate form
+            // right, transition a little high.
+            // Whole group drops half the play
+            // row (26pt): cover dissolve, frost
+            // rise/peak/hold/fall and solid
+            // start together, title/play fixed.
+            let transitionDrop: CGFloat = coverLift > 0 ? 26 : 0
             // batchOO (Jack 2027-01-01 01:17 HST
             // #751: 实体底色做太高了): the frost
             // form was right but the solid ground
@@ -11199,7 +11208,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             coverBlur: coverBlur,
                             fillWidth: width >= 600,
                             contentLift: coverLift,
-                            topExtension: frameworkDrop)
+                            topExtension: frameworkDrop,
+                            dissolveDrop: transitionDrop)
                         // Still hides once the dynamic
                         // cover is ready (batchIY,
                         // Yingxia DiscoverArtwork
@@ -11298,7 +11308,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // tall video and left the
                         // dissolve zone empty).
                         yingxiaBackgroundHeight: heroHeight
-                            + coverLift + frameworkDrop,
+                            + coverLift + frameworkDrop
+                            + transitionDrop,
                         // batchOK: frame below is
                         // hero + drop tall at the
                         // window top; content lifts
@@ -11345,7 +11356,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .offset(y: -coverLift)
                     }
                     .frame(width: width,
-                           height: heroHeight + frameworkDrop)
+                           height: heroHeight + frameworkDrop
+                               + transitionDrop)
                     .clipped()
                     // Foot fade drawn over the video
                     // in the sampled colour, below
@@ -11430,9 +11442,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                       LinearGradient(
                           stops: Self.dissolveStops(
                               from: (frameworkDrop
-                                     + heroHeight * 0.72)
+                                     + heroHeight * 0.72
+                                     + transitionDrop)
                                   / max(heroHeight
-                                        + frameworkDrop, 1),
+                                        + frameworkDrop
+                                        + transitionDrop, 1),
                               to: 1),
                           startPoint: .top, endPoint: .bottom)
                   }
@@ -11464,7 +11478,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         paint, width: width,
                         heroHeight: heroHeight,
                         frameworkDrop: frameworkDrop,
-                        pullScale: pullScale)
+                        pullScale: pullScale,
+                        transitionDrop: transitionDrop)
                 }
                 // Solid reconnect (batchKP), inside
                 // the same plate frame: sampled
@@ -11618,7 +11633,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private static func frostStops(
         heroHeight: CGFloat,
         frameworkDrop: CGFloat,
-        peakAlpha: CGFloat = 1) -> [Gradient.Stop] {
+        peakAlpha: CGFloat = 1,
+        transitionDrop: CGFloat = 0) -> [Gradient.Stop] {
         // batchOO: plate extends to drop +
         // 1.75 hero (picture extension below
         // the foot); frost full at the foot,
@@ -11631,9 +11647,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // picture dissolved by then, takes
         // over.
         let plate = frameworkDrop + heroHeight * 1.75
+        // batchOR: whole transition +26pt.
         let riseStart = (frameworkDrop
-                         + heroHeight * 0.72) / plate
-        let peak = (frameworkDrop + heroHeight) / plate
+                         + heroHeight * 0.72
+                         + transitionDrop) / plate
+        let peak = (frameworkDrop + heroHeight
+                    + transitionDrop) / plate
         // batchOP (Jack 2027-01-01 01:48
         // HST: 实色底太低，应该在播放按钮
         // 位置中间，蒙板太厚不够透): hold
@@ -11647,9 +11666,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // continuation fall clear 0.22 hero
         // below it, no hard edge.
         let hold = (frameworkDrop
-                    + heroHeight * 0.95 + 154) / plate
+                    + heroHeight * 0.95 + 154
+                    + transitionDrop) / plate
         let fallEnd = min(1, (frameworkDrop
                     + heroHeight * 0.95 + 154
+                    + transitionDrop
                     + heroHeight * 0.22) / plate)
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
@@ -11728,7 +11749,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         _ paint: AlohaYingxiaPaint,
         width: CGFloat, heroHeight: CGFloat,
         frameworkDrop: CGFloat,
-        pullScale: CGFloat) -> some View {
+        pullScale: CGFloat,
+        transitionDrop: CGFloat = 0) -> some View {
         let plateFrameHeight = frameworkDrop
             + heroHeight * 1.75
         ZStack(alignment: .top) {
@@ -11749,7 +11771,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 stops: Self.frostStops(
                     heroHeight: heroHeight,
                     frameworkDrop: frameworkDrop,
-                    peakAlpha: 0.55),
+                    peakAlpha: 0.55,
+                    transitionDrop: transitionDrop),
                 startPoint: .top,
                 endPoint: .bottom)
         }
@@ -11784,7 +11807,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                          coverBlur: CGFloat,
                          fillWidth: Bool = false,
                          contentLift: CGFloat = 0,
-                         topExtension: CGFloat = 0) -> some View {
+                         topExtension: CGFloat = 0,
+                         dissolveDrop: CGFloat = 0) -> some View {
         // batchKO (Jack 2026-12-27 14:44 HST two
         // screenshots: static JJ Lin foot faded
         // pale and cut off above the title, dynamic
@@ -11858,11 +11882,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // picture's own lower part.
                 .frame(width: width,
                        height: heroHeight + topExtension
-                           + contentLift,
+                           + contentLift + dissolveDrop,
                        alignment: .top)
                 .offset(y: -contentLift)
                 .frame(width: width,
-                       height: heroHeight + topExtension,
+                       height: heroHeight + topExtension
+                           + dissolveDrop,
                        alignment: .top)
                 .clipped()
             // Foot fade: the dynamic layer's own
@@ -11877,7 +11902,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // transition layer as the dynamic one.
         }
             .frame(width: width,
-                   height: heroHeight + topExtension,
+                   height: heroHeight + topExtension
+                       + dissolveDrop,
                    alignment: .top)
             // batchMN (Jack 2026-12-29 05:07
             // HST: 回退到#679，静态统一动态
@@ -11916,17 +11942,20 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // position (topExtension + 0.86
                 // hero + lift shift).
                 let frameH = max(heroHeight
-                                 + topExtension, 1)
+                                 + topExtension
+                                 + dissolveDrop, 1)
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),
                     .init(color: .black,
                           location: min(1, (topExtension
                               + heroHeight * 0.86
-                              + contentLift) / frameH)),
+                              + contentLift
+                              + dissolveDrop) / frameH)),
                     .init(color: .clear,
                           location: min(1, (topExtension
                               + heroHeight
-                              + contentLift) / frameH))],
+                              + contentLift
+                              + dissolveDrop) / frameH))],
                     startPoint: .top, endPoint: .bottom)
             }
             // batchMN: no offset here -- it is
@@ -11966,9 +11995,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 LinearGradient(
                     stops: Self.dissolveStops(
                         from: (topExtension
-                               + heroHeight * 0.72)
+                               + heroHeight * 0.72
+                               + dissolveDrop)
                             / max(heroHeight
-                                  + topExtension, 1),
+                                  + topExtension
+                                  + dissolveDrop, 1),
                         to: 1),
                     startPoint: .top, endPoint: .bottom)
             }
