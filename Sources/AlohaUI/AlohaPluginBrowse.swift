@@ -10950,6 +10950,26 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // below lifts by lift + drop so its
             // net position is unchanged.
             let frameworkDrop = frameworkDrop(width: width)
+            // batchOO (Jack 2027-01-01 01:17 HST
+            // #751: 实体底色做太高了): the frost
+            // form was right but the solid ground
+            // rose too high -- below the cover
+            // foot there was no picture left, so
+            // the frost mask lay over bare solid
+            // ground and read as solid brown from
+            // the foot up through title/play.
+            // Wide artist pages now carry a
+            // blurred same-orientation
+            // continuation of the picture's own
+            // foot rows 0.75 hero below the
+            // foot (below; the source rows run
+            // out at the foot at this scale, so
+            // the foot rows stretch under the
+            // frost -- no mirror), and the
+            // frost holds full through the play
+            // row, falling only below it -- the
+            // solid ground takes over under the
+            // play row, not at the cover foot.
             ZStack(alignment: .top) {
                 // The extended container must never be
                 // empty on its first layout (batchJD,
@@ -11084,9 +11104,71 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // clear so the cover dissolves
                         // into the sampled ground
                         // beneath the frost.
-                        Color.clear
+                        // batchOO continuation: the
+                        // still's own foot rows,
+                        // same orientation, stretched
+                        // 7x downward from the foot
+                        // anchor, blurred hard --
+                        // colour streaks under the
+                        // frost, registered at the
+                        // foot, masked by the frost
+                        // stops themselves (rise over
+                        // the cover dissolve, hold
+                        // through the play row, fall
+                        // below it). Static paint
+                        // serves dynamic pages too:
+                        // one decode, frost hides
+                        // the still/video difference.
+                        Image(decorative: paint.image,
+                              scale: 1)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            // Taller by 0.2 hero to
+                            // hold rows below the
+                            // foot; offset extra half
+                            // that so aspect-fill
+                            // centre crop keeps the
+                            // foot registration.
                             .frame(width: width,
-                                   height: plateHeight)
+                                   height: heroHeight
+                                       + frameworkDrop
+                                       + coverLift
+                                       + heroHeight * 0.2,
+                                   alignment: .top)
+                            .offset(y: -coverLift
+                                    - heroHeight * 0.1)
+                            .frame(width: width,
+                                   height: frameworkDrop
+                                       + heroHeight * 1.75,
+                                   alignment: .top)
+                            .scaleEffect(
+                                x: 1, y: 7,
+                                anchor: UnitPoint(
+                                    x: 0.5,
+                                    y: (frameworkDrop
+                                        + heroHeight)
+                                        / max(frameworkDrop
+                                              + heroHeight
+                                              * 1.75, 1)))
+                            .blur(radius: 24, opaque: true)
+                            .saturation(0.85)
+                            .overlay(paint.color
+                                .opacity(0.15))
+                            .mask {
+                                LinearGradient(
+                                    stops: Self.frostStops(
+                                        heroHeight: heroHeight,
+                                        frameworkDrop:
+                                            frameworkDrop),
+                                    startPoint: .top,
+                                    endPoint: .bottom)
+                            }
+                            .opacity(0.9)
+                            .scaleEffect(pullScale,
+                                         anchor: .top)
+                            .offset(y: -max(0, scrollY)
+                                    * 0.78)
+                            .allowsHitTesting(false)
                     } else {
                     Image(decorative: paint.image, scale: 1)
                         .resizable().scaledToFill()
@@ -11441,7 +11523,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // mirrors picture, not ground,
             // under the rail at the top.
             .frame(width: width,
-                   height: plateHeight + frameworkDrop,
+                   height: plateHeight + frameworkDrop
+                       + (coverLift > 0
+                          ? heroHeight * 0.35 : 0),
                    alignment: .top)
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
@@ -11569,10 +11653,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private static func frostStops(
         heroHeight: CGFloat,
         frameworkDrop: CGFloat) -> [Gradient.Stop] {
-        let plate = frameworkDrop + heroHeight * 1.4
+        // batchOO: plate extends to drop +
+        // 1.75 hero (picture extension below
+        // the foot); frost full at the foot,
+        // held full to drop + 1.55 hero --
+        // below the play row (portrait play
+        // bottom ~526, hold to 543; landscape
+        // ~579, hold to 627) -- then falls
+        // clear at drop + 1.75 hero (609 /
+        // 703), where the solid ground,
+        // picture dissolved by then, takes
+        // over.
+        let plate = frameworkDrop + heroHeight * 1.75
         let riseStart = (frameworkDrop
                          + heroHeight * 0.72) / plate
         let peak = (frameworkDrop + heroHeight) / plate
+        let hold = (frameworkDrop
+                    + heroHeight * 1.55) / plate
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
             .init(color: .black.opacity(0),
@@ -11584,12 +11681,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     3 * t * t - 2 * t * t * t),
                 location: riseStart + (peak - riseStart) * t))
         }
+        stops.append(.init(color: .black,
+                           location: hold))
         for step in 1...8 {
             let t = CGFloat(step) / 8
             stops.append(.init(
                 color: .black.opacity(
                     1 - (3 * t * t - 2 * t * t * t)),
-                location: peak + (1 - peak) * t))
+                location: hold + (1 - hold) * t))
         }
         return stops
     }
@@ -11640,7 +11739,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         frameworkDrop: CGFloat,
         pullScale: CGFloat) -> some View {
         let plateFrameHeight = frameworkDrop
-            + heroHeight * 1.4
+            + heroHeight * 1.75
         ZStack(alignment: .top) {
             Rectangle().fill(.ultraThinMaterial)
             Rectangle()
