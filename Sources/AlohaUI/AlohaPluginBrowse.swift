@@ -11646,7 +11646,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // 703), where the solid ground,
         // picture dissolved by then, takes
         // over.
-        let plate = frameworkDrop + heroHeight * 1.95 // batchOT
+        let plate = frameworkDrop + heroHeight * 1.75 // batchOU: OT area extension reverted
         // batchOR: whole transition +26pt.
         let riseStart = (frameworkDrop
                          + heroHeight * 0.72
@@ -11673,13 +11673,21 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // lower (portrait 526 -> 579,
         // landscape 579 -> 640), frost
         // share up, solid share down.
+        // batchOU (Jack 2027-01-01 05:56
+        // HST: 蒙板加多是半透效果加多，
+        // 不是蒙板加大): hold back at the
+        // play centre (0.95 hero + 154),
+        // area not enlarged; the fall is
+        // one long smoothstep to the plate
+        // foot so cover -> frost -> solid
+        // reads as one gradient, no seam.
         let hold = (frameworkDrop
-                    + heroHeight * 1.11 + 154
+                    + heroHeight * 0.95 + 154
                     + transitionDrop) / plate
         let fallEnd = min(1, (frameworkDrop
-                    + heroHeight * 1.11 + 154
+                    + heroHeight * 0.95 + 154
                     + transitionDrop
-                    + heroHeight * 0.22) / plate)
+                    + heroHeight * 0.45) / plate)
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
             .init(color: .black.opacity(0),
@@ -11760,11 +11768,39 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         pullScale: CGFloat,
         transitionDrop: CGFloat = 0) -> some View {
         let plateFrameHeight = frameworkDrop
-            + heroHeight * 1.95 // batchOT
+            + heroHeight * 1.75 // batchOU
         ZStack(alignment: .top) {
+            // batchOU: semi-transparent wash
+            // under the frost -- the still
+            // picture blurred hard (64) so
+            // horizontal layout (dark centre,
+            // pale sides) washes out whole-
+            // width; without picture under
+            // it the frost over bare solid
+            // ground was invisible and title/
+            // play read as solid. Same long
+            // gradient mask, peak 0.5.
+            Image(decorative: paint.image, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .frame(width: width,
+                       height: plateFrameHeight)
+                .clipped()
+                .blur(radius: 64)
+                .saturation(0.9)
+                .mask {
+                    LinearGradient(
+                        stops: Self.frostStops(
+                            heroHeight: heroHeight,
+                            frameworkDrop: frameworkDrop,
+                            peakAlpha: 0.5,
+                            transitionDrop: transitionDrop),
+                        startPoint: .top,
+                        endPoint: .bottom)
+                }
             Rectangle().fill(.ultraThinMaterial)
             Rectangle()
-                .fill(paint.color.opacity(0.12))
+                .fill(paint.color.opacity(0.04))
         }
         .frame(width: width,
                height: plateFrameHeight,
@@ -11779,7 +11815,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 stops: Self.frostStops(
                     heroHeight: heroHeight,
                     frameworkDrop: frameworkDrop,
-                    peakAlpha: 0.65, // batchOT
+                    peakAlpha: 0.45, // batchOU: more translucent
                     transitionDrop: transitionDrop),
                 startPoint: .top,
                 endPoint: .bottom)
