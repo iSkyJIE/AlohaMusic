@@ -11104,71 +11104,36 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // clear so the cover dissolves
                         // into the sampled ground
                         // beneath the frost.
-                        // batchOO continuation: the
-                        // still's own foot rows,
-                        // same orientation, stretched
-                        // 7x downward from the foot
-                        // anchor, blurred hard --
-                        // colour streaks under the
-                        // frost, registered at the
-                        // foot, masked by the frost
-                        // stops themselves (rise over
-                        // the cover dissolve, hold
-                        // through the play row, fall
-                        // below it). Static paint
-                        // serves dynamic pages too:
-                        // one decode, frost hides
-                        // the still/video difference.
-                        Image(decorative: paint.image,
-                              scale: 1)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            // Taller by 0.2 hero to
-                            // hold rows below the
-                            // foot; offset extra half
-                            // that so aspect-fill
-                            // centre crop keeps the
-                            // foot registration.
-                            .frame(width: width,
-                                   height: heroHeight
-                                       + frameworkDrop
-                                       + coverLift
-                                       + heroHeight * 0.2,
-                                   alignment: .top)
-                            .offset(y: -coverLift
-                                    - heroHeight * 0.1)
-                            .frame(width: width,
-                                   height: frameworkDrop
-                                       + heroHeight * 1.75,
-                                   alignment: .top)
-                            .scaleEffect(
-                                x: 1, y: 7,
-                                anchor: UnitPoint(
-                                    x: 0.5,
-                                    y: (frameworkDrop
-                                        + heroHeight)
-                                        / max(frameworkDrop
-                                              + heroHeight
-                                              * 1.75, 1)))
-                            .blur(radius: 14, opaque: true)
-                            .saturation(0.95)
-                            .overlay(paint.color
-                                .opacity(0.05))
-                            .mask {
-                                LinearGradient(
-                                    stops: Self.frostStops(
-                                        heroHeight: heroHeight,
-                                        frameworkDrop:
-                                            frameworkDrop),
-                                    startPoint: .top,
-                                    endPoint: .bottom)
-                            }
-                            .opacity(1)
-                            .scaleEffect(pullScale,
-                                         anchor: .top)
-                            .offset(y: -max(0, scrollY)
-                                    * 0.78)
-                            .allowsHitTesting(false)
+                        // batchOQ (Jack 2027-01-01
+                        // 02:39 HST video: 实色底色
+                        // 有点怪，蒙板也怪怪的，
+                        // 完全就是各自各的，都不是
+                        // 一个整体): batchOO's foot-row
+                        // stretch continuation is
+                        // withdrawn. Stretching the
+                        // still's foot rows 7x kept
+                        // their horizontal layout --
+                        // dark jacket centre, pale
+                        // sides -- so under the frost
+                        // it read as a dark trapezoid
+                        // block flanked by pale
+                        // ground, and on scroll-up
+                        // the block lagged over the
+                        // songs as its own piece.
+                        // One plate now: cover
+                        // dissolves (0.72 -> foot)
+                        // into the uniform sampled
+                        // ground, the frost mask
+                        // above it is full width and
+                        // vertical-gradient only, and
+                        // it falls clear at the play
+                        // button centre into that
+                        // same ground colour. No
+                        // picture layer below the
+                        // foot, so no horizontal
+                        // light/dark blocks, static
+                        // and dynamic alike; this
+                        // slot stays clear.
                     } else {
                     Image(decorative: paint.image, scale: 1)
                         .resizable().scaledToFill()
@@ -11769,7 +11734,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         ZStack(alignment: .top) {
             Rectangle().fill(.ultraThinMaterial)
             Rectangle()
-                .fill(paint.color.opacity(0.08))
+                .fill(paint.color.opacity(0.12))
         }
         .frame(width: width,
                height: plateFrameHeight,
@@ -11780,7 +11745,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // ultraThin material at full
                 // mask read too thick; picture
                 // shows through, title stays
-                // readable on the continuation.
+                // readable on the uniform ground.
                 stops: Self.frostStops(
                     heroHeight: heroHeight,
                     frameworkDrop: frameworkDrop,
