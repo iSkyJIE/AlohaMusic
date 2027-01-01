@@ -11545,6 +11545,46 @@ struct AlohaYingxiaCoverPlaceholder: View {
     }
 }
 
+/// Detail-header cover placeholder as its own
+/// view (batchOF, Jack 2026-12-31 20:03 HST
+/// Duo inner artist title over the eyes):
+/// the placeholder height/fraction are
+/// published by AlohaYingxiaDetailCover into
+/// its CONTENT's environment, so only a child
+/// view inside that content can read them.
+/// AlohaPluginSongListPage read them in its
+/// own @Environment -- the page applying the
+/// modifier reads its ancestors' environment,
+/// never the values the modifier injects
+/// below it -- so the wide height was always
+/// nil there and the header fell back to
+/// width x 0.25 (inner landscape title top
+/// 0.25 x 908 + 24 = 251 of 699, inner
+/// portrait 0.25 x 699 + 24 = 199 of 993,
+/// exactly Jack's screenshots), while the
+/// backdrop itself used the wide band.
+/// Reading both values here, inside the
+/// content, is the whole fix; geometry is
+/// batchOB's unchanged.
+private struct AlohaDetailCoverPlaceholder: View {
+    let width: CGFloat
+    @Environment(\.alohaYingxiaPlaceholderFraction)
+    private var placeholderFraction
+    @Environment(\.alohaWideCoverPlaceholderHeight)
+    private var widePlaceholderHeight
+    var body: some View {
+        Color.clear.frame(
+            height: widePlaceholderHeight
+                ?? (width < 600
+                    ? width * placeholderFraction
+                    : width * 0.25))
+            .animation(.easeInOut(duration: 0.35),
+                       value: widePlaceholderHeight
+                           ?? placeholderFraction)
+            .accessibilityHidden(true)
+    }
+}
+
 extension View {
     func alohaYingxiaDetailCover(coverURL: URL?,
                                  motionQuery: AlohaDetailMotionQuery? = nil,
@@ -12044,10 +12084,6 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.alohaYingxiaPlaceholderFraction)
-    private var placeholderFraction
-    @Environment(\.alohaWideCoverPlaceholderHeight)
-    private var widePlaceholderHeight
     /// Coda detailSidebarLayout
     /// (SongCollectionSplitPage.swift:85-88):
     /// inside the iPad split page's left column
@@ -12155,14 +12191,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         return Group {
             if yingxiaCover {
                 VStack(spacing: 0) {
-                    Color.clear.frame(
-                        height: widePlaceholderHeight
-                            ?? (effectiveWidth < 600
-                                ? effectiveWidth * placeholderFraction
-                                : effectiveWidth * 0.25))
-                        .animation(.easeInOut(duration: 0.35),
-                                   value: widePlaceholderHeight
-                                       ?? placeholderFraction)
+                    AlohaDetailCoverPlaceholder(
+                        width: effectiveWidth)
                     identityBlock()
                 }
             } else if let motionQuery, artwork == nil {
@@ -12614,10 +12644,6 @@ private struct AlohaPluginSongListPage: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.alohaYingxiaPlaceholderFraction)
-    private var placeholderFraction
-    @Environment(\.alohaWideCoverPlaceholderHeight)
-    private var widePlaceholderHeight
 
     init(title: String, subtitle: String, coverURL: URL?,
          songs: [AlohaPluginSong], isLoading: Bool, error: String?,
@@ -13381,14 +13407,7 @@ private struct AlohaPluginSongListPage: View {
                 // immersive page (Jack 2026-12-26
                 // 17:31 HST, batchIG).
                 VStack(spacing: 0) {
-                    Color.clear.frame(
-                        height: widePlaceholderHeight
-                            ?? (width < 600
-                                ? width * placeholderFraction
-                                : width * 0.25))
-                        .animation(.easeInOut(duration: 0.35),
-                                   value: widePlaceholderHeight
-                                       ?? placeholderFraction)
+                    AlohaDetailCoverPlaceholder(width: width)
                     identityBlock()
                 }
             } else {
