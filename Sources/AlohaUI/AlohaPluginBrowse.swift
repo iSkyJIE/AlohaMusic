@@ -10293,18 +10293,18 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
             // grey like Apple's, instead of
             // brown. Value cap 0.20 -> 0.21
             // (Apple max 56/255 = 0.22).
-            let val = min(max(high, 0.05), 0.21)
-            if sat > 0.20 {
-                let k = 0.20 / sat
+            let val = min(max(high * 0.48, 0.05), 0.22) // batchQJ proportional, not fixed
+            if sat > 0.38 {
+                let k = 0.38 / sat
                 rgb = rgb.map { high - (high - $0) * k }
-                sat = 0.20
+                sat = 0.38
             }
             let k = val / high
             rgb = rgb.map { $0 * k }
             let neutral = [0.72, 0.86, 1.0]
                 .map { $0 * val }
             rgb = (0..<3).map {
-                0.55 * rgb[$0] + 0.45 * neutral[$0]
+                0.85 * rgb[$0] + 0.15 * neutral[$0]
             }
             _ = sat
         }
@@ -10931,7 +10931,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         plateHeight: CGFloat,
         frameworkDrop: CGFloat, coverLift: CGFloat,
         solidProgress: CGFloat) -> some View {
-        let dynamic: Bool = coverLift > 0 && motionReady
+        let dynamic: Bool = coverLift > 0 && motionQuery != nil // batchQJ ground from paint, no flash
         let color: Color = groundColor(dynamic: dynamic)
         let height: CGFloat = coverLift > 0
             ? heroHeight * 1.75 + (motionReady ? 800 : 0)
@@ -10953,7 +10953,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         width: CGFloat, plateHeight: CGFloat,
         frameworkDrop: CGFloat,
         coverLift: CGFloat) -> some View {
-        let dynamic: Bool = coverLift > 0 && motionReady
+        let dynamic: Bool = coverLift > 0 && motionQuery != nil // batchQJ
         let color: Color = groundColor(dynamic: dynamic)
         color
             .frame(width: width, height: plateHeight)
@@ -11010,7 +11010,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // ground under a warm video).
                 groundColor(dynamic: artistWideCoverLift
                     && liveSafeWidth >= 600
-                    && motionReady)
+                    && motionQuery != nil) // batchQJ
                     // batchPG (Jack 2027-01-01 18:21
                     // HST Apple vs ours dynamic
                     // screenshots): Apple's dynamic
@@ -11054,12 +11054,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .environment(\.colorScheme,
                              ((artistWideCoverLift
                                && liveSafeWidth >= 600
-                               && motionReady)
+                               && motionQuery != nil)
                               || (paint?.isDark ?? true))
                              ? .dark : .light)
                 .toolbarColorScheme(((artistWideCoverLift
                                       && liveSafeWidth >= 600
-                                      && motionReady)
+                                      && motionQuery != nil)
                                      || (paint?.isDark ?? true))
                                     ? .dark : .light,
                                     for: .navigationBar)
@@ -12050,7 +12050,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         frameworkDrop: frameworkDrop,
                         pullScale: pullScale,
                         transitionDrop: transitionDrop,
-                        dynamicCover: motionReady)
+                        dynamicCover: motionQuery != nil) // batchQJ transition from entry, no flash
                         .animation(.easeInOut(duration: 0.35),
                                    value: motionReady)
                 }
@@ -12818,20 +12818,36 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // transition end -- pattern
             // through the foot gradient, no
             // frame edge to expose.
+            // batchQJ (Jack 2027-01-02 02:27
+            // HST: 模糊还不是苹果官方iPhone
+            // Duo导航栏的那个效果): the rail
+            // blur IS backgroundExtensionEffect
+            // (Apple docs: mirrored copies on
+            // any edge with available safe
+            // area, blur on top). Hand mirror
+            // + blur(radius:) withdrawn. The
+            // foot gets real available safe
+            // area: safeAreaPadding(.bottom)
+            // insets this view's safe area by
+            // the transition length, so the
+            // system itself draws the mirrored
+            // blurred copy below the foot --
+            // same official effect as the
+            // rail, not a replica. The mask
+            // below hides the content region
+            // above the foot and fades the
+            // system copy into the ground.
+            // Below iOS 26 no substitute.
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: width,
-                       height: heroHeight)
-                .clipped()
-                .blur(radius: 24)
-                .saturation(0.7)
-                .scaleEffect(x: 1, y: -1,
-                             anchor: .bottom)
-                .offset(y: footY)
-                .frame(width: width,
-                       height: plateFrameHeight,
-                       alignment: .top)
+                       height: plateFrameHeight)
+                .safeAreaPadding(
+                    .bottom,
+                    max(0, plateFrameHeight - footY))
+                .alohaBackgroundExtension(
+                    isEnabled: true)
                 .mask {
                     LinearGradient(
                         stops: Self.mirrorStops(
