@@ -1619,7 +1619,28 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 - $0.safeAreaInsets.right, 1)
         } ?? max(pageWidth, 1)
         let measuredLayoutWidth = min(max(pageWidth, 1), safeWidth)
-        let layoutWidth = stableLayoutWidth > 0
+        // batchPY (Jack 2027-01-01 22:14 HST:
+        // 动态封面横屏左右都是空的，又走回头路了):
+        // the frozen stableLayoutWidth only resets
+        // on a size-class change, but Duo inner
+        // portrait and landscape are both
+        // regular/regular -- rotating inner kept
+        // the portrait 699 side centred in the
+        // 908 landscape safe width, empty ground
+        // both sides (screenshot video ~70% of
+        // window width = 699/993). The backdrop
+        // form (yingxiaBackgroundHeight) is sized
+        // by the caller's live observed width and
+        // its container carries Apple's official
+        // backgroundExtensionEffect() (caller,
+        // AlohaPluginBrowse backdrop): the hero
+        // background view must fill the safe area
+        // for the system to mirror it under the
+        // vertical bar. Never freeze this form's
+        // width; hero forms keep the freeze.
+        let layoutWidth = yingxiaBackgroundHeight != nil
+            ? measuredLayoutWidth
+            : stableLayoutWidth > 0
             ? stableLayoutWidth : measuredLayoutWidth
         // Cover + dynamic cover inside the SAFE area,
         // whole and uncropped, on every kind (Jack

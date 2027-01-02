@@ -11751,11 +11751,30 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                           location: 0),
                                     .init(color: .clear,
                                           location: 0.45),
+                                    // batchPX (Jack
+                                    // 2027-01-01 22:09
+                                    // HST: 玻璃根本不是
+                                    // 玻璃那样透出背景
+                                    // 图案): this drawn
+                                    // foot gradient sat
+                                    // over the video,
+                                    // under the glass,
+                                    // at 0.85 -- the
+                                    // pattern the glass
+                                    // should refract
+                                    // was painted out
+                                    // before the glass
+                                    // ever saw it.
+                                    // Halved; the glass
+                                    // itself (clear,
+                                    // full strength
+                                    // below) does the
+                                    // dimming now.
                                     .init(color: footGradientColor
-                                              .opacity(0.35),
+                                              .opacity(0.20),
                                           location: 0.72),
                                     .init(color: footGradientColor
-                                              .opacity(0.85),
+                                              .opacity(0.50),
                                           location: 1)],
                                 startPoint: .top,
                                 endPoint: .bottom)
@@ -12103,7 +12122,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         heroHeight: CGFloat,
         frameworkDrop: CGFloat,
         peakAlpha: CGFloat = 1,
-        transitionDrop: CGFloat = 0) -> [Gradient.Stop] {
+        transitionDrop: CGFloat = 0,
+        longTransition: Bool = false) -> [Gradient.Stop] {
         // batchOO: plate extends to drop +
         // 1.75 hero (picture extension below
         // the foot); frost full at the foot,
@@ -12132,8 +12152,21 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // start, no horizontal line; peak
         // at the foot and PB's fall to the
         // play button unchanged.
+        // batchPW (Jack 2027-01-01 22:00 HST:
+        // 玻璃的透度过度直径太短): dynamic
+        // glass transition distance was too
+        // short -- rise 0.48 -> foot and fall
+        // foot -> play, ~320pt total. Dynamic
+        // pages now rise from 0.20 hero and
+        // fall to the plate foot, ~1.5x the
+        // distance on the same smootherstep,
+        // one long gradient, no hard line;
+        // peak alpha unchanged so it does not
+        // get more solid, only longer. Static
+        // (longTransition false) unchanged.
         let riseStart = (frameworkDrop
-                         + heroHeight * 0.48
+                         + heroHeight
+                         * (longTransition ? 0.20 : 0.48)
                          + transitionDrop) / plate
         let peak = (frameworkDrop + heroHeight
                     + transitionDrop) / plate
@@ -12189,7 +12222,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // on -- cover -> blur -> solid is
         // a single curve, nothing extends
         // below the play button.
-        let fallEnd = (frameworkDrop
+        let fallEnd = longTransition ? 1
+            : (frameworkDrop
                     + heroHeight * 0.95 + 165
                     + transitionDrop) / plate
         var stops: [Gradient.Stop] = [
@@ -12366,8 +12400,26 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .clipped()
                 .scaleEffect(x: dynamicCover ? 1.8 : 1,
                              y: 1)
-                .blur(radius: dynamicCover ? 96 : 56)
-                .saturation(dynamicCover ? 0.55 : 0.8)
+                // batchPX: dynamic wash is the
+                // pattern under the glass below
+                // the video foot (the video
+                // itself dissolves out at the
+                // foot, so below it the glass
+                // sat over flat plateFill
+                // ground -- nothing to refract,
+                // fake glass). Blur 96 at peak
+                // 0.08 (batchPE/PR) erased the
+                // pattern entirely. Blur 36 /
+                // saturation 0.85 / peak 0.5
+                // (below) keep the picture's
+                // shapes readable through the
+                // clear glass; the 1.8 stretch
+                // and long gradient keep the
+                // dark-centre blob (batchPE)
+                // from reforming. Static
+                // 56 / 0.8 / 0.42 unchanged.
+                .blur(radius: dynamicCover ? 36 : 56)
+                .saturation(dynamicCover ? 0.85 : 0.8)
                 .mask {
                     LinearGradient(
                         stops: Self.frostStops(
@@ -12390,9 +12442,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             // group more transparent
                             // (Apple透感), static
                             // 0.42 unchanged.
+                            // batchPX: dynamic wash
+                            // peak 0.08 -> 0.5, it
+                            // is the pattern the
+                            // clear glass refracts
+                            // below the video foot
+                            // (above); static 0.42
+                            // unchanged.
                             peakAlpha: dynamicCover
-                                ? 0.08 : 0.42,
-                            transitionDrop: transitionDrop),
+                                ? 0.5 : 0.42,
+                            transitionDrop: transitionDrop,
+                            longTransition: dynamicCover),
                         startPoint: .top,
                         endPoint: .bottom)
                 }
@@ -12416,30 +12476,61 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // keep the ultraThinMaterial form
                 // Jack confirmed 没有问题.
                 if dynamicCover {
+                    // batchPX (Jack 2027-01-01
+                    // 22:09 HST: 这个玻璃效果
+                    // 是否假的，根本不是玻璃
+                    // 那样透出背景图案): it
+                    // was fake three ways.
+                    // (1) The gradient mask
+                    // below capped the glass
+                    // at peakAlpha 0.28 -- an
+                    // alpha-masked glassEffect
+                    // is a faint wash, not
+                    // glass; Apple's clear
+                    // glass (HIG: only over
+                    // visually rich media,
+                    // highly translucent, no
+                    // luminosity correction)
+                    // runs full strength and
+                    // the media shows through
+                    // it. Peak is 1 below; the
+                    // long smootherstep rise/
+                    // fall (batchPW) still
+                    // feathers both edges, so
+                    // no slab, no hard line.
+                    // (2) A ground-colour tint
+                    // rectangle (0.08) sat ON
+                    // TOP of the glass and a
+                    // 0.12 tint inside it,
+                    // flattening whatever
+                    // pattern remained. Both
+                    // gone dynamic-side; pure
+                    // Glass.clear. (3) Below
+                    // the video foot there was
+                    // no pattern under the
+                    // glass at all -- flat
+                    // plateFill ground and a
+                    // blur-96 peak-0.08 wash.
+                    // The wash is pattern-
+                    // bearing now (above) and
+                    // the drawn foot gradient
+                    // over the video halved,
+                    // so video pattern (upper
+                    // band) and picture
+                    // pattern (below the foot)
+                    // both refract through.
+                    // Static form untouched.
                     Color.clear
                         .frame(width: width + 96,
                                height: plateFrameHeight)
                         .liquidGlassSurface(
-                            // batchPR: tint 0.35 ->
-                            // 0.12, official clear
-                            // glass reads transparent
-                            // like Apple's, not solid.
-                            .clear.tint(
-                                paint.dynamicGroundColor
-                                    .opacity(0.12)),
+                            .clear,
                             in: Rectangle())
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
+                    Rectangle()
+                        .fill(paint.color.opacity(0.10))
                 }
-                Rectangle()
-                    // batchPL: dynamic tint takes
-                    // footColor with the ground
-                    // (above), not paint.color.
-                    .fill((dynamicCover
-                           ? paint.dynamicGroundColor
-                           : paint.color).opacity(
-                        // batchPR: 0.22 -> 0.08.
-                        dynamicCover ? 0.08 : 0.10))
             }
             .mask {
                 LinearGradient(
@@ -12449,8 +12540,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // batchPR: glass peak
                         // 0.55 -> 0.28 (太实不透);
                         // static 0.25 unchanged.
-                        peakAlpha: dynamicCover ? 0.28 : 0.25,
-                        transitionDrop: transitionDrop),
+                        // batchPX: dynamic peak
+                        // 0.28 -> 1.0 -- masked-
+                        // down glass was the fake
+                        // (above); full-strength
+                        // clear glass over the
+                        // pattern, long gradient
+                        // feathers the edges.
+                        // Static 0.25 unchanged.
+                        peakAlpha: dynamicCover ? 1.0 : 0.25,
+                        transitionDrop: transitionDrop,
+                        longTransition: dynamicCover),
                     startPoint: .top,
                     endPoint: .bottom)
             }
