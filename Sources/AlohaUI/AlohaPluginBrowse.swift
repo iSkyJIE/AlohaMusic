@@ -12672,8 +12672,39 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // sqrt-of-cubic curve in
                 // transitionStops, fitted to
                 // those points. End unchanged.
+                // batchQH (Jack 2027-01-02 00:53
+                // HST: 苹果音乐那个模糊效果应该
+                // 是和iPhone Duo导航栏那个模糊
+                // 效果一样): the Duo rail blur is
+                // backgroundExtensionEffect --
+                // Apple: the view is duplicated
+                // into mirrored copies on any
+                // edge with available safe area,
+                // blur applied on top
+                // (developer.apple.com/
+                // documentation/swiftui/view/
+                // backgroundextensioneffect()).
+                // That API only mirrors into
+                // safe-area edges; the cover
+                // foot sits inside scroll
+                // content, no safe area there,
+                // so it cannot be invoked for
+                // the foot directly (the plate
+                // already carries it for the
+                // rail, alohaBackgroundExtension
+                // above). Same form at the
+                // foot: a mirrored, blurred copy
+                // of the cover under the same
+                // measured transition gradient
+                // and deep-grey ground (batchQG
+                // data kept), replacing the
+                // ultraThinMaterial rectangle,
+                // which brightened and flattened
+                // the pattern instead of letting
+                // it show through.
                 dynamicFootTransition(
-                    paint,
+                    paint, width: width,
+                    heroHeight: heroHeight,
                     plateFrameHeight: plateFrameHeight,
                     start: frameworkDrop
                         + heroHeight * 0.36
@@ -12706,39 +12737,32 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         .allowsHitTesting(false)
     }
 
-    /// batchQF: dynamic foot transition --
-    /// official material masked by a
-    /// LinearGradient (progressive blur,
-    /// peak mid-transition, clear at both
-    /// ends) under the ground colour on
-    /// the same smootherstep alpha curve
-    /// (measured Apple form, above). No
-    /// glassEffect, no shape, no rim.
+    /// batchQF/QG/QH: dynamic foot
+    /// transition -- ground colour on the
+    /// measured alpha curve (batchQG),
+    /// with the Duo rail's own blur form
+    /// over it (batchQH, above): a
+    /// mirrored copy of the cover,
+    /// blurred, masked by the same
+    /// transition gradient, clear at the
+    /// transition end so the ground below
+    /// is pure. No glassEffect, no shape,
+    /// no rim, no material brightening.
+    /// The mirror axis is the video foot
+    /// (end - 0.18 hero); the copy hangs
+    /// below it like the rail copy hangs
+    /// beside the plate. Still image, no
+    /// second video decode; blur 24 and
+    /// the ground mix keep it pattern,
+    /// not a recognisable reflection.
     @ViewBuilder
     private func dynamicFootTransition(
         _ paint: AlohaYingxiaPaint,
+        width: CGFloat, heroHeight: CGFloat,
         plateFrameHeight: CGFloat,
         start: CGFloat, end: CGFloat) -> some View {
+        let footY = end - heroHeight * 0.18
         ZStack(alignment: .top) {
-            Rectangle().fill(.ultraThinMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: Self.transitionStops(
-                            plate: plateFrameHeight,
-                            start: start, end: end,
-                            // batchQG: material
-                            // peak 0.55 -> 0.45 --
-                            // Apple pattern stays
-                            // readable through the
-                            // transition (patch
-                            // spread +-7 at title),
-                            // ours was washed
-                            // brighter and flatter.
-                            peakAlpha: 0.45,
-                            fallsToClear: true),
-                        startPoint: .top,
-                        endPoint: .bottom)
-                }
             paint.dynamicGroundColor
                 .mask {
                     LinearGradient(
@@ -12747,6 +12771,30 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             start: start, end: end,
                             peakAlpha: 1,
                             fallsToClear: false),
+                        startPoint: .top,
+                        endPoint: .bottom)
+                }
+            Image(decorative: paint.image, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .frame(width: width,
+                       height: heroHeight)
+                .clipped()
+                .blur(radius: 24, opaque: true)
+                .saturation(0.7)
+                .scaleEffect(x: 1, y: -1,
+                             anchor: .bottom)
+                .offset(y: footY - heroHeight)
+                .frame(width: width,
+                       height: plateFrameHeight,
+                       alignment: .top)
+                .mask {
+                    LinearGradient(
+                        stops: Self.transitionStops(
+                            plate: plateFrameHeight,
+                            start: start, end: end,
+                            peakAlpha: 0.5,
+                            fallsToClear: true),
                         startPoint: .top,
                         endPoint: .bottom)
                 }
