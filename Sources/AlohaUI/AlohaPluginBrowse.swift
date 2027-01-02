@@ -11307,8 +11307,42 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // (batchOH lifted a hero-
                         // tall video and left the
                         // dissolve zone empty).
+                        // batchPF (Jack 2027-01-01
+                        // 18:17 HST: 动态视频为什么
+                        // 会缩了那么多进顶部被切
+                        // 了): the video box was
+                        // hero + lift + drop +
+                        // transition tall and then
+                        // offset up by the lift
+                        // inside the hero + drop +
+                        // transition clip frame --
+                        // the still's sampling-
+                        // window lift. The player
+                        // layer is top-pinned
+                        // aspect-fill (AlohaMotion
+                        // Cover layoutSubviews y: 0),
+                        // so the taller box scaled
+                        // the wide video up by
+                        // height and the lift then
+                        // cut its top lift-points
+                        // off at the window top
+                        // (portrait 66pt, 14.5% of
+                        // the box), the scene
+                        // shrunk into the top band
+                        // above the title. Video
+                        // box now equals the clip
+                        // frame and is not lifted:
+                        // portrait 699x388 against
+                        // the 16:9 wide cut's
+                        // 699x393 -- whole scene,
+                        // no top cut; landscape
+                        // 908x444, foot dissolves
+                        // as before. Still keeps
+                        // its lift (static form
+                        // 基本可以); title/play
+                        // landings unchanged.
                         yingxiaBackgroundHeight: heroHeight
-                            + coverLift + frameworkDrop
+                            + frameworkDrop
                             + transitionDrop,
                         // batchOK: frame below is
                         // hero + drop tall at the
@@ -11353,7 +11387,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // this fixed hero frame; the
                     // outer 0.72 dissolve mask
                     // below stays plate-registered.
-                    .offset(y: -coverLift)
+                    // batchPF: no lift offset
+                    // (above); coverLift is 0
+                    // on every other form, so
+                    // only the wide artist
+                    // video changes.
+                    .offset(y: 0)
                     }
                     .frame(width: width,
                            height: heroHeight + frameworkDrop
@@ -11482,7 +11521,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         heroHeight: heroHeight,
                         frameworkDrop: frameworkDrop,
                         pullScale: pullScale,
-                        transitionDrop: transitionDrop)
+                        transitionDrop: transitionDrop,
+                        dynamicCover: motionReady)
+                        .animation(.easeInOut(duration: 0.35),
+                                   value: motionReady)
                 }
                 // Solid reconnect (batchKP), inside
                 // the same plate frame: sampled
@@ -11845,7 +11887,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         width: CGFloat, heroHeight: CGFloat,
         frameworkDrop: CGFloat,
         pullScale: CGFloat,
-        transitionDrop: CGFloat = 0) -> some View {
+        transitionDrop: CGFloat = 0,
+        dynamicCover: Bool = false) -> some View {
         let plateFrameHeight = frameworkDrop
             + heroHeight * 1.75 // batchOU
         ZStack(alignment: .top) {
@@ -11899,20 +11942,73 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // peak -> play button in one
             // gradient; title/play/white
             // circle landings untouched.
+            // batchPE (Jack 2027-01-01 17:38
+            // HST: 动态的是一团黑模糊, Jay
+            // Chou dynamic portrait): this
+            // wash is the STATIC still even
+            // when the dynamic cover plays
+            // above it. Static landscape is
+            // 基本可以 (Jack same message)
+            // and stays byte-for-byte the
+            // PB form; on dynamic pages the
+            // still's dark centre (the
+            // artist against a pale ground)
+            // does not match the video's
+            // brown scene or the sampled
+            // brown ground, so at peak 0.5
+            // / blur 56 it survived as a
+            // dark ellipse blob across the
+            // title, pale-brown both sides.
+            // Dynamic pages only, whole
+            // group together: wash peak
+            // 0.5 -> 0.16, blur 56 -> 96,
+            // saturation 0.8 -> 0.55 and a
+            // 1.8 horizontal stretch so the
+            // centre content extends to
+            // both edges (batchOL's edge
+            // extension) -- horizontal
+            // layout washed out whole-
+            // width, no blob, no ellipse
+            // boundary; sampled-colour
+            // tint 0.10 -> 0.22 ties what
+            // remains to the ground, frost
+            // material and frostStops'
+            // one gradient to the play
+            // button unchanged, title
+            // readable on the uniform
+            // ground. No second video
+            // decode. The flip to dynamic
+            // values rides motionReady's
+            // 0.35 crossfade above.
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: width,
                        height: plateFrameHeight)
                 .clipped()
-                .blur(radius: 56)
-                .saturation(0.8)
+                .scaleEffect(x: dynamicCover ? 1.8 : 1,
+                             y: 1)
+                .blur(radius: dynamicCover ? 96 : 56)
+                .saturation(dynamicCover ? 0.55 : 0.8)
                 .mask {
                     LinearGradient(
                         stops: Self.frostStops(
                             heroHeight: heroHeight,
                             frameworkDrop: frameworkDrop,
-                            peakAlpha: 0.5,
+                            // batchPF (Jack
+                            // 2027-01-01 18:17
+                            // HST: 模糊可以再透
+                            // 一点点): whole
+                            // group a little
+                            // more transparent,
+                            // form unchanged --
+                            // wash peak static
+                            // 0.5 -> 0.42, dynamic
+                            // 0.16 -> 0.13, frost
+                            // material 0.3 ->
+                            // 0.25 below.
+                            peakAlpha: dynamicCover
+                                ? 0.13 : 0.42,
                             transitionDrop: transitionDrop),
                         startPoint: .top,
                         endPoint: .bottom)
@@ -11920,14 +12016,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
                 Rectangle()
-                    .fill(paint.color.opacity(0.10))
+                    .fill(paint.color.opacity(
+                        dynamicCover ? 0.22 : 0.10))
             }
             .mask {
                 LinearGradient(
                     stops: Self.frostStops(
                         heroHeight: heroHeight,
                         frameworkDrop: frameworkDrop,
-                        peakAlpha: 0.3,
+                        peakAlpha: 0.25,
                         transitionDrop: transitionDrop),
                     startPoint: .top,
                     endPoint: .bottom)
