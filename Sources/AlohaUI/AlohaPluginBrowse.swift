@@ -11442,11 +11442,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                       LinearGradient(
                           stops: Self.dissolveStops(
                               from: (frameworkDrop
-                                     + heroHeight * 0.72
+                                     + heroHeight
+                                     * (coverLift > 0
+                                        ? 0.62 : 0.72)
                                      + transitionDrop)
                                   / max(heroHeight
                                         + frameworkDrop
                                         + transitionDrop, 1),
+                              smoother: coverLift > 0,
                               to: 1),
                           startPoint: .top, endPoint: .bottom)
                   }
@@ -11554,18 +11557,30 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// batchLS: alpha dissolve stops --
     /// opaque through `from`, smoothstep to
     /// clear at `to`, clear below.
+    /// batchPC: quintic smootherstep, zero
+    /// first/second derivative at both ends.
+    private static func smootherstep(
+        _ t: CGFloat) -> CGFloat {
+        t * t * t * (t * (t * 6 - 15) + 10)
+    }
+
     private static func dissolveStops(
-        from: CGFloat, to: CGFloat) -> [Gradient.Stop] {
+        from: CGFloat,
+        smoother: Bool = false,
+        to: CGFloat) -> [Gradient.Stop] {
         var stops: [Gradient.Stop] = [
             .init(color: .black, location: 0)]
         if from > 0 {
             stops.append(.init(color: .black, location: from))
         }
-        for step in 1...8 {
-            let t = CGFloat(step) / 8
+        let steps = smoother ? 24 : 8
+        for step in 1...steps {
+            let t = CGFloat(step) / CGFloat(steps)
             stops.append(.init(
                 color: .black.opacity(
-                    1 - (3 * t * t - 2 * t * t * t)),
+                    1 - (smoother
+                         ? smootherstep(t)
+                         : 3 * t * t - 2 * t * t * t)),
                 location: from + (to - from) * t))
         }
         if to < 1 {
@@ -11648,8 +11663,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // over.
         let plate = frameworkDrop + heroHeight * 1.75 // batchOU: OT area extension reverted
         // batchOR: whole transition +26pt.
+        // batchPC (Jack 2027-01-01 16:03 HST:
+        // 红框的部分为什么会有一横模糊):
+        // cover dissolve and frost rise both
+        // started at drop + 0.72 hero +
+        // transitionDrop, one straight onset
+        // line across the shoulders. Frost
+        // now rises from 0.48 hero on a
+        // quintic smootherstep (zero first
+        // and second derivative at both
+        // ends, 24 stops so no piecewise
+        // kink), cover dissolve from 0.62
+        // (below) -- staggered, no shared
+        // start, no horizontal line; peak
+        // at the foot and PB's fall to the
+        // play button unchanged.
         let riseStart = (frameworkDrop
-                         + heroHeight * 0.72
+                         + heroHeight * 0.48
                          + transitionDrop) / plate
         let peak = (frameworkDrop + heroHeight
                     + transitionDrop) / plate
@@ -11712,21 +11742,19 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             .init(color: .black.opacity(0), location: 0),
             .init(color: .black.opacity(0),
                   location: riseStart)]
-        for step in 1...8 {
-            let t = CGFloat(step) / 8
+        for step in 1...24 {
+            let t = CGFloat(step) / 24
             stops.append(.init(
                 color: .black.opacity(
-                    peakAlpha
-                        * (3 * t * t - 2 * t * t * t)),
+                    peakAlpha * Self.smootherstep(t)),
                 location: riseStart + (peak - riseStart) * t))
         }
-        for step in 1...8 {
-            let t = CGFloat(step) / 8
+        for step in 1...24 {
+            let t = CGFloat(step) / 24
             stops.append(.init(
                 color: .black.opacity(
                     peakAlpha
-                        * (1 - (3 * t * t
-                                - 2 * t * t * t))),
+                        * (1 - Self.smootherstep(t))),
                 location: peak
                     + (fallEnd - peak) * t))
         }
@@ -12093,11 +12121,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 LinearGradient(
                     stops: Self.dissolveStops(
                         from: (topExtension
-                               + heroHeight * 0.72
+                               + heroHeight
+                               * (contentLift > 0
+                                  ? 0.62 : 0.72)
                                + dissolveDrop)
                             / max(heroHeight
                                   + topExtension
                                   + dissolveDrop, 1),
+                        smoother: contentLift > 0,
                         to: 1),
                     startPoint: .top, endPoint: .bottom)
             }
