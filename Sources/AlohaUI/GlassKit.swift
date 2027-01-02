@@ -42,7 +42,9 @@ struct GlassStyle {
     var tint: Color?
     var isInteractive = false
     var isVisible = true
+    var isClear = false
     static let regular = GlassStyle()
+    static let clear = GlassStyle(isClear: true)
     static let identity = GlassStyle(isVisible: false)
     func tint(_ color: Color) -> GlassStyle { var style = self; style.tint = color; return style }
     func interactive() -> GlassStyle { var style = self; style.isInteractive = true; return style }
@@ -58,7 +60,7 @@ struct GlassStyle {
     @available(iOS 26, *)
     var glass: Glass {
         guard isVisible else { return .identity }
-        var glass = Glass.regular
+        var glass = isClear ? Glass.clear : Glass.regular
         if let tint { glass = glass.tint(tint) }
         return isInteractive ? glass.interactive() : glass
     }
@@ -212,6 +214,23 @@ extension View {
     /// glass, the bare symbol with a soft shadow.
     func glassSurface(_ style: GlassStyle = .regular, in shape: some Shape) -> some View {
         modifier(GlassSurfaceModifier(style: style, shape: shape))
+    }
+
+    /// Official Liquid Glass (Apple: View.glassEffect(_:in:),
+    /// iOS 26; Glass.clear over media, Glass.regular otherwise)
+    /// for a content surface, not a control: ignores the classic
+    /// player-controls setting. Below iOS 26 the same
+    /// ultraThinMaterial fallback glassSurface uses.
+    @ViewBuilder func liquidGlassSurface(_ style: GlassStyle = .clear, in shape: some Shape) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            glassEffect(style.glass, in: shape)
+        } else {
+            background { shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } } }
+        }
+        #else
+        background { shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } } }
+        #endif
     }
 }
 

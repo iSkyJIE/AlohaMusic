@@ -124,6 +124,16 @@ private struct AlohaMainNavigation: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+    /// When the scene last became active (batchPN):
+    /// the tab bar can re-assert the showing tab
+    /// through `selectionBinding` as the scene
+    /// returns, and that system re-assertion is not
+    /// the listener re-tapping the tab — treating
+    /// it as one popped the stack to its root, so
+    /// switching app and back lost the page
+    /// (Jack 2027-01-01).
+    @State private var lastActivatedAt = Date.distantPast
     /// Yingxia `openingSection` (App/Store.swift:224-226): the
     /// launch page, unless it is not offered now — then home
     /// （音乐）. Only `launchChoices` (App/RootView.swift:14-15)
@@ -335,6 +345,15 @@ private struct AlohaMainNavigation: View {
                 // clearing the folded mark under the page
                 // still showing.
                 if tab == visible {
+                    // Only a real re-tap pops to root:
+                    // a same-tab set while the scene is
+                    // not active, or in the first moment
+                    // after it returns, is the system
+                    // re-asserting the showing tab
+                    // (batchPN, see `lastActivatedAt`).
+                    guard scenePhase == .active,
+                          Date().timeIntervalSince(lastActivatedAt) > 1.5
+                    else { return }
                     paths[visible] = NavigationPath()
                     if visible == .more {
                         selection = .more
@@ -407,6 +426,9 @@ private struct AlohaMainNavigation: View {
         // accessory's phone-form gate below.
         .onChange(of: festivals.tab) { _, tab in
             if tab == nil && selection == .festival { selection = .home }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { lastActivatedAt = Date() }
         }
         .modifier(AlohaTabBarTint(settingsStore: viewModel.settingsStore))
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar && !showsChromeBar))

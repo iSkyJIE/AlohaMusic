@@ -494,6 +494,75 @@ enum AlohaMotionCoverMatcher {
             of: #"\s+-\s+Topic$"#, with: "",
             options: [.regularExpression, .caseInsensitive])
     }
+    /// Name variants for the Apple artist
+    /// search (batchPO, Jack 2027-01-01
+    /// 19:25 HST: G.E.M.邓紫棋 never matched
+    /// Apple's 邓紫棋, so no dynamic cover).
+    /// Sources credit mixed Chinese/English
+    /// names, English prefixes/suffixes and
+    /// Traditional script; Apple credits one
+    /// form. Try, in order: the credited name,
+    /// its CJK part alone, its Latin part
+    /// alone, and Simplified/Traditional
+    /// script forms of each (Apple's
+    /// Traditional-Simplified transform,
+    /// forward and reverse). Exact-name and
+    /// song-overlap guards in the caller keep
+    /// a variant from pulling a namesake.
+    static func artistNameVariants(_ a: String) -> [String] {
+        let base = cleanedArtist(a)
+            .trimmingCharacters(in: .whitespaces)
+        guard !base.isEmpty else { return [] }
+        func isCJK(_ c: Character) -> Bool {
+            c.unicodeScalars.contains {
+                (0x3400...0x9FFF).contains($0.value)
+                    || (0x3040...0x30FF).contains($0.value)
+                    || (0xAC00...0xD7AF).contains($0.value)
+            }
+        }
+        func runs(cjk: Bool) -> String {
+            var out = ""; var inRun = false
+            for c in base {
+                if isCJK(c) == cjk, c.isLetter || c.isNumber || c == "." {
+                    if !inRun, !out.isEmpty { out += " " }
+                    out.append(c); inRun = true
+                } else { inRun = false }
+            }
+            return out.trimmingCharacters(
+                in: CharacterSet(charactersIn: " ."))
+        }
+        var seeds = [base]
+        let cjk = runs(cjk: true)
+        if !cjk.isEmpty { seeds.append(cjk) }
+        let latin = runs(cjk: false)
+        if !latin.isEmpty { seeds.append(latin) }
+        // Bracketed alias dropped: 邓紫棋 (G.E.M.)
+        let unbracketed = base.replacingOccurrences(
+            of: #"\s*[\(\[【][^\)\]】]*[\)\]】]\s*"#,
+            with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if !unbracketed.isEmpty { seeds.append(unbracketed) }
+        var out: [String] = []; var seen = Set<String>()
+        for seed in seeds {
+            let forms = [seed,
+                         AlohaPluginStreamProvider.simplified(seed),
+                         seed.applyingTransform(
+                            StringTransform("Traditional-Simplified"),
+                            reverse: true) ?? seed]
+            for form in forms {
+                // Dedup by exact form, not
+                // normalized: Simplified and
+                // Traditional forms normalize
+                // alike but search differently.
+                let key = form.lowercased()
+                if !normalized(form).isEmpty,
+                   seen.insert(key).inserted {
+                    out.append(form)
+                }
+            }
+        }
+        return Array(out.prefix(6))
+    }
     private static func plainAlbum(_ t: String) -> String {
         t.replacingOccurrences(of: #"\s+-\s+(single|ep)$"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
@@ -692,6 +761,13 @@ final class AlohaMotionCoverStore {
         // longer fall back to a song's album
         // motion cover, so album videos cached
         // under artist keys must not serve again.
+        // collection6 (batchPO, Jack 2027-01-01
+        // 19:25 HST: G.E.M.邓紫棋): artist name
+        // variants now adapt to Apple's form,
+        // so misses negative-cached under the
+        // exact-name key must not keep blocking
+        // the variant match. Artist keys bump
+        // once, positives refetch.
         // collection5 (batchPJ, Jack 2027-01-01
         // 18:33 HST: 周杰伦动态封面不对): artist
         // positives cached forever served the
@@ -700,7 +776,7 @@ final class AlohaMotionCoverStore {
         // bump once to refetch, then revalidate
         // daily (below).
         let base = query.kind == .artist
-            ? (query.track != nil ? "collection5t|" : "collection5|")
+            ? (query.track != nil ? "collection6t|" : "collection6|")
             : (query.track != nil ? "collection4t|" : "collection4|")
         // batchOB (restoring batchNY): the artist
         // wide cut caches apart from the square
@@ -841,13 +917,42 @@ final class AlohaMotionCoverStore {
                 // 91vrvd/Coda MotionCoverMatcher.findArtist:
                 // searchArtists, exact name first, open <=2,
                 // squareVideo ?? wideVideo.
-                let term = AlohaMotionCoverMatcher.cleanedArtist(query.title)
+                // Name variants (batchPO): try the
+                // credited name, then its CJK /
+                // Latin part and script forms --
+                // G.E.M.邓紫棋 adapts to Apple's
+                // 邓紫棋. Exact name per variant
+                // plus the song-overlap guard
+                // below keep namesakes out; no
+                // variant matches, still cover.
+                let variants = AlohaMotionCoverMatcher
+                    .artistNameVariants(query.title)
+                let knownSongs = ([query.track].compactMap { $0 }
+                    + query.fallbackTracks).map {
+                    AlohaMotionCoverMatcher.normalized(
+                        AlohaMotionCoverMatcher.cleanedTitle($0.title))
+                }.filter { !$0.isEmpty }
+                var matched = false; var opened = 0
+                for (variantIndex, term) in variants.enumerated() {
                 guard let hits = AppleMusicPage.searchArtists(
                     try await page("search", query: [URLQueryItem(name: "term", value: term)]))
-                else { return nil }
+                else { continue }
                 let wanted = AlohaMotionCoverMatcher.normalized(term)
-                var matched = false; var opened = 0
-                for hit in hits where AlohaMotionCoverMatcher.normalized(hit.name) == wanted && opened < 2 {
+                // A Latin-only part split out of a
+                // mixed name (G.E.M.) is weak
+                // evidence alone: without songs
+                // to verify against, only the
+                // credited name or a CJK part may
+                // match. With songs, the overlap
+                // guard below decides.
+                let latinOnly = !term.unicodeScalars.contains {
+                    (0x3400...0x9FFF).contains($0.value)
+                        || (0x3040...0x30FF).contains($0.value)
+                        || (0xAC00...0xD7AF).contains($0.value)
+                }
+                if variantIndex > 0, latinOnly,
+                   knownSongs.isEmpty { continue }
+                for hit in hits where AlohaMotionCoverMatcher.normalized(hit.name) == wanted && opened < 4 {
                     opened += 1
                     guard let artist = AppleMusicPage.artist(try await page("artist/\(hit.id)")),
                           AlohaMotionCoverMatcher.normalized(artist.name) == wanted else { continue }
@@ -859,11 +964,7 @@ final class AlohaMotionCoverStore {
                     // no overlap, no video -- stay
                     // on the still cover rather
                     // than show a namesake's.
-                    let known = ([query.track].compactMap { $0 }
-                        + query.fallbackTracks).map {
-                        AlohaMotionCoverMatcher.normalized(
-                            AlohaMotionCoverMatcher.cleanedTitle($0.title))
-                    }.filter { !$0.isEmpty }
+                    let known = knownSongs
                     if !known.isEmpty, !artist.songTitles.isEmpty {
                         let listed = Set(artist.songTitles.map {
                             AlohaMotionCoverMatcher.normalized(
@@ -902,6 +1003,7 @@ final class AlohaMotionCoverStore {
                                          source: playlist.absoluteString)
                     save()
                     return dest
+                }
                 }
                 // No exact Apple artist motion
                 // artwork: stay on the artist's

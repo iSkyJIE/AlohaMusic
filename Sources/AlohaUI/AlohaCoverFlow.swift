@@ -5207,6 +5207,16 @@ private final class AlohaSceneScrollGuard: NSObject {
         var recorded: CGPoint
         var atTop: Bool
         var atLeading: Bool
+        /// Place in the snapshot walk (batchPN): the
+        /// host / SwiftUI can rebuild the hierarchy
+        /// while away (Jack 2027-01-01: switching app
+        /// and back lost the page place), so the saved
+        /// scroll view itself is gone on return and
+        /// the weak reference with it. The walk order
+        /// is deterministic for the same hierarchy, so
+        /// a recreated scroll view is adopted by index
+        /// and given the saved offset.
+        var index: Int
     }
 
     private final class WeakController {
@@ -5219,6 +5229,12 @@ private final class AlohaSceneScrollGuard: NSObject {
     private var observers: [NSObjectProtocol] = []
     private var link: CADisplayLink?
     private var settleUntil: CFTimeInterval = 0
+    /// Hard stop for the settle window (batchPN): a
+    /// page whose content reloads after the return
+    /// only grows tall enough to reach the saved
+    /// offset seconds later, so protection runs
+    /// until every entry lands, at most this long.
+    private var hardUntil: CFTimeInterval = 0
 
     /// Snapshot-layout drift is inset-sized. Anything
     /// that moved further than this while away moved on
@@ -5256,7 +5272,7 @@ private final class AlohaSceneScrollGuard: NSObject {
 
     private func snapshot() {
         stopSettling()
-        saved = collectScrollViews().map { scroll in
+        saved = collectScrollViews().enumerated().map { index, scroll in
             let insets = scroll.adjustedContentInset
             return Saved(
                 scroll: scroll,
@@ -5264,27 +5280,37 @@ private final class AlohaSceneScrollGuard: NSObject {
                     x: scroll.contentOffset.x + insets.left,
                     y: scroll.contentOffset.y),
                 atTop: abs(scroll.contentOffset.y + insets.top) < 0.5,
-                atLeading: abs(scroll.contentOffset.x + insets.left) < 0.5)
+                atLeading: abs(scroll.contentOffset.x + insets.left) < 0.5,
+                index: index)
         }
     }
 
     private func restore() {
         guard !saved.isEmpty else { return }
-        apply()
+        _ = apply()
         // A scene can lay out more than once after
         // activation; keep protecting the saved
         // positions until those changes settle (Coda
-        // :580-600, 0.3s).
+        // :580-600, 0.3s), and longer while an entry
+        // has not landed yet (batchPN: content still
+        // reloading, or the hierarchy still being
+        // rebuilt), up to the hard stop.
         settleUntil = CACurrentMediaTime() + 0.35
+        hardUntil = CACurrentMediaTime() + 3
         guard link == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(tick))
+        // Re-asserting an offset needs no frame rate;
+        // the window can run 3s (batchPN).
+        link.preferredFramesPerSecond = 10
         link.add(to: .main, forMode: .common)
         self.link = link
     }
 
     @objc private func tick() {
-        apply()
-        if CACurrentMediaTime() >= settleUntil || saved.isEmpty {
+        let landed = apply()
+        let now = CACurrentMediaTime()
+        if saved.isEmpty || now >= hardUntil
+            || (landed && now >= settleUntil) {
             stopSettling()
             saved = []
         }
@@ -5295,23 +5321,46 @@ private final class AlohaSceneScrollGuard: NSObject {
         link = nil
     }
 
-    private func apply() {
+    /// Puts every saved offset back; true once each
+    /// entry has landed (or been dropped), false
+    /// while one still waits for its content or its
+    /// recreated scroll view.
+    private func apply() -> Bool {
+        // Recreated hierarchy (batchPN): entries whose
+        // scroll view died while away adopt the scroll
+        // view now standing at their walk index, as
+        // long as no live entry already owns it.
+        let current = saved.contains { $0.scroll == nil }
+            ? collectScrollViews() : []
+        let owned = Set(saved.compactMap {
+            $0.scroll.map(ObjectIdentifier.init)
+        })
+        var landed = true
         saved = saved.filter { entry in
+            var entry = entry
+            if entry.scroll == nil, current.indices.contains(entry.index) {
+                let candidate = current[entry.index]
+                if !owned.contains(ObjectIdentifier(candidate)) {
+                    entry.scroll = candidate
+                }
+            }
             guard let scroll = entry.scroll, scroll.window != nil else {
-                // Not in a window (a tab not showing):
-                // keep it for the settle window in case
-                // it lands, drop it with the rest after.
-                return entry.scroll != nil
+                // Not in a window (a tab not showing) or
+                // not recreated yet: keep it for the
+                // settle window, drop it at the hard stop.
+                landed = false
+                return true
             }
             // The user's own scroll wins at once.
             guard !scroll.isTracking, !scroll.isDragging,
                   !scroll.isDecelerating else { return false }
             let insets = scroll.adjustedContentInset
-            var target = CGPoint(
+            let desired = CGPoint(
                 x: entry.atLeading
                     ? -insets.left
                     : max(entry.recorded.x, 0) - insets.left,
                 y: entry.atTop ? -insets.top : entry.recorded.y)
+            var target = desired
             let minX = -insets.left
             let maxX = max(minX, scroll.contentSize.width
                 + insets.right - scroll.bounds.width)
@@ -5320,17 +5369,34 @@ private final class AlohaSceneScrollGuard: NSObject {
                 + insets.bottom - scroll.bounds.height)
             target.x = min(max(target.x, minX), maxX)
             target.y = min(max(target.y, minY), maxY)
-            // Moved far while away: on purpose, leave it.
-            guard abs(scroll.contentOffset.x - target.x) <= Self.driftLimit,
+            // Moved far while away: on purpose (lyrics
+            // following playback), leave it — unless it
+            // sits exactly at the top/leading edge it
+            // was not saved at, which is a reset, not a
+            // move (batchPN: a rebuilt page starts at
+            // the top, however deep it was saved).
+            let resetX = !entry.atLeading
+                && abs(scroll.contentOffset.x - minX) < 0.5
+            let resetY = !entry.atTop
+                && abs(scroll.contentOffset.y - minY) < 0.5
+            guard abs(scroll.contentOffset.x - target.x) <= Self.driftLimit
+                    || resetX,
                   abs(scroll.contentOffset.y - target.y) <= Self.driftLimit
+                    || resetY
             else { return false }
             if scroll.contentOffset != target {
                 UIView.performWithoutAnimation {
                     scroll.setContentOffset(target, animated: false)
                 }
             }
+            // Content not tall enough yet (still
+            // reloading): the clamp kept the offset
+            // short of the saved place; stay armed
+            // until it can land or the hard stop.
+            if target != desired { landed = false }
             return true
         }
+        return landed
     }
 
     /// Every scroll view under the registered roots,

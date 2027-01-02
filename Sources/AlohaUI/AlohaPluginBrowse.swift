@@ -10188,6 +10188,82 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
             green: footColumns.reduce(0) { $0 + $1.1 } / n,
             blue: footColumns.reduce(0) { $0 + $1.2 } / n)
     }
+    /// batchPP (Jack 2027-01-01 19:29 HST:
+    /// 封面取色还是不对，是没有计算的乱取色吗):
+    /// footColor was a plain sRGB average of
+    /// the static still's bottom quarter --
+    /// no gamma, no outlier trim (skin, text,
+    /// highlights counted equal), no
+    /// brightness/saturation control, and
+    /// from the still, not the video. Xu's
+    /// pale peach foot became a light ground
+    /// under a dark video; Jay's orange foot
+    /// stayed raw saturated. Apple form: one
+    /// ground in the cover's own hue family,
+    /// darkened so white title/list ride on
+    /// it, one gradient into the foot.
+    /// Computed: trim brightest/darkest foot
+    /// column, blend foot 75% + dominant 25%
+    /// in linear RGB, cap saturation 0.58,
+    /// clamp brightness 0.20-0.36, cap
+    /// luminance 0.25. Static pages keep
+    /// paint.color untouched (Jack: 静态的
+    /// 没有问题); only dynamic wide artist
+    /// ground/plate/solid/gradient/tint use
+    /// this, all the same colour (batchPL).
+    var dynamicGroundColor: Color {
+        func lin(_ c: Double) -> Double {
+            c <= 0.04045 ? c / 12.92
+                : pow((c + 0.055) / 1.055, 2.4)
+        }
+        func srgb(_ c: Double) -> Double {
+            c <= 0.0031308 ? c * 12.92
+                : 1.055 * pow(c, 1 / 2.4) - 0.055
+        }
+        var cols = footColumns
+        if cols.count >= 5 {
+            cols.sort {
+                0.2126 * $0.0 + 0.7152 * $0.1
+                    + 0.0722 * $0.2
+                    < 0.2126 * $1.0 + 0.7152 * $1.1
+                    + 0.0722 * $1.2
+            }
+            cols = Array(cols.dropFirst().dropLast())
+        }
+        guard !cols.isEmpty else { return color }
+        let n = Double(cols.count)
+        let foot = (0..<3).map { i in
+            cols.reduce(0.0) {
+                $0 + lin(i == 0 ? $1.0 : i == 1 ? $1.1 : $1.2)
+            } / n
+        }
+        let main = [lin(red), lin(green), lin(blue)]
+        var rgb = (0..<3).map {
+            srgb(0.75 * foot[$0] + 0.25 * main[$0])
+        }
+        let high = rgb.max() ?? 0
+        let low = rgb.min() ?? 0
+        if high > 0 {
+            var sat = (high - low) / high
+            let val = min(max(high, 0.20), 0.36)
+            if sat > 0.58 {
+                let k = 0.58 / sat
+                rgb = rgb.map { high - (high - $0) * k }
+                sat = 0.58
+            }
+            let k = val / high
+            rgb = rgb.map { $0 * k }
+            _ = sat
+        }
+        let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1]
+            + 0.0722 * rgb[2]
+        if lum > 0.25 {
+            let k = 0.25 / lum
+            rgb = rgb.map { $0 * k }
+        }
+        return Color(red: rgb[0], green: rgb[1],
+                     blue: rgb[2])
+    }
     var footColumnColors: [Color] {
         footColumns.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
     }
@@ -10728,7 +10804,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 (((artistWideCoverLift
                     && liveSafeWidth >= 600
                     && motionReady)
-                    ? paint?.footColor : paint?.color)
+                    ? paint?.dynamicGroundColor : paint?.color)
                     ?? Color(white: 0.06))
                     // batchPG (Jack 2027-01-01 18:21
                     // HST Apple vs ours dynamic
@@ -10763,9 +10839,24 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .offset(y: -searchInsetDelta)
             }
             .ignoresSafeArea(edges: .top)
+                // batchPP: dynamic ground is
+                // computed dark (above), so the
+                // scheme verdict follows it --
+                // a pale still (Xu) no longer
+                // puts black text on the dark
+                // dynamic ground. Static verdict
+                // unchanged.
                 .environment(\.colorScheme,
-                             (paint?.isDark ?? true) ? .dark : .light)
-                .toolbarColorScheme((paint?.isDark ?? true) ? .dark : .light,
+                             ((artistWideCoverLift
+                               && liveSafeWidth >= 600
+                               && motionReady)
+                              || (paint?.isDark ?? true))
+                             ? .dark : .light)
+                .toolbarColorScheme(((artistWideCoverLift
+                                      && liveSafeWidth >= 600
+                                      && motionReady)
+                                     || (paint?.isDark ?? true))
+                                    ? .dark : .light,
                                     for: .navigationBar)
                 .modifier(AlohaYingxiaScrollReporter(
                     scrollY: $scrollY,
@@ -11161,7 +11252,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // scroll position. Static and
                 // every other form unchanged.
                 (((coverLift > 0 && motionReady)
-                    ? paint?.footColor : paint?.color)
+                    ? paint?.dynamicGroundColor : paint?.color)
                     ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
                     .offset(y: frameworkDrop)
@@ -11554,11 +11645,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                           location: 0),
                                     .init(color: .clear,
                                           location: 0.45),
-                                    .init(color: (paint?.footColor
+                                    .init(color: (paint?.dynamicGroundColor
                                               ?? .black)
                                               .opacity(0.35),
                                           location: 0.72),
-                                    .init(color: (paint?.footColor
+                                    .init(color: (paint?.dynamicGroundColor
                                               ?? .black)
                                               .opacity(0.85),
                                           location: 1)],
@@ -11734,7 +11825,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // play button one gradient kept.
                 // Other forms keep plateHeight.
                 (((coverLift > 0 && motionReady)
-                    ? paint?.footColor : paint?.color)
+                    ? paint?.dynamicGroundColor : paint?.color)
                     ?? Color(white: 0.06))
                     // batchPG: same dynamic
                     // ground darkening as the
@@ -11992,7 +12083,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // a single curve, nothing extends
         // below the play button.
         let fallEnd = (frameworkDrop
-                    + heroHeight * 0.95 + 159
+                    + heroHeight * 0.95 + 165
                     + transitionDrop) / plate
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
@@ -12194,13 +12285,42 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         endPoint: .bottom)
                 }
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
+                // batchPQ (Jack 2027-01-01 19:33
+                // HST: 模糊效果是否用错了，不是
+                // 用的苹果官方那种玻璃效果):
+                // dynamic pages use official
+                // Liquid Glass -- Apple
+                // View.glassEffect(_:in:) iOS 26,
+                // Glass.clear over media (GlassKit
+                // liquidGlassSurface; below iOS 26
+                // ultraThinMaterial fallback).
+                // Glass rect runs 96pt wider than
+                // the plate and the plate clips
+                // it, so the glass rim (batchME
+                // seam on a full-width rectangle)
+                // sits outside both edges; top/
+                // bottom rims fall under the
+                // gradient mask. Static pages
+                // keep the ultraThinMaterial form
+                // Jack confirmed 没有问题.
+                if dynamicCover {
+                    Color.clear
+                        .frame(width: width + 96,
+                               height: plateFrameHeight)
+                        .liquidGlassSurface(
+                            .clear.tint(
+                                paint.dynamicGroundColor
+                                    .opacity(0.35)),
+                            in: Rectangle())
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                }
                 Rectangle()
                     // batchPL: dynamic tint takes
                     // footColor with the ground
                     // (above), not paint.color.
                     .fill((dynamicCover
-                           ? paint.footColor
+                           ? paint.dynamicGroundColor
                            : paint.color).opacity(
                         dynamicCover ? 0.22 : 0.10))
             }
@@ -12209,7 +12329,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     stops: Self.frostStops(
                         heroHeight: heroHeight,
                         frameworkDrop: frameworkDrop,
-                        peakAlpha: 0.25,
+                        peakAlpha: dynamicCover ? 0.55 : 0.25,
                         transitionDrop: transitionDrop),
                     startPoint: .top,
                     endPoint: .bottom)
@@ -12218,6 +12338,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         .frame(width: width,
                height: plateFrameHeight,
                alignment: .top)
+        .clipped()
         .scaleEffect(pullScale, anchor: .top)
         .offset(y: -max(0, scrollY) * 0.78)
         .allowsHitTesting(false)
@@ -13405,7 +13526,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 }
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(isSaved ? accent : Color.primary)
-                .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
             }
@@ -13421,7 +13542,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             Button { onLeading() } label: {
                 Image(systemName: leadingIcon)
                     .font(.title2.weight(.semibold))
-                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                    .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .contentShape(Circle())
                     .overlay(alignment: .topTrailing) {
@@ -13484,11 +13605,17 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     // 播放圆钮也不是苹果音乐那个一样):
                     // Apple frame measured play:side =
                     // 110:73 = 1.5, gap ~0.47 side.
-                    // Play 66, sides 44, gap 20.
-                    .font(.system(size: 26, weight: .semibold))
+                    // batchPM (Jack 2027-01-01 19:21 HST:
+                    // 播放按钮还不是苹果音乐那个大小):
+                    // Apple screenshots measured at 3x --
+                    // play circle 216px = 72pt, sides
+                    // 150px = 50pt, gap 69px = 23pt,
+                    // triangle 79x88px = 26x29pt
+                    // (icon 34). Play 72, sides 50, gap 23.
+                    .font(.system(size: 34, weight: .semibold))
                     .offset(x: showsPause ? 0 : 2)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 66, height: 66)
+                    .frame(width: 72, height: 72)
                     // batchOW (Jack 2027-01-01 06:25 HST:
                     // 里面的箭头按钮是半透明的): Apple
                     // frame triangle (82,88,105) on the
@@ -13499,7 +13626,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                         .blendMode(.destinationOut)
                 }
                 .compositingGroup()
-                .frame(width: 66, height: 66)
+                .frame(width: 72, height: 72)
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -13527,7 +13654,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         Button { onShuffle() } label: {
             Image(systemName: "shuffle")
                 .font(.title2.weight(.semibold))
-                .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
         }
@@ -13541,7 +13668,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private func actionRow(
         horizontalPadding: CGFloat = 20
     ) -> some View {
-        HStack(alignment: circularPlayButton ? .center : .bottom, spacing: circularPlayButton ? 20 : 12) {
+        HStack(alignment: circularPlayButton ? .center : .bottom, spacing: circularPlayButton ? 23 : 12) {
             if shuffleFavoriteActions {
                 shuffleButton
                 playButton
@@ -13555,7 +13682,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.title2.weight(.semibold))
-                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                    .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .clipShape(Circle())
                     .contentShape(Circle())
@@ -14810,7 +14937,7 @@ private struct AlohaPluginSongListPage: View {
                 }
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(isSaved ? accent : Color.primary)
-                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                    .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .contentShape(Circle())
             }
@@ -14865,11 +14992,17 @@ private struct AlohaPluginSongListPage: View {
                     // 播放圆钮也不是苹果音乐那个一样):
                     // Apple frame measured play:side =
                     // 110:73 = 1.5, gap ~0.47 side.
-                    // Play 66, sides 44, gap 20.
-                    .font(.system(size: 26, weight: .semibold))
+                    // batchPM (Jack 2027-01-01 19:21 HST:
+                    // 播放按钮还不是苹果音乐那个大小):
+                    // Apple screenshots measured at 3x --
+                    // play circle 216px = 72pt, sides
+                    // 150px = 50pt, gap 69px = 23pt,
+                    // triangle 79x88px = 26x29pt
+                    // (icon 34). Play 72, sides 50, gap 23.
+                    .font(.system(size: 34, weight: .semibold))
                     .offset(x: showsPause ? 0 : 2)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 66, height: 66)
+                    .frame(width: 72, height: 72)
                     // batchOW (Jack 2027-01-01 06:25 HST:
                     // 里面的箭头按钮是半透明的): Apple
                     // frame triangle (82,88,105) on the
@@ -14880,7 +15013,7 @@ private struct AlohaPluginSongListPage: View {
                         .blendMode(.destinationOut)
                 }
                 .compositingGroup()
-                .frame(width: 66, height: 66)
+                .frame(width: 72, height: 72)
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -14917,7 +15050,7 @@ private struct AlohaPluginSongListPage: View {
         } label: {
             Image(systemName: "shuffle")
                 .font(.title2.weight(.semibold))
-                .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
         }
@@ -14931,7 +15064,7 @@ private struct AlohaPluginSongListPage: View {
     private func actionRow(
         horizontalPadding: CGFloat = 20
     ) -> some View {
-        HStack(alignment: circularPlayButton ? .center : .bottom, spacing: circularPlayButton ? 20 : 12) {
+        HStack(alignment: circularPlayButton ? .center : .bottom, spacing: circularPlayButton ? 23 : 12) {
             if album != nil || playlist != nil {
                 shuffleButton
                 playButton
@@ -15048,7 +15181,7 @@ private struct AlohaPluginSongListPage: View {
             } else {
                 Image(systemName: "ellipsis")
                     .font(.title2.weight(.semibold))
-                    .frame(width: circularPlayButton ? 44 : 56, height: circularPlayButton ? 44 : 56)
+                    .frame(width: circularPlayButton ? 50 : 56, height: circularPlayButton ? 50 : 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .clipShape(Circle())
                     .contentShape(Circle())
