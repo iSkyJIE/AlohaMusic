@@ -10174,6 +10174,20 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     // column, not one averaged foot colour.
     let footColumns: [(Double, Double, Double)]
     var color: Color { Color(red: red, green: green, blue: blue) }
+    /// batchPH: foot-edge average -- dynamic
+    /// ground takes the colour the cover
+    /// actually ends in (warm, same family
+    /// as the video foot, Apple form), not
+    /// the dominant saturated bin above,
+    /// which read near-black on 王力宏.
+    var footColor: Color {
+        guard !footColumns.isEmpty else { return color }
+        let n = Double(footColumns.count)
+        return Color(
+            red: footColumns.reduce(0) { $0 + $1.0 } / n,
+            green: footColumns.reduce(0) { $0 + $1.1 } / n,
+            blue: footColumns.reduce(0) { $0 + $1.2 } / n)
+    }
     var footColumnColors: [Color] {
         footColumns.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
     }
@@ -10631,8 +10645,38 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private var widePlaceholderHeight: CGFloat? {
         let width = liveSafeWidth
         guard width >= 600 else { return nil }
+        // batchPI (Jack 2027-01-01 18:31 HST:
+        // 不是整组上移，苹果音乐应该是按
+        // 封面来动态调整的，不是固定死):
+        // PH's fixed 50/40pt lift withdrawn.
+        // The title/play group follows the
+        // cover's own aspect: a wide video is
+        // short at full width, so its foot
+        // dissolve ends higher and the group
+        // rides up with it; a square/tall
+        // cover keeps the full hero foot.
+        // Lift = hero x clamp((aspect-1) x
+        // 0.22, 0, 0.18), landscape scaled
+        // 0.62 (short screen: Apple landscape
+        // title stays ~55%). Aspect is the
+        // motion source's once known, 16:9
+        // assumed for a dynamic page until
+        // then, so the group does not jump
+        // when the video lands. Subtitle/
+        // metadata rows kept (disclosed).
+        // Portrait title: 3:4/1:1 369,
+        // 4:3 345, 16:9 313, 21:9 285.
+        // Landscape: 423 / 406 / 383 / 381.
+        let hero = heroHeight(width: width)
+        let dynamicAspect = motionAspect ?? 16.0 / 9.0
+        let dynamicLift: CGFloat =
+            artistWideCoverLift && motionQuery != nil
+            ? hero * min(max((dynamicAspect - 1) * 0.22, 0), 0.18)
+                * (landscape.isLandscape ? 0.62 : 1)
+            : 0
         return heroHeight(width: width) * 0.95
             + frameworkDrop(width: width)
+            - dynamicLift
     }
 
     func body(content: Content) -> some View {
@@ -10675,7 +10719,33 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // ground continues -- no solid band,
                 // no hard edge, title and list ride
                 // on the cover's own colour.
-                (paint?.color ?? Color(white: 0.06))
+                // batchPH: dynamic ground = foot
+                // average (above), warm same
+                // family; PG's black 0.45
+                // darkening withdrawn (封面取色
+                // 就是乱来的 -- near-black
+                // ground under a warm video).
+                ((artistWideCoverLift
+                    && liveSafeWidth >= 600
+                    && motionReady)
+                    ? paint?.footColor : paint?.color)
+                    ?? Color(white: 0.06)
+                    // batchPG (Jack 2027-01-01 18:21
+                    // HST Apple vs ours dynamic
+                    // screenshots): Apple's dynamic
+                    // page ground is near-black
+                    // under the video foot; ours
+                    // stayed the sampled mid-brown
+                    // over the whole list. Wide
+                    // artist dynamic pages darken
+                    // the sampled ground toward
+                    // black (same hue, Apple form),
+                    // riding motionReady's 0.35
+                    // crossfade; static pages and
+                    // every other form unchanged.
+                    .overlay(Color.black.opacity(0))
+                    .animation(.easeInOut(duration: 0.35),
+                               value: motionReady)
                     .ignoresSafeArea()
                 // Backdrop top-flush always (batchJX):
                 // it extends under the revealed search
@@ -10959,6 +11029,45 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // rise/peak/hold/fall and solid
             // start together, title/play fixed.
             let transitionDrop: CGFloat = coverLift > 0 ? 26 : 0
+            // batchPG (above): Apple's video
+            // fills to the play button (~45%
+            // of portrait height, foot
+            // gradient darkening into the
+            // near-black ground, name at the
+            // video foot); ours ended at
+            // hero + drop + transition
+            // (portrait 388) with title/
+            // subtitle/metadata/play riding
+            // bare sampled ground below.
+            // Wide artist video frame now
+            // runs to the play row's foot
+            // (frostStops' fall end + 10:
+            // portrait 540, landscape 594),
+            // top-pinned aspect-fill kept
+            // (batchPF: no top cut; the
+            // taller box crops sides more,
+            // disclosed), dissolve and dark
+            // foot gradient below run to
+            // that same foot -- one group.
+            // Subtitle/metadata rows kept
+            // (Apple has none; Jack did not
+            // ask to delete), riding the
+            // darkened foot with the title.
+            // Static still, outer, album/
+            // playlist, iPad, default keep
+            // the hero frame.
+            // batchPH: PG's taller box (to the
+            // play foot, 541) re-zoomed the
+            // wide video by height -- head
+            // cut at the window top on
+            // 王力宏. Back to PF's whole-scene
+            // box (hero + drop + transition,
+            // portrait 388, no lift, top
+            // pinned): head complete, sides
+            // uncropped beyond the wide cut.
+            let motionFrameHeight: CGFloat =
+                heroHeight + frameworkDrop
+                    + transitionDrop
             // batchOO (Jack 2027-01-01 01:17 HST
             // #751: 实体底色做太高了): the frost
             // form was right but the solid ground
@@ -11341,9 +11450,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         // its lift (static form
                         // 基本可以); title/play
                         // landings unchanged.
-                        yingxiaBackgroundHeight: heroHeight
-                            + frameworkDrop
-                            + transitionDrop,
+                        yingxiaBackgroundHeight:
+                            motionFrameHeight,
                         // batchOK: frame below is
                         // hero + drop tall at the
                         // window top; content lifts
@@ -11395,9 +11503,43 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .offset(y: 0)
                     }
                     .frame(width: width,
-                           height: heroHeight + frameworkDrop
-                               + transitionDrop)
+                           height: motionFrameHeight)
                     .clipped()
+                    // batchPG: dark foot gradient
+                    // over the extended video,
+                    // clear through the scene,
+                    // deepening from the dissolve
+                    // zone to near-black at the
+                    // play row, joining the
+                    // darkened ground below in
+                    // one curve; shown with the
+                    // video (motionReady), still
+                    // page never sees it.
+                    .overlay {
+                        if coverLift > 0 {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear,
+                                          location: 0),
+                                    .init(color: .clear,
+                                          location: 0.45),
+                                    .init(color: (paint?.footColor
+                                              ?? .black)
+                                              .opacity(0.35),
+                                          location: 0.72),
+                                    .init(color: (paint?.footColor
+                                              ?? .black)
+                                              .opacity(0.85),
+                                          location: 1)],
+                                startPoint: .top,
+                                endPoint: .bottom)
+                                .opacity(motionReady ? 1 : 0)
+                                .animation(
+                                    .easeInOut(duration: 0.35),
+                                    value: motionReady)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     // Foot fade drawn over the video
                     // in the sampled colour, below
                     // (batchKD, Jack 2026-12-27
@@ -11485,9 +11627,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                      * (coverLift > 0
                                         ? 0.62 : 0.72)
                                      + transitionDrop)
-                                  / max(heroHeight
-                                        + frameworkDrop
-                                        + transitionDrop, 1),
+                                  / max(motionFrameHeight, 1),
                               smoother: coverLift > 0,
                               to: 1),
                           startPoint: .top, endPoint: .bottom)
@@ -11562,7 +11702,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // any scroll position, blur to
                 // play button one gradient kept.
                 // Other forms keep plateHeight.
-                (paint?.color ?? Color(white: 0.06))
+                ((coverLift > 0 && motionReady)
+                    ? paint?.footColor : paint?.color)
+                    ?? Color(white: 0.06)
+                    // batchPG: same dynamic
+                    // ground darkening as the
+                    // whole-window ground, so
+                    // scroll-up reconnects into
+                    // the near-black ground, no
+                    // mid-brown band.
+                    .overlay(Color.black.opacity(0))
                     .frame(width: width,
                            height: coverLift > 0
                                ? heroHeight * 1.75

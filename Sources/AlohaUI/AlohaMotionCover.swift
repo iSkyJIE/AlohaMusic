@@ -317,6 +317,9 @@ enum AppleMusicPage {
     struct Artist: Equatable, Sendable {
         let id: String; let name: String
         let squareVideo: URL?; let wideVideo: URL?
+        /// Song titles listed on the artist page,
+        /// for namesake cross-check (batchPJ).
+        var songTitles: [String] = []
     }
     /// 91vrvd/Coda AppleMusicWebCatalog.swift searchArtists/artist:
     /// ArtistDetailHeader, motionArtistSquare1x1 / Fullscreen16x9 / Wide16x9.
@@ -336,10 +339,15 @@ enum AppleMusicPage {
               let header = sections.first(where: { ($0["id"] as? String)?.contains("ArtistDetailHeader") == true })
                 .flatMap({ items($0).first }),
               let id = descriptor(header)?.id, let name = header["title"] as? String else { return nil }
+        let songTitles = sections.flatMap(items).compactMap { item -> String? in
+            guard descriptor(item)?.kind == "song" else { return nil }
+            return item["title"] as? String
+        }
         return Artist(id: id, name: name,
                       squareVideo: video(header["videoArtwork"], "motionArtistSquare1x1"),
                       wideVideo: video(header["wideVideoArtwork"], "motionArtistFullscreen16x9")
-                          ?? video(header["wideVideoArtwork"], "motionArtistWide16x9"))
+                          ?? video(header["wideVideoArtwork"], "motionArtistWide16x9"),
+                      songTitles: songTitles)
     }
 
     /// Playlist page header video fallback, read the same
@@ -567,7 +575,15 @@ enum AlohaMotionCoverMatcher {
 @MainActor
 final class AlohaMotionCoverStore {
     static let shared = AlohaMotionCoverStore()
-    private struct Entry: Codable { var file: String?; var matched: Bool; var checkedAt: Date }
+    private struct Entry: Codable {
+        var file: String?; var matched: Bool; var checkedAt: Date
+        /// Source playlist URL (batchPJ): Apple
+        /// swaps an artist's editorial video with
+        /// a new release, so a cached file must
+        /// revalidate against the current source
+        /// instead of serving forever.
+        var source: String? = nil
+    }
     private let directory: URL
     private var entries: [String: Entry]
     private var inflight: [String: Task<URL?, Never>] = [:]
@@ -676,8 +692,16 @@ final class AlohaMotionCoverStore {
         // longer fall back to a song's album
         // motion cover, so album videos cached
         // under artist keys must not serve again.
-        let base = query.track != nil
-            ? "collection4t|" : "collection4|"
+        // collection5 (batchPJ, Jack 2027-01-01
+        // 18:33 HST: 周杰伦动态封面不对): artist
+        // positives cached forever served the
+        // previous release's editorial video
+        // after Apple swapped it. Artist keys
+        // bump once to refetch, then revalidate
+        // daily (below).
+        let base = query.kind == .artist
+            ? (query.track != nil ? "collection5t|" : "collection5|")
+            : (query.track != nil ? "collection4t|" : "collection4|")
         // batchOB (restoring batchNY): the artist
         // wide cut caches apart from the square
         // cut, so a square file cached on the
@@ -717,9 +741,31 @@ final class AlohaMotionCoverStore {
             return nil
         }
         let key = Self.collectionKey(query, wide: wide)
-        if let f = entries[key]?.file {
+        if let e = entries[key], let f = e.file {
             let u = directory.appendingPathComponent(f)
-            if FileManager.default.fileExists(atPath: u.path) { return u }
+            if FileManager.default.fileExists(atPath: u.path) {
+                // Artist editorial video changes
+                // with releases (batchPJ): serve
+                // the cached file now, revalidate
+                // in the background past a day so
+                // the next visit shows Apple's
+                // current cut, never last
+                // release's forever.
+                if query.kind == .artist,
+                   Date().timeIntervalSince(e.checkedAt) > 86_400,
+                   inflight[key] == nil {
+                    let task = Task<URL?, Never> { [weak self] in
+                        await self?.loadCollection(query, key: key,
+                                                   wide: wide)
+                    }
+                    inflight[key] = task
+                    Task { [weak self] in
+                        _ = await task.value
+                        self?.inflight[key] = nil
+                    }
+                }
+                return u
+            }
         }
         if let e = entries[key], e.file == nil,
            Date().timeIntervalSince(e.checkedAt) < (e.matched ? 7 * 86_400 : 86_400) { return nil }
@@ -795,15 +841,37 @@ final class AlohaMotionCoverStore {
                 // 91vrvd/Coda MotionCoverMatcher.findArtist:
                 // searchArtists, exact name first, open <=2,
                 // squareVideo ?? wideVideo.
+                let term = AlohaMotionCoverMatcher.cleanedArtist(query.title)
                 guard let hits = AppleMusicPage.searchArtists(
-                    try await page("search", query: [URLQueryItem(name: "term", value: query.title)]))
+                    try await page("search", query: [URLQueryItem(name: "term", value: term)]))
                 else { return nil }
-                let wanted = AlohaMotionCoverMatcher.normalized(query.title)
+                let wanted = AlohaMotionCoverMatcher.normalized(term)
                 var matched = false; var opened = 0
                 for hit in hits where AlohaMotionCoverMatcher.normalized(hit.name) == wanted && opened < 2 {
                     opened += 1
                     guard let artist = AppleMusicPage.artist(try await page("artist/\(hit.id)")),
                           AlohaMotionCoverMatcher.normalized(artist.name) == wanted else { continue }
+                    // Namesake guard (batchPJ): exact
+                    // name alone can be another
+                    // artist. When the page carries
+                    // songs and Apple's artist page
+                    // lists songs, one must overlap;
+                    // no overlap, no video -- stay
+                    // on the still cover rather
+                    // than show a namesake's.
+                    let known = ([query.track].compactMap { $0 }
+                        + query.fallbackTracks).map {
+                        AlohaMotionCoverMatcher.normalized(
+                            AlohaMotionCoverMatcher.cleanedTitle($0.title))
+                    }.filter { !$0.isEmpty }
+                    if !known.isEmpty, !artist.songTitles.isEmpty {
+                        let listed = Set(artist.songTitles.map {
+                            AlohaMotionCoverMatcher.normalized(
+                                AlohaMotionCoverMatcher.cleanedTitle($0))
+                        })
+                        guard known.contains(where: listed.contains)
+                        else { continue }
+                    }
                     matched = true
                     // batchOB (restoring batchNY):
                     // wide forms take Apple's wide
@@ -819,10 +887,20 @@ final class AlohaMotionCoverStore {
                         ? "artist-\(artist.id)-wide.mp4"
                         : "artist-\(artist.id).mp4"
                     let dest = directory.appendingPathComponent(name)
-                    if !FileManager.default.fileExists(atPath: dest.path) {
+                    // Re-download when Apple's
+                    // source changed (batchPJ),
+                    // not only when the file is
+                    // missing: the old file at
+                    // this name is last release's
+                    // cut.
+                    if entries[key]?.source != playlist.absoluteString
+                        || !FileManager.default.fileExists(atPath: dest.path) {
                         try await download(playlist, to: dest)
                     }
-                    entries[key] = Entry(file: name, matched: true, checkedAt: Date()); save()
+                    entries[key] = Entry(file: name, matched: true,
+                                         checkedAt: Date(),
+                                         source: playlist.absoluteString)
+                    save()
                     return dest
                 }
                 // No exact Apple artist motion
