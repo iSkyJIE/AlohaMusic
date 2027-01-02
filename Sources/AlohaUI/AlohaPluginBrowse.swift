@@ -10277,20 +10277,43 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
             // family kept, no warm foot colour
             // riding up. One-artist sample,
             // device verdict.
-            let val = min(max(high, 0.05), 0.20)
-            if sat > 0.42 {
-                let k = 0.42 / sat
+            // batchQG (Jack 2027-01-02 00:52
+            // HST, same artist both screens:
+            // Apple ground (31,48,56) deep
+            // blue-grey, ours (51,36,29) warm
+            // brown -- QF's 0.42 cap kept the
+            // warm hue at full strength):
+            // saturation cap 0.42 -> 0.20,
+            // then blend 45% toward a cool
+            // neutral at the same value. Not
+            // a fixed colour: 55% is still
+            // the cover's own sampled hue, so
+            // a blue cover stays blue-grey and
+            // a warm cover lands neutral deep
+            // grey like Apple's, instead of
+            // brown. Value cap 0.20 -> 0.21
+            // (Apple max 56/255 = 0.22).
+            let val = min(max(high, 0.05), 0.21)
+            if sat > 0.20 {
+                let k = 0.20 / sat
                 rgb = rgb.map { high - (high - $0) * k }
-                sat = 0.42
+                sat = 0.20
             }
             let k = val / high
             rgb = rgb.map { $0 * k }
+            let neutral = [0.72, 0.86, 1.0]
+                .map { $0 * val }
+            rgb = (0..<3).map {
+                0.55 * rgb[$0] + 0.45 * neutral[$0]
+            }
             _ = sat
         }
         let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1]
             + 0.0722 * rgb[2]
-        if lum > 0.16 {
-            let k = 0.16 / lum
+        // batchQG: cap 0.16 -> 0.18 (Apple
+        // ground luminance 45/255 = 0.176).
+        if lum > 0.18 {
+            let k = 0.18 / lum
             rgb = rgb.map { $0 * k }
         }
         return Color(red: rgb[0], green: rgb[1],
@@ -12623,11 +12646,37 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // top stay sharp original video.
                 // Framework/face drop shifts the
                 // whole transition as one group.
+                // batchQG (Jack 2027-01-02 00:52
+                // HST: 正确了，但苹果音乐的过
+                // 度和透视感仍然比我们的好;
+                // measured both screenshots,
+                // same artist/scene, median row
+                // colour by screen height --
+                // Apple 25% (117,110,101),
+                // 30% (96,98,93), 38% (57,67,69),
+                // 42% (46,59,65), 45% ground;
+                // ours 25% (186,163,145),
+                // 30% (179,157,142),
+                // 38% (85,73,65), 42% (75,63,55),
+                // solid only at 48%): QF's
+                // quintic smootherstep^0.8 is
+                // near zero for the first third,
+                // so the video stayed bright and
+                // fully patterned until the
+                // title, then fell in one steep
+                // step. Apple alpha is already
+                // ~0.45 at 25% and ~0.6 at 30%.
+                // Start earlier (0.48 -> 0.36
+                // hero, portrait 217 -> 177pt =
+                // 18% of screen) and use the
+                // sqrt-of-cubic curve in
+                // transitionStops, fitted to
+                // those points. End unchanged.
                 dynamicFootTransition(
                     paint,
                     plateFrameHeight: plateFrameHeight,
                     start: frameworkDrop
-                        + heroHeight * 0.48
+                        + heroHeight * 0.36
                         + transitionDrop,
                     end: frameworkDrop + heroHeight
                         + transitionDrop
@@ -12677,7 +12726,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         stops: Self.transitionStops(
                             plate: plateFrameHeight,
                             start: start, end: end,
-                            peakAlpha: 0.55,
+                            // batchQG: material
+                            // peak 0.55 -> 0.45 --
+                            // Apple pattern stays
+                            // readable through the
+                            // transition (patch
+                            // spread +-7 at title),
+                            // ours was washed
+                            // brighter and flatter.
+                            peakAlpha: 0.45,
                             fallsToClear: true),
                         startPoint: .top,
                         endPoint: .bottom)
@@ -12716,13 +12773,27 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   location: startF)]
         for step in 1...24 {
             let t = CGFloat(step) / 24
-            let curve = pow(smootherstep(t), 0.8)
+            // batchQG: sqrt of cubic
+            // smoothstep, fitted to the
+            // measured Apple alpha points
+            // (above): alpha ~0.41 at 25%
+            // of screen, ~0.65 at 30%,
+            // ~0.77 at 33%, ~0.92 at 38%,
+            // ~0.98 at 42%, 1 at the end.
+            // Cubic keeps zero slope at the
+            // start (no onset line, batchPC
+            // lesson); the sqrt lifts the
+            // early third the quintic left
+            // near zero.
+            func curve(_ x: CGFloat) -> CGFloat {
+                let c = min(max(x, 0), 1)
+                return sqrt(3 * c * c - 2 * c * c * c)
+            }
             let alpha: CGFloat = fallsToClear
-                ? peakAlpha * pow(smootherstep(
-                    min(t / 0.65, 1)), 0.8)
+                ? peakAlpha * curve(min(t / 0.65, 1))
                     * (1 - smootherstep(
                         max((t - 0.65) / 0.35, 0)))
-                : peakAlpha * curve
+                : peakAlpha * curve(t)
             stops.append(.init(
                 color: .black.opacity(alpha),
                 location: startF
