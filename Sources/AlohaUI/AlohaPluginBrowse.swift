@@ -11045,8 +11045,20 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // the scroll blur, critical none.
             let coverBlur = (blurProgress * thermal.coverBlurCap)
                 .rounded()
+            // batchPR (Jack 2027-01-01 20:20 HST
+            // video: dynamic cover top exposed
+            // on scroll-up): dynamic wide artist
+            // solid reconnect starts at 0.45
+            // hero instead of 2/3, so the dark
+            // blurred video top band reconnects
+            // into the ground before it can sit
+            // exposed above the brown plate.
+            // Static keeps 2/3 (没有问题).
             let solidProgress = min(1, max(0,
-                (scrollProgress - 2.0 / 3.0) * 3))
+                (artistWideCoverLift && width >= 600
+                    && motionReady)
+                    ? (scrollProgress - 0.45) / 0.55
+                    : (scrollProgress - 2.0 / 3.0) * 3))
             // batchLO (Jack 2026-12-28 03:16 HST:
             // 蒙板为什么是和底板分开的，不是应该
             // 一体的吗): one plate. The backdrop is
@@ -11756,6 +11768,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   }
                   .scaleEffect(pullScale, anchor: .top)
                   .offset(y: -max(0, scrollY) * 0.78)
+                  // batchPR: dynamic video fades
+                  // out as the solid reconnects,
+                  // so its dark top rows never
+                  // remain exposed above the
+                  // ground on scroll-up. Static
+                  // still above keeps opacity 1.
+                  .opacity(coverLift > 0
+                           ? 1 - solidProgress : 1)
                   .allowsHitTesting(false)
                 }
                 // batchLS/LT: material/foot-colour/
@@ -11837,9 +11857,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .frame(width: width,
                            height: coverLift > 0
                                ? heroHeight * 1.75
+                                   + (motionReady ? 800 : 0)
                                : plateHeight)
+                    // batchPR: dynamic solid
+                    // extends 800pt above the
+                    // window top (bottom edge
+                    // unchanged), so no scroll
+                    // position exposes its top
+                    // edge or the video above it.
                     .offset(y: frameworkDrop
-                            - max(0, scrollY) * 0.78)
+                            - max(0, scrollY) * 0.78
+                            - (coverLift > 0 && motionReady
+                               ? 800 : 0))
                     .opacity(solidProgress)
                     .allowsHitTesting(false)
             }
@@ -12278,8 +12307,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             // 0.16 -> 0.13, frost
                             // material 0.3 ->
                             // 0.25 below.
+                            // batchPR: dynamic wash
+                            // 0.13 -> 0.08, glass
+                            // group more transparent
+                            // (Apple透感), static
+                            // 0.42 unchanged.
                             peakAlpha: dynamicCover
-                                ? 0.13 : 0.42,
+                                ? 0.08 : 0.42,
                             transitionDrop: transitionDrop),
                         startPoint: .top,
                         endPoint: .bottom)
@@ -12308,9 +12342,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         .frame(width: width + 96,
                                height: plateFrameHeight)
                         .liquidGlassSurface(
+                            // batchPR: tint 0.35 ->
+                            // 0.12, official clear
+                            // glass reads transparent
+                            // like Apple's, not solid.
                             .clear.tint(
                                 paint.dynamicGroundColor
-                                    .opacity(0.35)),
+                                    .opacity(0.12)),
                             in: Rectangle())
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
@@ -12322,14 +12360,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .fill((dynamicCover
                            ? paint.dynamicGroundColor
                            : paint.color).opacity(
-                        dynamicCover ? 0.22 : 0.10))
+                        // batchPR: 0.22 -> 0.08.
+                        dynamicCover ? 0.08 : 0.10))
             }
             .mask {
                 LinearGradient(
                     stops: Self.frostStops(
                         heroHeight: heroHeight,
                         frameworkDrop: frameworkDrop,
-                        peakAlpha: dynamicCover ? 0.55 : 0.25,
+                        // batchPR: glass peak
+                        // 0.55 -> 0.28 (太实不透);
+                        // static 0.25 unchanged.
+                        peakAlpha: dynamicCover ? 0.28 : 0.25,
                         transitionDrop: transitionDrop),
                     startPoint: .top,
                     endPoint: .bottom)
@@ -12666,9 +12708,12 @@ private struct AlohaDetailCoverPlaceholder: View {
                 ?? (width < 600
                     ? width * placeholderFraction
                     : width * 0.25))
-            .animation(.easeInOut(duration: 0.35),
-                       value: widePlaceholderHeight
-                           ?? placeholderFraction)
+            // batchPR: no height animation --
+            // title group must land in one
+            // step with the backdrop when
+            // the dynamic aspect lands, not
+            // slide through intermediate
+            // positions (title ghost).
             .accessibilityHidden(true)
     }
 }
