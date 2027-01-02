@@ -561,7 +561,10 @@ enum AlohaMotionCoverMatcher {
                 }
             }
         }
-        return Array(out.prefix(6))
+        // batchPT: 6 truncated the Latin part
+        // of some mixed names behind the
+        // script forms; 9 keeps every part.
+        return Array(out.prefix(9))
     }
     private static func plainAlbum(_ t: String) -> String {
         t.replacingOccurrences(of: #"\s+-\s+(single|ep)$"#, with: "", options: [.regularExpression, .caseInsensitive])
@@ -775,8 +778,14 @@ final class AlohaMotionCoverStore {
         // after Apple swapped it. Artist keys
         // bump once to refetch, then revalidate
         // daily (below).
+        // collection7 (batchPT, Jack 2027-01-01
+        // 20:24 HST: 邓紫棋 still no dynamic):
+        // cross-form matching below fixes the
+        // US-storefront G.E.M. miss, and the
+        // miss negative-cached under
+        // collection6 on #769 must not block it.
         let base = query.kind == .artist
-            ? (query.track != nil ? "collection6t|" : "collection6|")
+            ? (query.track != nil ? "collection7t|" : "collection7|")
             : (query.track != nil ? "collection4t|" : "collection4|")
         // batchOB (restoring batchNY): the artist
         // wide cut caches apart from the square
@@ -932,47 +941,94 @@ final class AlohaMotionCoverStore {
                     AlohaMotionCoverMatcher.normalized(
                         AlohaMotionCoverMatcher.cleanedTitle($0.title))
                 }.filter { !$0.isEmpty }
-                var matched = false; var opened = 0
-                for (variantIndex, term) in variants.enumerated() {
-                guard let hits = AppleMusicPage.searchArtists(
-                    try await page("search", query: [URLQueryItem(name: "term", value: term)]))
-                else { continue }
-                let wanted = AlohaMotionCoverMatcher.normalized(term)
-                // A Latin-only part split out of a
-                // mixed name (G.E.M.) is weak
-                // evidence alone: without songs
-                // to verify against, only the
-                // credited name or a CJK part may
-                // match. With songs, the overlap
-                // guard below decides.
-                let latinOnly = !term.unicodeScalars.contains {
-                    (0x3400...0x9FFF).contains($0.value)
-                        || (0x3040...0x30FF).contains($0.value)
-                        || (0xAC00...0xD7AF).contains($0.value)
+                // Cross-form matching (batchPT,
+                // Jack 2027-01-01 20:24 HST:
+                // 邓紫棋 still no dynamic on
+                // #769). The storefront follows
+                // the listener: in the US Apple
+                // credits her "G.E.M.", so
+                // searching 邓紫棋 returns a hit
+                // named G.E.M. -- batchPO only
+                // accepted a hit equal to the
+                // term just searched, so that
+                // hit was rejected; the Latin
+                // variant was then skipped on
+                // song-less host pages, and on
+                // plugin pages the song guard
+                // compared Chinese titles
+                // against Apple's English ones
+                // (光年之外 vs Light Years
+                // Away) and rejected her too.
+                // Now a hit matching ANY credited
+                // form is a candidate, and
+                // Apple mapping one credited
+                // form to another (search
+                // 邓紫棋, hit G.E.M.) is itself
+                // the identity evidence. A
+                // Latin-only self-match
+                // (search G.E.M., hit G.E.M.,
+                // nothing else) stays weak:
+                // it still needs a song overlap.
+                let variantNames = Set(variants.map {
+                    AlohaMotionCoverMatcher.normalized($0)
+                })
+                var candidateOrder: [String] = []
+                var candidateTerms: [String: Set<String>] = [:]
+                for term in variants {
+                    guard let hits = AppleMusicPage.searchArtists(
+                        try await page("search", query: [URLQueryItem(name: "term", value: term)]))
+                    else { continue }
+                    for hit in hits where variantNames.contains(
+                        AlohaMotionCoverMatcher.normalized(hit.name)) {
+                        if candidateTerms[hit.id] == nil {
+                            candidateOrder.append(hit.id)
+                        }
+                        candidateTerms[hit.id, default: []].insert(
+                            AlohaMotionCoverMatcher.normalized(term))
+                    }
                 }
-                if variantIndex > 0, latinOnly,
-                   knownSongs.isEmpty { continue }
-                for hit in hits where AlohaMotionCoverMatcher.normalized(hit.name) == wanted && opened < 4 {
+                var matched = false; var opened = 0
+                for id in candidateOrder where opened < 4 {
                     opened += 1
-                    guard let artist = AppleMusicPage.artist(try await page("artist/\(hit.id)")),
-                          AlohaMotionCoverMatcher.normalized(artist.name) == wanted else { continue }
-                    // Namesake guard (batchPJ): exact
-                    // name alone can be another
-                    // artist. When the page carries
-                    // songs and Apple's artist page
-                    // lists songs, one must overlap;
-                    // no overlap, no video -- stay
-                    // on the still cover rather
-                    // than show a namesake's.
-                    let known = knownSongs
-                    if !known.isEmpty, !artist.songTitles.isEmpty {
+                    guard let artist = AppleMusicPage.artist(try await page("artist/\(id)")),
+                          variantNames.contains(
+                            AlohaMotionCoverMatcher.normalized(artist.name))
+                    else { continue }
+                    let header = AlohaMotionCoverMatcher
+                        .normalized(artist.name)
+                    let terms = candidateTerms[id] ?? []
+                    let mappedAcrossForms = terms.contains {
+                        $0 != header
+                    }
+                    let headerLatinOnly = !artist.name
+                        .unicodeScalars.contains {
+                            (0x3400...0x9FFF).contains($0.value)
+                                || (0x3040...0x30FF).contains($0.value)
+                                || (0xAC00...0xD7AF).contains($0.value)
+                        }
+                    var overlap = false
+                    var songCheckPossible = false
+                    if !knownSongs.isEmpty, !artist.songTitles.isEmpty {
+                        songCheckPossible = true
                         let listed = Set(artist.songTitles.map {
                             AlohaMotionCoverMatcher.normalized(
                                 AlohaMotionCoverMatcher.cleanedTitle($0))
                         })
-                        guard known.contains(where: listed.contains)
-                        else { continue }
+                        overlap = knownSongs.contains(
+                            where: listed.contains)
                     }
+                    // Namesake guard (batchPJ),
+                    // cross-form form: accept on
+                    // a song overlap, on Apple
+                    // mapping one credited form
+                    // to another, or on an exact
+                    // non-Latin header when no
+                    // song check can run. A
+                    // Latin-only self-match with
+                    // no overlap stays rejected.
+                    guard overlap || mappedAcrossForms
+                        || (!songCheckPossible && !headerLatinOnly)
+                    else { continue }
                     matched = true
                     // batchOB (restoring batchNY):
                     // wide forms take Apple's wide
@@ -1003,7 +1059,6 @@ final class AlohaMotionCoverStore {
                                          source: playlist.absoluteString)
                     save()
                     return dest
-                }
                 }
                 // No exact Apple artist motion
                 // artwork: stay on the artist's

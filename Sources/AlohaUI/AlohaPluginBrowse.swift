@@ -10202,11 +10202,21 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     /// ground in the cover's own hue family,
     /// darkened so white title/list ride on
     /// it, one gradient into the foot.
-    /// Computed: trim brightest/darkest foot
-    /// column, blend foot 75% + dominant 25%
-    /// in linear RGB, cap saturation 0.58,
-    /// clamp brightness 0.20-0.36, cap
-    /// luminance 0.25. Static pages keep
+    /// batchPS (Jack 2027-01-01 20:23 HST:
+    /// 明明封面的颜色都是深色的多，为什么
+    /// 背景取色不一样): PP still deviated --
+    /// brightness floor 0.20 lifted dark
+    /// covers ~2.5x into brown, saturation
+    /// cap 0.58 washed hue to grey-brown,
+    /// foot average kept bright columns.
+    /// Computed now: darkest three foot
+    /// columns, blend foot 60% + dominant
+    /// 40% in linear RGB, saturation cap
+    /// 0.75 (hue kept), brightness cap
+    /// 0.24 with NO floor lift (dark stays
+    /// dark; only near-black raised to
+    /// 0.05), luminance cap 0.16 so white
+    /// text rides. Static pages keep
     /// paint.color untouched (Jack: 静态的
     /// 没有问题); only dynamic wide artist
     /// ground/plate/solid/gradient/tint use
@@ -10228,7 +10238,7 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
                     < 0.2126 * $1.0 + 0.7152 * $1.1
                     + 0.0722 * $1.2
             }
-            cols = Array(cols.dropFirst().dropLast())
+            cols = Array(cols.prefix(3))
         }
         guard !cols.isEmpty else { return color }
         let n = Double(cols.count)
@@ -10239,17 +10249,17 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
         }
         let main = [lin(red), lin(green), lin(blue)]
         var rgb = (0..<3).map {
-            srgb(0.75 * foot[$0] + 0.25 * main[$0])
+            srgb(0.60 * foot[$0] + 0.40 * main[$0])
         }
         let high = rgb.max() ?? 0
         let low = rgb.min() ?? 0
         if high > 0 {
             var sat = (high - low) / high
-            let val = min(max(high, 0.20), 0.36)
-            if sat > 0.58 {
-                let k = 0.58 / sat
+            let val = min(max(high, 0.05), 0.24)
+            if sat > 0.75 {
+                let k = 0.75 / sat
                 rgb = rgb.map { high - (high - $0) * k }
-                sat = 0.58
+                sat = 0.75
             }
             let k = val / high
             rgb = rgb.map { $0 * k }
@@ -10257,8 +10267,8 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
         }
         let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1]
             + 0.0722 * rgb[2]
-        if lum > 0.25 {
-            let k = 0.25 / lum
+        if lum > 0.16 {
+            let k = 0.16 / lum
             rgb = rgb.map { $0 * k }
         }
         return Color(red: rgb[0], green: rgb[1],
@@ -10755,6 +10765,62 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             - dynamicLift
     }
 
+    /// batchPU (Build #770: compiler unable to
+    /// type-check expression in reasonable time
+    /// at the solid reconnect): the dynamic/
+    /// static ground colour choice, explicit
+    /// Color return, shared by the whole-window
+    /// ground, plate fill and solid reconnect
+    /// instead of three inline ternary + ??
+    /// expressions inside the backdrop's giant
+    /// ViewBuilder. Same colours, same gates.
+    private func groundColor(dynamic: Bool) -> Color {
+        let chosen: Color? = dynamic
+            ? paint?.dynamicGroundColor : paint?.color
+        return chosen ?? Color(white: 0.06)
+    }
+
+    /// batchPU: solid reconnect layer split out
+    /// of the backdrop ZStack (see groundColor)
+    /// with explicit typed locals; geometry,
+    /// colour, opacity identical to batchPR.
+    @ViewBuilder
+    private func solidReconnect(
+        width: CGFloat, heroHeight: CGFloat,
+        plateHeight: CGFloat,
+        frameworkDrop: CGFloat, coverLift: CGFloat,
+        solidProgress: CGFloat) -> some View {
+        let dynamic: Bool = coverLift > 0 && motionReady
+        let color: Color = groundColor(dynamic: dynamic)
+        let height: CGFloat = coverLift > 0
+            ? heroHeight * 1.75 + (motionReady ? 800 : 0)
+            : plateHeight
+        let offsetY: CGFloat = frameworkDrop
+            - max(0, scrollY) * 0.78
+            - (dynamic ? 800 : 0)
+        color
+            .overlay(Color.black.opacity(0))
+            .frame(width: width, height: height)
+            .offset(y: offsetY)
+            .opacity(solidProgress)
+            .allowsHitTesting(false)
+    }
+
+    /// batchPU: plate fill split out likewise.
+    @ViewBuilder
+    private func plateFill(
+        width: CGFloat, plateHeight: CGFloat,
+        frameworkDrop: CGFloat,
+        coverLift: CGFloat) -> some View {
+        let dynamic: Bool = coverLift > 0 && motionReady
+        let color: Color = groundColor(dynamic: dynamic)
+        color
+            .frame(width: width, height: plateHeight)
+            .offset(y: frameworkDrop)
+            .animation(.easeInOut(duration: 0.35),
+                       value: motionReady)
+    }
+
     func body(content: Content) -> some View {
         if enabled {
             // Yingxia's page structure
@@ -10801,11 +10867,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // darkening withdrawn (封面取色
                 // 就是乱来的 -- near-black
                 // ground under a warm video).
-                (((artistWideCoverLift
+                groundColor(dynamic: artistWideCoverLift
                     && liveSafeWidth >= 600
                     && motionReady)
-                    ? paint?.dynamicGroundColor : paint?.color)
-                    ?? Color(white: 0.06))
                     // batchPG (Jack 2027-01-01 18:21
                     // HST Apple vs ours dynamic
                     // screenshots): Apple's dynamic
@@ -11132,6 +11196,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // rise/peak/hold/fall and solid
             // start together, title/play fixed.
             let transitionDrop: CGFloat = coverLift > 0 ? 26 : 0
+            // batchPU: explicit type, hoisted out
+            // of the video foot gradient stops.
+            let footGradientColor: Color =
+                paint?.dynamicGroundColor ?? .black
             // batchPG (above): Apple's video
             // fills to the play button (~45%
             // of portrait height, foot
@@ -11263,13 +11331,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // gradient, no edge at any
                 // scroll position. Static and
                 // every other form unchanged.
-                (((coverLift > 0 && motionReady)
-                    ? paint?.dynamicGroundColor : paint?.color)
-                    ?? Color(white: 0.06))
-                    .frame(width: width, height: plateHeight)
-                    .offset(y: frameworkDrop)
-                    .animation(.easeInOut(duration: 0.35),
-                               value: motionReady)
+                plateFill(width: width,
+                          plateHeight: plateHeight,
+                          frameworkDrop: frameworkDrop,
+                          coverLift: coverLift)
                 if let paint {
                     // Mirrored blurred wash, one plate
                     // (batchLT, Jack 2026-12-28
@@ -11657,12 +11722,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                           location: 0),
                                     .init(color: .clear,
                                           location: 0.45),
-                                    .init(color: (paint?.dynamicGroundColor
-                                              ?? .black)
+                                    .init(color: footGradientColor
                                               .opacity(0.35),
                                           location: 0.72),
-                                    .init(color: (paint?.dynamicGroundColor
-                                              ?? .black)
+                                    .init(color: footGradientColor
                                               .opacity(0.85),
                                           location: 1)],
                                 startPoint: .top,
@@ -11844,33 +11907,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // any scroll position, blur to
                 // play button one gradient kept.
                 // Other forms keep plateHeight.
-                (((coverLift > 0 && motionReady)
-                    ? paint?.dynamicGroundColor : paint?.color)
-                    ?? Color(white: 0.06))
-                    // batchPG: same dynamic
-                    // ground darkening as the
-                    // whole-window ground, so
-                    // scroll-up reconnects into
-                    // the near-black ground, no
-                    // mid-brown band.
-                    .overlay(Color.black.opacity(0))
-                    .frame(width: width,
-                           height: coverLift > 0
-                               ? heroHeight * 1.75
-                                   + (motionReady ? 800 : 0)
-                               : plateHeight)
-                    // batchPR: dynamic solid
-                    // extends 800pt above the
-                    // window top (bottom edge
-                    // unchanged), so no scroll
-                    // position exposes its top
-                    // edge or the video above it.
-                    .offset(y: frameworkDrop
-                            - max(0, scrollY) * 0.78
-                            - (coverLift > 0 && motionReady
-                               ? 800 : 0))
-                    .opacity(solidProgress)
-                    .allowsHitTesting(false)
+                // batchPG/PR form kept in
+                // solidReconnect (batchPU split):
+                // same dynamic ground colour as
+                // the whole-window ground, dynamic
+                // solid extends 800pt above the
+                // window top, bottom edge fixed.
+                solidReconnect(width: width,
+                               heroHeight: heroHeight,
+                               plateHeight: plateHeight,
+                               frameworkDrop: frameworkDrop,
+                               coverLift: coverLift,
+                               solidProgress: solidProgress)
             }
             // batchOK: plate top stays at the
             // window top (height grows by the

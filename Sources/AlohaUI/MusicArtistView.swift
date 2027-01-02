@@ -166,6 +166,23 @@ struct MusicArtistView: View {
             width: AlohaDetailPageWidth.safeWidth(fallback: pageWidth))
     }
 
+    /// Artist motion query carrying the
+    /// page's songs (batchPT, Jack
+    /// 2027-01-01 20:24 HST: 邓紫棋 still
+    /// no dynamic): the host page asked
+    /// title-only, so the matcher's song
+    /// evidence was always empty here
+    /// while the plugin page carried its
+    /// songs. Identity changes when the
+    /// songs load, refetching once.
+    private var artistMotionQuery: AlohaDetailMotionQuery {
+        AlohaDetailMotionQuery(
+            kind: .artist, title: name,
+            track: songs.first,
+            fallbackTracks: Array(
+                songs.dropFirst().prefix(4)))
+    }
+
     private var codaHeader: some View {
                 AlohaCodaCollectionHeader(
                     coverURL: photoURL,
@@ -188,8 +205,7 @@ struct MusicArtistView: View {
                             playSongs(from: 0)
                         }
                     },
-                    motionQuery: AlohaDetailMotionQuery(
-                        kind: .artist, title: name),
+                    motionQuery: artistMotionQuery,
                     accent: .primary,
                     pageWidth: pageWidth,
                     yingxiaCover: true
@@ -266,8 +282,7 @@ struct MusicArtistView: View {
         // cover in the sidebar slot (batchNZ).
         .alohaYingxiaDetailCover(
             coverURL: photoURL,
-            motionQuery: AlohaDetailMotionQuery(
-                kind: .artist, title: name),
+            motionQuery: artistMotionQuery,
             pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
             enabled: !usesIPadSplit,
             // batchOG: inner wide cover lifts
