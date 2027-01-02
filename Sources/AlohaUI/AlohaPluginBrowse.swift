@@ -11391,10 +11391,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // cut; taller box crops sides more
             // (disclosed, device verdict).
             // Other forms keep hero frame.
+            // batchQC (Jack 2027-01-02 00:00 HST:
+            // 顶部/画质太差): PZ tall box zoomed
+            // video, quality fell. Back to hero
+            // box original size/quality.
             let motionFrameHeight: CGFloat =
-                coverLift > 0
-                ? frameworkDrop + heroHeight * 1.75
-                : heroHeight + frameworkDrop
+                heroHeight + frameworkDrop
                     + transitionDrop
             // batchOO (Jack 2027-01-01 01:17 HST
             // #751: 实体底色做太高了): the frost
@@ -12586,7 +12588,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             if dynamicCover {
                 footGlass(paint, width: width,
                           plateFrameHeight: plateFrameHeight,
-                          dynamicCover: true)
+                          dynamicCover: true,
+                          glassTop: frameworkDrop
+                              + heroHeight * 0.72
+                              + transitionDrop)
             } else {
                 footGlass(paint, width: width,
                           plateFrameHeight: plateFrameHeight,
@@ -12628,15 +12633,20 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private func footGlass(
         _ paint: AlohaYingxiaPaint,
         width: CGFloat, plateFrameHeight: CGFloat,
-        dynamicCover: Bool) -> some View {
+        dynamicCover: Bool,
+        glassTop: CGFloat = 0) -> some View {
         ZStack {
             if dynamicCover {
+                // batchQC: glass only cover foot
+                // title/play zone, not face/plate.
                 Color.clear
                     .frame(width: width + 96,
-                           height: plateFrameHeight + 96)
+                           height: plateFrameHeight
+                               - glassTop + 96)
                     .liquidGlassSurface(
                         .clear,
                         in: Rectangle())
+                    .offset(y: glassTop)
             } else {
                 Rectangle().fill(.ultraThinMaterial)
                 Rectangle()
