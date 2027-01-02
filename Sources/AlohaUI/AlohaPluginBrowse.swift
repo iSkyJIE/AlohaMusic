@@ -12782,36 +12782,45 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // transition end -- pattern
             // through the foot gradient, no
             // frame edge to expose.
-            // batchQJ (Jack 2027-01-02 02:27
-            // HST: 模糊还不是苹果官方iPhone
-            // Duo导航栏的那个效果): the rail
-            // blur IS backgroundExtensionEffect
-            // (Apple docs: mirrored copies on
-            // any edge with available safe
-            // area, blur on top). Hand mirror
-            // + blur(radius:) withdrawn. The
-            // foot gets real available safe
-            // area: safeAreaPadding(.bottom)
-            // insets this view's safe area by
-            // the transition length, so the
-            // system itself draws the mirrored
-            // blurred copy below the foot --
-            // same official effect as the
-            // rail, not a replica. The mask
-            // below hides the content region
-            // above the foot and fades the
-            // system copy into the ground.
-            // Below iOS 26 no substitute.
+            // batchQL (Jack 2027-01-02 03:26
+            // HST screenshot 2007x2853: 无言
+            // 了; measured row medians --
+            // ground (98,71,64) at 50-85%
+            // of screen, but 62% (134,103,
+            // 88) and 65% (141,99,86): the
+            // QJ safeAreaPadding official
+            // extension copy is NOT clipped
+            // by the mask below -- the
+            // system mirrored copy covers
+            // the whole plate and beyond,
+            // hair pattern over the song
+            // list at 60-70% of screen.
+            // backgroundExtensionEffect
+            // mirrors into safe-area edges
+            // of the whole view, it cannot
+            // be confined to the foot
+            // transition. Withdrawn.
+            // Restore batchQI hand mirror
+            // below the foot (blur 24
+            // non-opaque, saturation 0.7,
+            // mirrorStops peak 0.4 clear
+            // at transition end). QJ entry
+            // no-flash and QK foot-median
+            // ground colour retained.
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: width,
-                       height: plateFrameHeight)
-                .safeAreaPadding(
-                    .bottom,
-                    max(0, plateFrameHeight - footY))
-                .alohaBackgroundExtension(
-                    isEnabled: true)
+                       height: heroHeight)
+                .clipped()
+                .blur(radius: 24)
+                .saturation(0.7)
+                .scaleEffect(x: 1, y: -1,
+                             anchor: .bottom)
+                .offset(y: footY)
+                .frame(width: width,
+                       height: plateFrameHeight,
+                       alignment: .top)
                 .mask {
                     LinearGradient(
                         stops: Self.mirrorStops(
