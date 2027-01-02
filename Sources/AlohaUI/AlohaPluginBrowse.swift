@@ -12811,44 +12811,51 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // HST: 毛玻璃效果也不会做吗 /
             // 好，会就看你做): official
             // frosted material, not a hand
-            // mirror. Apple Material
-            // ultraThin (UIBlurEffect.Style
-            // systemUltraThinMaterial:
-            // adaptable blur, ultra-thin
-            // material appearance) as a
+            // mirror.
+            // batchQN (Jack 2027-01-02 04:26
+            // HST: 你这是模糊渐变，并不是
+            // 毛玻璃效果): QM masked the
+            // material with peakAlpha 0.55
+            // on the long transition curve
+            // -- an alpha wash, the system
+            // blur itself diluted, which
+            // reads as a blur gradient, not
+            // frosted glass. Frosted glass
+            // is the official material at
+            // FULL strength: a translucent
+            // surface that blurs what is
+            // behind it, pattern showing
+            // through frosted. Apple
+            // Material thin
+            // (UIBlurEffect.Style
+            // systemThinMaterial: adaptable
+            // blur, thin material
+            // appearance,
+            // developer.apple.com/
+            // documentation/uikit/
+            // uiblureffect/style) as a
             // full-plate rectangle ABOVE
-            // the live video layer (this
-            // mask stack sits over the
-            // motion artwork in the
-            // backdrop), so the system
-            // blurs the actual playing
-            // video foot -- pattern shows
-            // through frosted, live, no
-            // static copy, no second
-            // decode. LinearGradient mask
-            // on the measured transition
-            // curve (batchQG data: alpha
-            // ~0.41 at 25% of screen,
-            // ~0.65 at 30%, ~0.92 at 38%,
-            // ground by 45%): material
-            // peaks 0.55 at 65% of the
-            // transition and falls clear
-            // at the end, so below the
-            // transition the foot-median
-            // ground (batchQK) is pure,
-            // no material lift, no band.
+            // the live video layer, mask
+            // alpha 1 across the whole
+            // material region (frostedStops
+            // plateau), feathering only at
+            // its top and bottom edges so
+            // it joins the sharp video
+            // above and the foot-median
+            // ground (batchQK) below with
+            // no hard line. Ground
+            // gradient underneath unchanged
+            // (batchQG measured curve).
             // Top zero: face/top sharp.
             Rectangle()
-                .fill(.ultraThinMaterial)
+                .fill(.thinMaterial)
                 .frame(width: width,
                        height: plateFrameHeight)
                 .mask {
                     LinearGradient(
-                        stops: Self.transitionStops(
+                        stops: Self.frostedStops(
                             plate: plateFrameHeight,
-                            start: start, end: end,
-                            peakAlpha: 0.55,
-                            fallsToClear: true),
+                            start: start, end: end),
                         startPoint: .top,
                         endPoint: .bottom)
                 }
@@ -12949,6 +12956,43 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             color: .black.opacity(
                 fallsToClear ? 0 : peakAlpha),
             location: 1))
+        return stops
+    }
+
+    /// batchQN: frosted-glass mask --
+    /// alpha 1 plateau across the
+    /// material region (full-strength
+    /// official material, pattern
+    /// through frosted), smootherstep
+    /// feather only at the edges:
+    /// rise over the first 18% of the
+    /// transition, hold full to 78%,
+    /// fall clear at the end. No
+    /// long alpha ramp diluting the
+    /// blur (batchQM's wash).
+    private static func frostedStops(
+        plate: CGFloat, start: CGFloat,
+        end: CGFloat) -> [Gradient.Stop] {
+        let startF = min(max(start / plate, 0), 1)
+        let endF = min(max(end / plate, startF), 1)
+        var stops: [Gradient.Stop] = [
+            .init(color: .black.opacity(0), location: 0),
+            .init(color: .black.opacity(0),
+                  location: startF)]
+        for step in 1...24 {
+            let t = CGFloat(step) / 24
+            let alpha: CGFloat = t < 0.18
+                ? smootherstep(t / 0.18)
+                : t > 0.78
+                    ? 1 - smootherstep((t - 0.78) / 0.22)
+                    : 1
+            stops.append(.init(
+                color: .black.opacity(alpha),
+                location: startF
+                    + (endF - startF) * t))
+        }
+        stops.append(.init(
+            color: .black.opacity(0), location: 1))
         return stops
     }
 
