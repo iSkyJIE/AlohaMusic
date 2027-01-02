@@ -11681,13 +11681,33 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // one long smoothstep to the plate
         // foot so cover -> frost -> solid
         // reads as one gradient, no seam.
-        let hold = (frameworkDrop
+        // batchPB (Jack 2027-01-01 16:01
+        // HST #761: 模糊延伸太下了，到播
+        // 放按钮的位置就可以，而实色和模
+        // 糊的过度像是两截一样完全不是一
+        // 体): the hold plateau kept the
+        // wash at full strength through
+        // the play row and only then fell
+        // to the plate foot (portrait
+        // 530 -> 608, landscape 584 ->
+        // 703), so a full-strength blurred
+        // block sat over the title group
+        // and its fall edge crossed above
+        // 热门单曲 -- blur piece and solid
+        // piece, two截. No plateau now:
+        // one smoothstep fall from the
+        // peak at the cover foot straight
+        // to clear at the play-button
+        // position (the old hold point,
+        // portrait 530 / landscape 584,
+        // the play row's foot), the same
+        // gradient the cover dissolve rose
+        // on -- cover -> blur -> solid is
+        // a single curve, nothing extends
+        // below the play button.
+        let fallEnd = (frameworkDrop
                     + heroHeight * 0.95 + 159
                     + transitionDrop) / plate
-        let fallEnd = min(1, (frameworkDrop
-                    + heroHeight * 0.95 + 159
-                    + transitionDrop
-                    + heroHeight * 0.45) / plate)
         var stops: [Gradient.Stop] = [
             .init(color: .black.opacity(0), location: 0),
             .init(color: .black.opacity(0),
@@ -11700,9 +11720,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         * (3 * t * t - 2 * t * t * t)),
                 location: riseStart + (peak - riseStart) * t))
         }
-        stops.append(.init(
-            color: .black.opacity(peakAlpha),
-            location: hold))
         for step in 1...8 {
             let t = CGFloat(step) / 8
             stops.append(.init(
@@ -11710,8 +11727,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     peakAlpha
                         * (1 - (3 * t * t
                                 - 2 * t * t * t))),
-                location: hold
-                    + (fallEnd - hold) * t))
+                location: peak
+                    + (fallEnd - peak) * t))
         }
         if fallEnd < 1 {
             stops.append(.init(
@@ -11791,30 +11808,49 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // title-to-play band read flat
             // grey while the dissolve above
             // the name kept its blurred
-            // picture. Now each layer carries
-            // its own mask: wash peak 0.85,
-            // blur 32 (shoulder shape stays,
-            // horizontal layout softened
-            // whole-width, no trapezoid),
-            // frost material peak 0.35 over
-            // it -- the same blurred dissolve
-            // above the name extends through
-            // title/subtitle/play, one long
-            // gradient into the solid.
+            // picture. Each layer carries
+            // its own mask since.
+            // batchPB (Jack 2027-01-01 16:01
+            // HST #761, above): OZ overshot
+            // the whole group -- wash peak
+            // 0.85 at blur 32 kept the dark
+            // jacket centre and pale sides
+            // as horizontal layout, so the
+            // band read as a dark ellipse
+            // block pasted over the pale
+            // solid, rounded content edges
+            // both sides, two截. Whole group
+            // tuned together: wash peak
+            // 0.85 -> 0.5 (still over twice
+            // OU's 0.225 effective, the blur
+            // above the name stays visible
+            // through the title group), blur
+            // 32 -> 56 and saturation 0.8 so
+            // the horizontal layout washes
+            // out whole-width with no ellipse
+            // boundary, frost material peak
+            // 0.35 -> 0.3 with the sampled-
+            // colour tint 0.04 -> 0.10 tying
+            // the blur's colour to the solid
+            // it falls into. With frostStops'
+            // plateau removed the fall runs
+            // peak -> play button in one
+            // gradient; title/play/white
+            // circle landings untouched.
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: width,
                        height: plateFrameHeight)
                 .clipped()
-                .blur(radius: 32)
-                .saturation(1.0)
+                .blur(radius: 56)
+                .saturation(0.8)
                 .mask {
                     LinearGradient(
                         stops: Self.frostStops(
                             heroHeight: heroHeight,
                             frameworkDrop: frameworkDrop,
-                            peakAlpha: 0.85,
+                            peakAlpha: 0.5,
                             transitionDrop: transitionDrop),
                         startPoint: .top,
                         endPoint: .bottom)
@@ -11822,14 +11858,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
                 Rectangle()
-                    .fill(paint.color.opacity(0.04))
+                    .fill(paint.color.opacity(0.10))
             }
             .mask {
                 LinearGradient(
                     stops: Self.frostStops(
                         heroHeight: heroHeight,
                         frameworkDrop: frameworkDrop,
-                        peakAlpha: 0.35,
+                        peakAlpha: 0.3,
                         transitionDrop: transitionDrop),
                     startPoint: .top,
                     endPoint: .bottom)
