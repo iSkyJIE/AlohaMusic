@@ -12774,31 +12774,118 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         startPoint: .top,
                         endPoint: .bottom)
                 }
+            // batchQI (Jack 2027-01-02 01:59
+            // HST two screenshots: 全露出来
+            // 了，还是横糊没出来; measured
+            // both 2007x2853 -- a warm band
+            // starts at the same row in both
+            // (y 1352px = 47.4% of screen,
+            // ~471pt portrait inner) with
+            // the same median colour
+            // (82,69,64) at 48% despite
+            // different video scenes, fading
+            // 71 -> 61 -> ground (46,46,48)
+            // by 52%): a fixed frame edge,
+            // not video content. batchQH
+            // placed the mirror copy ABOVE
+            // the foot -- scaleEffect anchor
+            // .bottom flips content inside
+            // its hero frame, offset
+            // footY - heroHeight put that
+            // frame's bottom exactly at
+            // footY (hero + drop +
+            // transition, portrait ~469pt
+            // with the face shift, the
+            // measured band row) -- and
+            // blur(opaque: true) extended
+            // its bottom edge rows (the
+            // flipped original top rows,
+            // bright) past the frame as a
+            // solid warm spill under the
+            // transition mask: the exposed
+            // horizontal band, and no blur
+            // transition below the foot at
+            // all. The copy now hangs BELOW
+            // the foot (offset footY, top
+            // rows = original bottom rows,
+            // mirror continuity at the
+            // axis), blur is non-opaque so
+            // its top edge feathers instead
+            // of extending edge colour, and
+            // its mask is mirrorStops:
+            // clear above the foot, peak
+            // just below it, clear at the
+            // transition end -- pattern
+            // through the foot gradient, no
+            // frame edge to expose.
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: width,
                        height: heroHeight)
                 .clipped()
-                .blur(radius: 24, opaque: true)
+                .blur(radius: 24)
                 .saturation(0.7)
                 .scaleEffect(x: 1, y: -1,
                              anchor: .bottom)
-                .offset(y: footY - heroHeight)
+                .offset(y: footY)
                 .frame(width: width,
                        height: plateFrameHeight,
                        alignment: .top)
                 .mask {
                     LinearGradient(
-                        stops: Self.transitionStops(
+                        stops: Self.mirrorStops(
                             plate: plateFrameHeight,
-                            start: start, end: end,
-                            peakAlpha: 0.5,
-                            fallsToClear: true),
+                            footY: footY, end: end,
+                            peakAlpha: 0.4),
                         startPoint: .top,
                         endPoint: .bottom)
                 }
         }
+    }
+
+    /// batchQI: mirror-copy alpha in
+    /// plate points -- clear through
+    /// the blur feather above the foot
+    /// (footY - 24, the blur radius),
+    /// smootherstep rise to peak just
+    /// below the foot, smootherstep
+    /// fall clear at the transition
+    /// end. Zero slope at rise start,
+    /// peak and fall end, so neither
+    /// the mirror's top edge nor its
+    /// clear point draws a line.
+    private static func mirrorStops(
+        plate: CGFloat, footY: CGFloat,
+        end: CGFloat,
+        peakAlpha: CGFloat) -> [Gradient.Stop] {
+        let riseStart = min(max((footY - 24) / plate, 0), 1)
+        let peak = min(max((footY + 12) / plate,
+                           riseStart), 1)
+        let endF = min(max(end / plate, peak), 1)
+        var stops: [Gradient.Stop] = [
+            .init(color: .black.opacity(0), location: 0),
+            .init(color: .black.opacity(0),
+                  location: riseStart)]
+        for step in 1...12 {
+            let t = CGFloat(step) / 12
+            stops.append(.init(
+                color: .black.opacity(
+                    peakAlpha * Self.smootherstep(t)),
+                location: riseStart
+                    + (peak - riseStart) * t))
+        }
+        for step in 1...12 {
+            let t = CGFloat(step) / 12
+            stops.append(.init(
+                color: .black.opacity(
+                    peakAlpha
+                        * (1 - Self.smootherstep(t))),
+                location: peak + (endF - peak) * t))
+        }
+        stops.append(.init(
+            color: .black.opacity(0), location: 1))
+        return stops
     }
 
     /// batchQF: one smootherstep alpha
