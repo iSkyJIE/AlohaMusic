@@ -10619,6 +10619,34 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// forms, default style and the iPad
     /// split never set this.
     var artistWideCoverLift = false
+    /// batchQP (Jack 2027-01-02 04:28 HST:
+    /// 这个做好了，就可以统一套用到专辑
+    /// 和歌单了): the wide foot framework
+    /// built on the artist page -- foot
+    /// frosted mask (batchQN/QO full-
+    /// strength official thinMaterial over
+    /// the live cover, solid pushed below
+    /// the play row), dynamic foot-median
+    /// ground (batchQK), entry no-flash
+    /// (batchQJ), one-plate dissolve with
+    /// no mirrored wash -- applies to wide
+    /// album/playlist pages too. Artist-
+    /// only parts stay artist-only: the
+    /// one-fifth picture lift, face
+    /// avoidance and the unified framework
+    /// drop (batchOG/OJ/QB); album/playlist
+    /// title/play landings do not move.
+    /// Narrow outer forms, default style
+    /// and the iPad split never set this
+    /// (same scope as the artist form).
+    var wideFootFrosted = false
+
+    /// Wide foot framework active: artist
+    /// lift pages and album/playlist pages
+    /// that opted in, wide form only.
+    private var footFrameworkWide: Bool {
+        (artistWideCoverLift || wideFootFrosted)
+    }
     @State private var paint: AlohaYingxiaPaint?
     @State private var scrollY: CGFloat = 0
     /// Search-drawer inset growth (batchJU, Jack
@@ -10893,11 +10921,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private func solidReconnect(
         width: CGFloat, heroHeight: CGFloat,
         plateHeight: CGFloat,
-        frameworkDrop: CGFloat, coverLift: CGFloat,
+        frameworkDrop: CGFloat, footFramework: Bool,
         solidProgress: CGFloat) -> some View {
-        let dynamic: Bool = coverLift > 0 && motionQuery != nil // batchQJ ground from paint, no flash
+        let dynamic: Bool = footFramework // batchQQ static unified frosted framework, same foot-median ground
         let color: Color = groundColor(dynamic: dynamic)
-        let height: CGFloat = coverLift > 0
+        let height: CGFloat = footFramework
             ? heroHeight * 1.75 + (motionReady ? 800 : 0)
             : plateHeight
         let offsetY: CGFloat = frameworkDrop
@@ -10916,8 +10944,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     private func plateFill(
         width: CGFloat, plateHeight: CGFloat,
         frameworkDrop: CGFloat,
-        coverLift: CGFloat) -> some View {
-        let dynamic: Bool = coverLift > 0 && motionQuery != nil // batchQJ
+        footFramework: Bool) -> some View {
+        let dynamic: Bool = footFramework // batchQQ static unified
         let color: Color = groundColor(dynamic: dynamic)
         color
             .frame(width: width, height: plateHeight)
@@ -10972,9 +11000,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // darkening withdrawn (封面取色
                 // 就是乱来的 -- near-black
                 // ground under a warm video).
-                groundColor(dynamic: artistWideCoverLift
-                    && liveSafeWidth >= 600
-                    && motionQuery != nil) // batchQJ
+                groundColor(dynamic: footFrameworkWide
+                    && liveSafeWidth >= 600) // batchQQ static unified ground
                     // batchPG (Jack 2027-01-01 18:21
                     // HST Apple vs ours dynamic
                     // screenshots): Apple's dynamic
@@ -11016,14 +11043,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // dynamic ground. Static verdict
                 // unchanged.
                 .environment(\.colorScheme,
-                             ((artistWideCoverLift
-                               && liveSafeWidth >= 600
-                               && motionQuery != nil)
+                             ((footFrameworkWide
+                               && liveSafeWidth >= 600)
                               || (paint?.isDark ?? true))
                              ? .dark : .light)
-                .toolbarColorScheme(((artistWideCoverLift
-                                      && liveSafeWidth >= 600
-                                      && motionQuery != nil)
+                .toolbarColorScheme(((footFrameworkWide
+                                      && liveSafeWidth >= 600)
                                      || (paint?.isDark ?? true))
                                     ? .dark : .light,
                                     for: .navigationBar)
@@ -11234,7 +11259,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // above the window, batchPR, so
             // the top never exposes).
             // Static keeps its ramps.
-            let dynamicScroll = artistWideCoverLift
+            let dynamicScroll = footFrameworkWide
                 && width >= 600 && motionReady
             let dynamicProgress = Self.smootherstep(
                 min(1, max(0,
@@ -11320,6 +11345,14 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // comment above).
             let coverLift = artistWideCoverLift
                 && width >= 600 ? heroHeight * 0.2 : 0
+            // batchQP: foot framework (frost
+            // mask, dynamic ground, solid
+            // reconnect, no mirrored wash)
+            // on wide artist AND album/
+            // playlist pages; picture lift
+            // above stays artist-only.
+            let footFramework = footFrameworkWide
+                && width >= 600
             // batchOJ: the one unified drop for
             // the whole plate (see
             // frameworkDrop); picture content
@@ -11334,7 +11367,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // row (26pt): cover dissolve, frost
             // rise/peak/hold/fall and solid
             // start together, title/play fixed.
-            let transitionDrop: CGFloat = coverLift > 0 ? 26 : 0
+            let transitionDrop: CGFloat = footFramework ? 26 : 0
             // batchQA: footGradientColor deleted
             // with the drawn foot gradient below.
             // batchPG (above): Apple's video
@@ -11488,7 +11521,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 plateFill(width: width,
                           plateHeight: plateHeight,
                           frameworkDrop: frameworkDrop,
-                          coverLift: coverLift)
+                          footFramework: footFramework)
                 if let paint {
                     // Mirrored blurred wash, one plate
                     // (batchLT, Jack 2026-12-28
@@ -11557,7 +11590,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // withdrawn by batchON (below);
                     // every other form keeps the
                     // wash below unchanged.
-                    if coverLift > 0 {
+                    if footFramework {
                         // batchON (Jack 2027-01-01
                         // 00:33 HST: 苹果音乐应该
                         // 是没有镜像倒影，只是用了
@@ -11961,7 +11994,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   // under the clear glass. Other
                   // forms keep batchOK's dissolve.
                   .mask {
-                      if coverLift > 0 {
+                      if footFramework {
                           Rectangle()
                       } else {
                           LinearGradient(
@@ -12007,7 +12040,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // riding the scroll content above
                 // this backdrop -- float on the
                 // frost. Wide artist form only.
-                if coverLift > 0, let paint {
+                if footFramework, let paint {
                     artistFootFrostMask(
                         paint, width: width,
                         heroHeight: heroHeight,
@@ -12064,7 +12097,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                heroHeight: heroHeight,
                                plateHeight: plateHeight,
                                frameworkDrop: frameworkDrop,
-                               coverLift: coverLift,
+                               footFramework: footFramework,
                                solidProgress: solidProgress)
             }
             // batchOK: plate top stays at the
@@ -12078,7 +12111,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // under the rail at the top.
             .frame(width: width,
                    height: plateHeight + frameworkDrop
-                       + (coverLift > 0
+                       + (footFramework
                           ? heroHeight * 0.35 : 0),
                    alignment: .top)
             .alohaBackgroundExtension(
@@ -12496,91 +12529,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // live video (extended to this
             // plate foot) is the pattern.
             // Static pages keep the wash.
-            if !dynamicCover {
-            Image(decorative: paint.image, scale: 1)
-                .resizable()
-                .scaledToFill()
-                .frame(width: width,
-                       height: plateFrameHeight)
-                .clipped()
-                .scaleEffect(x: dynamicCover ? 1.8 : 1,
-                             y: 1)
-                // batchPX: dynamic wash is the
-                // pattern under the glass below
-                // the video foot (the video
-                // itself dissolves out at the
-                // foot, so below it the glass
-                // sat over flat plateFill
-                // ground -- nothing to refract,
-                // fake glass). Blur 96 at peak
-                // 0.08 (batchPE/PR) erased the
-                // pattern entirely. Blur 36 /
-                // saturation 0.85 / peak 0.5
-                // (below) keep the picture's
-                // shapes readable through the
-                // clear glass; the 1.8 stretch
-                // and long gradient keep the
-                // dark-centre blob (batchPE)
-                // from reforming. Static
-                // 56 / 0.8 / 0.42 unchanged.
-                .blur(radius: dynamicCover ? 36 : 56)
-                .saturation(dynamicCover ? 0.85 : 0.8)
-                .mask {
-                    LinearGradient(
-                        stops: Self.frostStops(
-                            heroHeight: heroHeight,
-                            frameworkDrop: frameworkDrop,
-                            // batchPF (Jack
-                            // 2027-01-01 18:17
-                            // HST: 模糊可以再透
-                            // 一点点): whole
-                            // group a little
-                            // more transparent,
-                            // form unchanged --
-                            // wash peak static
-                            // 0.5 -> 0.42, dynamic
-                            // 0.16 -> 0.13, frost
-                            // material 0.3 ->
-                            // 0.25 below.
-                            // batchPR: dynamic wash
-                            // 0.13 -> 0.08, glass
-                            // group more transparent
-                            // (Apple透感), static
-                            // 0.42 unchanged.
-                            // batchPX: dynamic wash
-                            // peak 0.08 -> 0.5, it
-                            // is the pattern the
-                            // clear glass refracts
-                            // below the video foot
-                            // (above); static 0.42
-                            // unchanged.
-                            peakAlpha: dynamicCover
-                                ? 0.5 : 0.42,
-                            transitionDrop: transitionDrop,
-                            longTransition: dynamicCover),
-                        startPoint: .top,
-                        endPoint: .bottom)
-                }
-                .transition(.opacity)
-            }
-            // batchQA (Jack 2027-01-01 22:46 HST:
-            // 根本就没透出来真实的封面图): the
-            // dynamic glass carried frostStops'
-            // gradient alpha mask even at peak
-            // 1.0 (batchPX). An alpha-masked
-            // glassEffect is composited as a
-            // faint wash -- the backdrop pattern
-            // does not refract through it, which
-            // is why no real cover showed. Apple
-            // clear glass runs unmasked at full
-            // strength over media; its rims sit
-            // outside the plate clip (footGlass
-            // below), so no edge needs
-            // feathering. Dynamic glass is
-            // therefore unmasked; the static
-            // ultraThinMaterial form Jack
-            // confirmed 没有问题 keeps its mask.
-            if dynamicCover {
+            // batchQQ (Jack 2027-01-02 04:29 HST: 静态封面也是统一使用这种效果): static covers use the same full-strength official thinMaterial frosted foot, foot-median ground gradient and solid-below-play form as dynamic; no static wash, no ultraThin peak-0.25 form.
+            if true {
                 // batchQF (Jack 2027-01-02 00:15
                 // HST: 你能做出那个效果就可以;
                 // measured Apple recording: no
@@ -12666,6 +12616,26 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // which brightened and flattened
                 // the pattern instead of letting
                 // it show through.
+                // batchQO (Jack 2027-01-02 04:27
+                // HST: 封面脚也要有毛玻璃效果，
+                // 现在封面脚占的实色太多):
+                // QN's transition ended at
+                // foot + 0.18 hero (portrait
+                // inner ~447pt = 45% of screen),
+                // ground alpha 1 there and the
+                // frosted material already clear
+                // -- title ~370 in the feather,
+                // play row ~474-540 on pure
+                // solid. Extend the transition
+                // end to foot + 0.42 hero
+                // (portrait ~526pt, landscape
+                // ~604pt): the full-strength
+                // frosted plateau (frostedStops)
+                // now covers the title and play
+                // foot, and the ground gradient
+                // reaches full solid only below
+                // the play row -- solid pushed
+                // low, foot frosted.
                 dynamicFootTransition(
                     paint, width: width,
                     heroHeight: heroHeight,
@@ -12675,21 +12645,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         + transitionDrop,
                     end: frameworkDrop + heroHeight
                         + transitionDrop
-                        + heroHeight * 0.18)
-            } else {
-                footGlass(paint, width: width,
-                          plateFrameHeight: plateFrameHeight)
-                    .mask {
-                        LinearGradient(
-                            stops: Self.frostStops(
-                                heroHeight: heroHeight,
-                                frameworkDrop: frameworkDrop,
-                                peakAlpha: 0.25,
-                                transitionDrop: transitionDrop,
-                                longTransition: false),
-                            startPoint: .top,
-                            endPoint: .bottom)
-                    }
+                        + heroHeight * 0.42)
             }
         }
         .frame(width: width,
@@ -12725,7 +12681,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         width: CGFloat, heroHeight: CGFloat,
         plateFrameHeight: CGFloat,
         start: CGFloat, end: CGFloat) -> some View {
-        let footY = end - heroHeight * 0.18
+        let footY = end - heroHeight * 0.42
         ZStack(alignment: .top) {
             paint.dynamicGroundColor
                 .mask {
@@ -12970,6 +12926,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// fall clear at the end. No
     /// long alpha ramp diluting the
     /// blur (batchQM's wash).
+    /// batchQO: plateau holds to 85%
+    /// of the extended transition
+    /// (title/play foot full-strength
+    /// frosted), feather over the
+    /// last 15% below the play row.
     private static func frostedStops(
         plate: CGFloat, start: CGFloat,
         end: CGFloat) -> [Gradient.Stop] {
@@ -12983,8 +12944,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             let t = CGFloat(step) / 24
             let alpha: CGFloat = t < 0.18
                 ? smootherstep(t / 0.18)
-                : t > 0.78
-                    ? 1 - smootherstep((t - 0.78) / 0.22)
+                : t > 0.85
+                    ? 1 - smootherstep((t - 0.85) / 0.15)
                     : 1
             stops.append(.init(
                 color: .black.opacity(alpha),
@@ -12994,23 +12955,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         stops.append(.init(
             color: .black.opacity(0), location: 1))
         return stops
-    }
-
-    /// Static foot material stack (Jack
-    /// confirmed static 没有问题): ultraThin
-    /// Material + sampled tint, masked by
-    /// the caller. Dynamic glass form
-    /// withdrawn batchQF (above).
-    @ViewBuilder
-    private func footGlass(
-        _ paint: AlohaYingxiaPaint,
-        width: CGFloat,
-        plateFrameHeight: CGFloat) -> some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            Rectangle()
-                .fill(paint.color.opacity(0.10))
-        }
     }
 
     private static func smoothstepStops(
@@ -13350,12 +13294,14 @@ extension View {
                                  motionQuery: AlohaDetailMotionQuery? = nil,
                                  pageWidth: CGFloat? = nil,
                                  enabled: Bool = true,
-                                 artistWideCoverLift: Bool = false) -> some View {
+                                 artistWideCoverLift: Bool = false,
+                                 wideFootFrosted: Bool = false) -> some View {
         modifier(AlohaYingxiaDetailCover(coverURL: coverURL,
                                          motionQuery: motionQuery,
                                          pageWidth: pageWidth,
                                          enabled: enabled,
-                                         artistWideCoverLift: artistWideCoverLift))
+                                         artistWideCoverLift: artistWideCoverLift,
+                                         wideFootFrosted: wideFootFrosted))
     }
 }
 
@@ -14730,7 +14676,13 @@ private struct AlohaPluginSongListPage: View {
             // batchOG: artist pages only lift
             // the inner wide cover (see
             // AlohaYingxiaDetailCover).
-            artistWideCoverLift: artist != nil)
+            artistWideCoverLift: artist != nil,
+            // batchQP: album/playlist pages
+            // take the artist foot framework
+            // (frosted foot, dynamic ground);
+            // plain song shelves do not.
+            wideFootFrosted: album != nil
+                || playlist != nil)
         .tint(highlight)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()

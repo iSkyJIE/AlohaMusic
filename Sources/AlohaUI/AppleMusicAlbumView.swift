@@ -412,7 +412,10 @@ struct AppleMusicAlbumView: View {
                     coverURLString: nil, source: nil,
                     album: metadata.title)) : nil,
             pageWidth: min(pageWidth, 1240),
-            enabled: immersive && !usesIPadSplit)
+            enabled: immersive && !usesIPadSplit,
+            // batchQP: Apple album takes the
+            // artist foot framework.
+            wideFootFrosted: true)
         .navigationTitle(immersive ? "" : metadata.title)
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)

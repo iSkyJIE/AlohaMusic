@@ -762,7 +762,10 @@ struct MusicCollectionView: View {
                 : AlohaDetailMotionQuery(kind: .playlist,
                                          title: collection.title)) : nil,
             pageWidth: min(pageWidth, 1240),
-            enabled: immersive && !usesIPadSplit)
+            enabled: immersive && !usesIPadSplit,
+            // batchQP: host album/playlist
+            // takes the artist foot framework.
+            wideFootFrosted: true)
         .navigationTitle(immersive ? "" : collection.title)
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
