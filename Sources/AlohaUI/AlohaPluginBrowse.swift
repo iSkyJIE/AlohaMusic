@@ -6,6 +6,7 @@ import ImageIO
 import QuartzCore
 import SwiftUI
 import UIKit
+import Vision
 
 // MARK: - Coda 推荐 / 探索 pages on platform plugins
 //
@@ -10173,6 +10174,19 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     // colours the cover actually ends in at each
     // column, not one averaged foot colour.
     let footColumns: [(Double, Double, Double)]
+    /// batchQB (Jack 2027-01-01 23:02 HST:
+    /// 人脸避让需加上，框架玻璃位置随封面
+    /// 调节): union of detected faces' bottom
+    /// edge, normalised 0...1 from the picture
+    /// top (Apple Vision
+    /// VNDetectFaceRectanglesRequest; its
+    /// boundingBox is normalised with a
+    /// bottom-left origin, flipped here -- the
+    /// same form App/WidgetPublisher.swift
+    /// faceFocus already uses). Nil: no face
+    /// found, or detection not requested
+    /// (only wide artist pages ask, below).
+    var faceBottom: CGFloat? = nil
     var color: Color { Color(red: red, green: green, blue: blue) }
     /// batchPH: foot-edge average -- dynamic
     /// ground takes the colour the cover
@@ -10288,11 +10302,17 @@ actor AlohaYingxiaPainter {
     private var order: [String] = []
     private var pending: [String: Task<AlohaYingxiaPaint?, Never>] = [:]
 
-    func paint(_ source: URL) async -> AlohaYingxiaPaint? {
+    func paint(_ source: URL,
+               detectFace: Bool = false) async -> AlohaYingxiaPaint? {
+        // batchQB: face result is part of the
+        // cached paint, so a face-detected entry
+        // never serves a plain request's slot
+        // or the reverse.
         let key = source.absoluteString
+            + (detectFace ? "#face" : "")
         if let cached = cache[key] { return cached }
         if let task = pending[key] { return await task.value }
-        let task = Task { await self.render(source) }
+        let task = Task { await self.render(source, detectFace: detectFace) }
         pending[key] = task
         let result = await task.value
         pending[key] = nil
@@ -10361,7 +10381,8 @@ actor AlohaYingxiaPainter {
         return url
     }
 
-    private func render(_ url: URL) async -> AlohaYingxiaPaint? {
+    private func render(_ url: URL,
+                        detectFace: Bool = false) async -> AlohaYingxiaPaint? {
         let large = Self.highResURL(url)
         var fetched = await CoverImageCache.shared.data(for: large)
         if fetched == nil, large != url {
@@ -10392,7 +10413,41 @@ actor AlohaYingxiaPainter {
             image: decoded,
             red: sampled.main.0, green: sampled.main.1,
             blue: sampled.main.2,
-            footColumns: sampled.footColumns)
+            footColumns: sampled.footColumns,
+            faceBottom: detectFace
+                ? Self.faceBottom(source) : nil)
+    }
+
+    /// batchQB: Apple Vision face rectangles
+    /// on a 640px thumbnail of the same source
+    /// (transform applied, displayed-image
+    /// coordinates; the 1600px hero bitmap is
+    /// never re-decoded for this). Runs in
+    /// this actor, off the main thread, once
+    /// per cached cover. Union of all faces
+    /// (group covers keep everyone clear of
+    /// the title), bottom edge flipped from
+    /// Vision's bottom-left origin to a
+    /// fraction from the picture top.
+    private static func faceBottom(
+        _ source: CGImageSource) -> CGFloat? {
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 640,
+                kCGImageSourceShouldCacheImmediately: true,
+            ] as CFDictionary) else { return nil }
+        let request = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: thumb)
+        guard (try? handler.perform([request])) != nil,
+              let faces = request.results,
+              !faces.isEmpty else { return nil }
+        var union = faces[0].boundingBox
+        for face in faces.dropFirst() {
+            union = union.union(face.boundingBox)
+        }
+        return min(max(1 - union.minY, 0), 1)
     }
 
     private func palette(_ image: CGImage)
@@ -10723,9 +10778,64 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// lift there and their title already
     /// sits at the cover foot -- dropping
     /// them would break that registration.
+    /// batchQB (Jack 2027-01-01 23:02 HST:
+    /// 人脸避让需加上，框架玻璃位置随封面
+    /// 调节): the framework drop is no longer
+    /// a fixed 0.1 hero. The detected face's
+    /// bottom edge is mapped into plate
+    /// coordinates -- static picture displayed
+    /// height max(width/aspect, frame) top-
+    /// pinned, lifted by the 0.2 hero sampling
+    /// lift -- and if the title group (0.95
+    /// hero + base drop + 24, minus the
+    /// dynamic aspect lift) would sit closer
+    /// than the clearance below the chin, the
+    /// WHOLE framework group moves down by
+    /// the shortfall, clamped 0.25 hero:
+    /// frameworkDrop feeds the plate ground,
+    /// wash, dissolve topExtension, frost/
+    /// glass plate height and rise/peak
+    /// (frostStops), solid reconnect, video
+    /// frame height and the title placeholder
+    /// alike, so glass position, framework
+    /// and title/play all follow the cover's
+    /// face as one group (batchOJ unified
+    /// rule), static and dynamic alike (the
+    /// dynamic page's face is the still's --
+    /// no video-frame detection, disclosed).
+    /// Face already clear: shift 0, the
+    /// confirmed form untouched. No face
+    /// detected: shift 0.
+    private func faceFrameworkShift(
+        width: CGFloat) -> CGFloat {
+        guard artistWideCoverLift, width >= 600,
+              let paint, let faceBottom = paint.faceBottom
+        else { return 0 }
+        let hero = heroHeight(width: width)
+        let lift = hero * 0.2
+        let frame = hero + hero * 0.1 + lift + 26
+        let displayed = max(width / max(paint.aspect, 0.01),
+                            frame)
+        let facePlate = faceBottom * displayed - lift
+        let dynamicAspect = motionAspect ?? 16.0 / 9.0
+        let dynamicLift: CGFloat =
+            motionQuery != nil
+            ? hero * min(max((dynamicAspect - 1) * 0.22, 0), 0.18)
+                * (landscape.isLandscape ? 0.62 : 1)
+            : 0
+        let titleTop = hero * 0.95 + hero * 0.1
+            + 24 - dynamicLift
+        let clearance = hero
+            * (motionQuery != nil ? 0.12 : 0.22)
+        return min(max(facePlate + clearance - titleTop, 0),
+                   hero * 0.25)
+    }
+
     private func frameworkDrop(width: CGFloat) -> CGFloat {
         artistWideCoverLift && width >= 600
-            ? heroHeight(width: width) * 0.1 : 0
+            ? heroHeight(width: width) * 0.1
+                + faceFrameworkShift(width: width)
+            : 0
     }
 
     private var widePlaceholderHeight: CGFloat? {
@@ -10932,11 +11042,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         searchInsetDelta = max(
                             0, inset - (baselineInsetTop ?? inset))
                     }))
-                .task(id: coverURL?.absoluteString ?? "") {
+                .task(id: (coverURL?.absoluteString ?? "")
+                      + (artistWideCoverLift ? "#face" : "")) {
                     motionReady = false
                     motionAspect = nil
                     guard let coverURL else { paint = nil; return }
-                    paint = await AlohaYingxiaPainter.shared.paint(coverURL)
+                    // batchQB: only wide artist
+                    // pages pay Vision detection.
+                    paint = await AlohaYingxiaPainter.shared
+                        .paint(coverURL,
+                               detectFace: artistWideCoverLift)
                 }
                 .onChange(of: motionQuery?.identity) { _, _ in
                     motionReady = false
@@ -11225,10 +11340,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // rise/peak/hold/fall and solid
             // start together, title/play fixed.
             let transitionDrop: CGFloat = coverLift > 0 ? 26 : 0
-            // batchPU: explicit type, hoisted out
-            // of the video foot gradient stops.
-            let footGradientColor: Color =
-                paint?.dynamicGroundColor ?? .black
+            // batchQA: footGradientColor deleted
+            // with the drawn foot gradient below.
             // batchPG (above): Apple's video
             // fills to the play button (~45%
             // of portrait height, foot
@@ -11748,58 +11861,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .frame(width: width,
                            height: motionFrameHeight)
                     .clipped()
-                    // batchPG: dark foot gradient
-                    // over the extended video,
-                    // clear through the scene,
-                    // deepening from the dissolve
-                    // zone to near-black at the
-                    // play row, joining the
-                    // darkened ground below in
-                    // one curve; shown with the
-                    // video (motionReady), still
-                    // page never sees it.
-                    .overlay {
-                        if coverLift > 0 {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear,
-                                          location: 0),
-                                    .init(color: .clear,
-                                          location: 0.45),
-                                    // batchPX (Jack
-                                    // 2027-01-01 22:09
-                                    // HST: 玻璃根本不是
-                                    // 玻璃那样透出背景
-                                    // 图案): this drawn
-                                    // foot gradient sat
-                                    // over the video,
-                                    // under the glass,
-                                    // at 0.85 -- the
-                                    // pattern the glass
-                                    // should refract
-                                    // was painted out
-                                    // before the glass
-                                    // ever saw it.
-                                    // Halved; the glass
-                                    // itself (clear,
-                                    // full strength
-                                    // below) does the
-                                    // dimming now.
-                                    .init(color: footGradientColor
-                                              .opacity(0.20),
-                                          location: 0.72),
-                                    .init(color: footGradientColor
-                                              .opacity(0.50),
-                                          location: 1)],
-                                startPoint: .top,
-                                endPoint: .bottom)
-                                .opacity(motionReady ? 1 : 0)
-                                .animation(
-                                    .easeInOut(duration: 0.35),
-                                    value: motionReady)
-                                .allowsHitTesting(false)
-                        }
-                    }
+                    // batchQA (Jack 2027-01-01 22:46 HST:
+                    // 根本就没透出来真实的封面图):
+                    // batchPG/PX's drawn foot gradient
+                    // (ground colour at 0.20 -> 0.50
+                    // over the video, under the glass)
+                    // is deleted dynamic-side. It
+                    // painted the real cover pattern
+                    // out before the official clear
+                    // glass ever saw it; the glass
+                    // itself is the only dimming now.
                     // Foot fade drawn over the video
                     // in the sampled colour, below
                     // (batchKD, Jack 2026-12-27
@@ -11874,30 +11945,38 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   .scaleEffect(1 + coverBlur * 2
                                / max(width, 1))
                   .blur(radius: coverBlur, opaque: true)
+                  // batchQA: dynamic wide video
+                  // carries NO caller dissolve.
+                  // batchPZ dissolved it from the
+                  // glass peak (drop + hero + 26)
+                  // to clear at the plate foot,
+                  // on top of the artwork's own
+                  // 0.86 -> 1 foot fade
+                  // (AlohaMotionCover mask): the
+                  // real pattern was alpha-faded
+                  // twice through the whole
+                  // title/play glass zone, so
+                  // nothing real showed through.
+                  // The internal foot fade alone
+                  // joins video to ground in the
+                  // last 14%; above it the live
+                  // cover stays fully opaque
+                  // under the clear glass. Other
+                  // forms keep batchOK's dissolve.
                   .mask {
-                      // batchPZ: dynamic dissolve
-                      // starts at the glass peak
-                      // (drop + hero + transition)
-                      // so live video stays opaque
-                      // under the rising glass and
-                      // only fades through its fall
-                      // to the plate foot.
-                      // batchOK: dissolve zone keeps
-                      // batchOJ's window position
-                      // (drop + 0.72 hero .. drop +
-                      // hero) inside the taller
-                      // top-extended frame.
-                      LinearGradient(
-                          stops: Self.dissolveStops(
-                              from: (frameworkDrop
-                                     + heroHeight
-                                     * (coverLift > 0
-                                        ? 1.0 : 0.72)
-                                     + transitionDrop)
-                                  / max(motionFrameHeight, 1),
-                              smoother: coverLift > 0,
-                              to: 1),
-                          startPoint: .top, endPoint: .bottom)
+                      if coverLift > 0 {
+                          Rectangle()
+                      } else {
+                          LinearGradient(
+                              stops: Self.dissolveStops(
+                                  from: (frameworkDrop
+                                         + heroHeight * 0.72
+                                         + transitionDrop)
+                                      / max(motionFrameHeight, 1),
+                                  smoother: false,
+                                  to: 1),
+                              startPoint: .top, endPoint: .bottom)
+                      }
                   }
                   .scaleEffect(pullScale, anchor: .top)
                   .offset(y: -max(0, scrollY) * 0.78)
@@ -12487,103 +12566,42 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 }
                 .transition(.opacity)
             }
-            ZStack {
-                // batchPQ (Jack 2027-01-01 19:33
-                // HST: 模糊效果是否用错了，不是
-                // 用的苹果官方那种玻璃效果):
-                // dynamic pages use official
-                // Liquid Glass -- Apple
-                // View.glassEffect(_:in:) iOS 26,
-                // Glass.clear over media (GlassKit
-                // liquidGlassSurface; below iOS 26
-                // ultraThinMaterial fallback).
-                // Glass rect runs 96pt wider than
-                // the plate and the plate clips
-                // it, so the glass rim (batchME
-                // seam on a full-width rectangle)
-                // sits outside both edges; top/
-                // bottom rims fall under the
-                // gradient mask. Static pages
-                // keep the ultraThinMaterial form
-                // Jack confirmed 没有问题.
-                if dynamicCover {
-                    // batchPX (Jack 2027-01-01
-                    // 22:09 HST: 这个玻璃效果
-                    // 是否假的，根本不是玻璃
-                    // 那样透出背景图案): it
-                    // was fake three ways.
-                    // (1) The gradient mask
-                    // below capped the glass
-                    // at peakAlpha 0.28 -- an
-                    // alpha-masked glassEffect
-                    // is a faint wash, not
-                    // glass; Apple's clear
-                    // glass (HIG: only over
-                    // visually rich media,
-                    // highly translucent, no
-                    // luminosity correction)
-                    // runs full strength and
-                    // the media shows through
-                    // it. Peak is 1 below; the
-                    // long smootherstep rise/
-                    // fall (batchPW) still
-                    // feathers both edges, so
-                    // no slab, no hard line.
-                    // (2) A ground-colour tint
-                    // rectangle (0.08) sat ON
-                    // TOP of the glass and a
-                    // 0.12 tint inside it,
-                    // flattening whatever
-                    // pattern remained. Both
-                    // gone dynamic-side; pure
-                    // Glass.clear. (3) Below
-                    // the video foot there was
-                    // no pattern under the
-                    // glass at all -- flat
-                    // plateFill ground and a
-                    // blur-96 peak-0.08 wash.
-                    // The wash is pattern-
-                    // bearing now (above) and
-                    // the drawn foot gradient
-                    // over the video halved,
-                    // so video pattern (upper
-                    // band) and picture
-                    // pattern (below the foot)
-                    // both refract through.
-                    // Static form untouched.
-                    Color.clear
-                        .frame(width: width + 96,
-                               height: plateFrameHeight)
-                        .liquidGlassSurface(
-                            .clear,
-                            in: Rectangle())
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Rectangle()
-                        .fill(paint.color.opacity(0.10))
-                }
-            }
-            .mask {
-                LinearGradient(
-                    stops: Self.frostStops(
-                        heroHeight: heroHeight,
-                        frameworkDrop: frameworkDrop,
-                        // batchPR: glass peak
-                        // 0.55 -> 0.28 (太实不透);
-                        // static 0.25 unchanged.
-                        // batchPX: dynamic peak
-                        // 0.28 -> 1.0 -- masked-
-                        // down glass was the fake
-                        // (above); full-strength
-                        // clear glass over the
-                        // pattern, long gradient
-                        // feathers the edges.
-                        // Static 0.25 unchanged.
-                        peakAlpha: dynamicCover ? 1.0 : 0.25,
-                        transitionDrop: transitionDrop,
-                        longTransition: dynamicCover),
-                    startPoint: .top,
-                    endPoint: .bottom)
+            // batchQA (Jack 2027-01-01 22:46 HST:
+            // 根本就没透出来真实的封面图): the
+            // dynamic glass carried frostStops'
+            // gradient alpha mask even at peak
+            // 1.0 (batchPX). An alpha-masked
+            // glassEffect is composited as a
+            // faint wash -- the backdrop pattern
+            // does not refract through it, which
+            // is why no real cover showed. Apple
+            // clear glass runs unmasked at full
+            // strength over media; its rims sit
+            // outside the plate clip (footGlass
+            // below), so no edge needs
+            // feathering. Dynamic glass is
+            // therefore unmasked; the static
+            // ultraThinMaterial form Jack
+            // confirmed 没有问题 keeps its mask.
+            if dynamicCover {
+                footGlass(paint, width: width,
+                          plateFrameHeight: plateFrameHeight,
+                          dynamicCover: true)
+            } else {
+                footGlass(paint, width: width,
+                          plateFrameHeight: plateFrameHeight,
+                          dynamicCover: false)
+                    .mask {
+                        LinearGradient(
+                            stops: Self.frostStops(
+                                heroHeight: heroHeight,
+                                frameworkDrop: frameworkDrop,
+                                peakAlpha: 0.25,
+                                transitionDrop: transitionDrop,
+                                longTransition: false),
+                            startPoint: .top,
+                            endPoint: .bottom)
+                    }
             }
         }
         .frame(width: width,
@@ -12593,6 +12611,38 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         .scaleEffect(pullScale, anchor: .top)
         .offset(y: -max(0, scrollY) * 0.78)
         .allowsHitTesting(false)
+    }
+
+    /// batchQA: the foot glass/material stack,
+    /// split out of artistFootFrostMask so the
+    /// dynamic branch can run official
+    /// Glass.clear unmasked (above) without
+    /// duplicating the stack in the backdrop
+    /// ViewBuilder (batchPU type-check).
+    /// Dynamic: pure Glass.clear, frame 96pt
+    /// wider and 96pt taller than the plate,
+    /// plate-clipped, every rim outside the
+    /// page. Static: ultraThinMaterial +
+    /// sampled tint, masked by the caller.
+    @ViewBuilder
+    private func footGlass(
+        _ paint: AlohaYingxiaPaint,
+        width: CGFloat, plateFrameHeight: CGFloat,
+        dynamicCover: Bool) -> some View {
+        ZStack {
+            if dynamicCover {
+                Color.clear
+                    .frame(width: width + 96,
+                           height: plateFrameHeight + 96)
+                    .liquidGlassSurface(
+                        .clear,
+                        in: Rectangle())
+            } else {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle()
+                    .fill(paint.color.opacity(0.10))
+            }
+        }
     }
 
     private static func smoothstepStops(
