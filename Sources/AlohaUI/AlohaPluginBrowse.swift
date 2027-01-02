@@ -11489,8 +11489,42 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // colour gradually over the blurred
                 // cover from the last third, static
                 // and dynamic alike.
+                // batchPD (Jack 2027-01-01 17:36
+                // HST #763: 静态封面的横屏基本可
+                // 以了，竖屏的会露这个黑横的是
+                // 什么): this layer was plateHeight
+                // tall (hero + 0.4 hero), so its
+                // hard bottom edge sat ABOVE the
+                // frost wash's fall end (play
+                // button, batchPB). Scrolled up
+                // portrait (scroll ~315, drift
+                // 246): solid bottom at drop +
+                // plateHeight - drift = 248,
+                // wash still falling to 284 --
+                // above the edge the 0.87-opacity
+                // solid covered the dark wash,
+                // below it the wash tail showed
+                // bare over the pale ground: the
+                // dark band across above 热门单曲.
+                // Landscape's gap was only 14pt
+                // (570 vs 584), portrait's 36pt,
+                // hence portrait only. Wide
+                // artist pages now run the solid
+                // to the frost plate foot (1.75
+                // hero, same frame as the frost
+                // mask), past the wash's clear
+                // point; its colour is the whole-
+                // window ground's own, so the
+                // edge lands where nothing is
+                // left to expose -- no band at
+                // any scroll position, blur to
+                // play button one gradient kept.
+                // Other forms keep plateHeight.
                 (paint?.color ?? Color(white: 0.06))
-                    .frame(width: width, height: plateHeight)
+                    .frame(width: width,
+                           height: coverLift > 0
+                               ? heroHeight * 1.75
+                               : plateHeight)
                     .offset(y: frameworkDrop
                             - max(0, scrollY) * 0.78)
                     .opacity(solidProgress)
