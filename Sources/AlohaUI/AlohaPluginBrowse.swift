@@ -11103,12 +11103,42 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // sudden block. Static/dynamic alike.
             let scrollProgress = min(1, max(0,
                 scrollY / max(heroHeight, 1)))
-            let blurProgress = max(0,
-                (scrollProgress - 0.5) * 2)
+            // batchPV (Jack 2027-01-01 21:57 HST
+            // video: dynamic cover suddenly
+            // flashes out on scroll-up): one
+            // continuous eased progress drives
+            // blur and solid together on the
+            // dynamic wide artist page.
+            // batchPR stacked three ramps --
+            // video opacity 1-solid, solid
+            // overlay opacity solid (cover
+            // visibility (1-s)^2), blur from
+            // 0.5 in whole-point steps -- so
+            // the cover vanished in a rush
+            // mid-scroll. Now: smootherstep
+            // over 0.45...1.0, blur follows
+            // the same curve in half-point
+            // steps, video itself never
+            // fades (the solid layer alone
+            // covers it, extended 800pt
+            // above the window, batchPR, so
+            // the top never exposes).
+            // Static keeps its ramps.
+            let dynamicScroll = artistWideCoverLift
+                && width >= 600 && motionReady
+            let dynamicProgress = Self.smootherstep(
+                min(1, max(0,
+                    (scrollProgress - 0.45) / 0.55)))
+            let blurProgress = dynamicScroll
+                ? dynamicProgress
+                : max(0, (scrollProgress - 0.5) * 2)
             // Thermal cap (batchOC): serious halves
             // the scroll blur, critical none.
-            let coverBlur = (blurProgress * thermal.coverBlurCap)
-                .rounded()
+            let coverBlur = dynamicScroll
+                ? (blurProgress * thermal.coverBlurCap * 2)
+                    .rounded() / 2
+                : (blurProgress * thermal.coverBlurCap)
+                    .rounded()
             // batchPR (Jack 2027-01-01 20:20 HST
             // video: dynamic cover top exposed
             // on scroll-up): dynamic wide artist
@@ -11118,11 +11148,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // into the ground before it can sit
             // exposed above the brown plate.
             // Static keeps 2/3 (没有问题).
-            let solidProgress = min(1, max(0,
-                (artistWideCoverLift && width >= 600
-                    && motionReady)
-                    ? (scrollProgress - 0.45) / 0.55
-                    : (scrollProgress - 2.0 / 3.0) * 3))
+            let solidProgress = dynamicScroll
+                ? dynamicProgress
+                : min(1, max(0,
+                    (scrollProgress - 2.0 / 3.0) * 3))
             // batchLO (Jack 2026-12-28 03:16 HST:
             // 蒙板为什么是和底板分开的，不是应该
             // 一体的吗): one plate. The backdrop is
@@ -11831,14 +11860,15 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                   }
                   .scaleEffect(pullScale, anchor: .top)
                   .offset(y: -max(0, scrollY) * 0.78)
-                  // batchPR: dynamic video fades
-                  // out as the solid reconnects,
-                  // so its dark top rows never
-                  // remain exposed above the
-                  // ground on scroll-up. Static
-                  // still above keeps opacity 1.
-                  .opacity(coverLift > 0
-                           ? 1 - solidProgress : 1)
+                  // batchPV: no video opacity
+                  // fade -- batchPR's fade under
+                  // the solid overlay squared
+                  // the cover's disappearance.
+                  // The solid layer alone
+                  // reconnects over it on the
+                  // same eased curve, extended
+                  // above the window top, so
+                  // dark top rows never expose.
                   .allowsHitTesting(false)
                 }
                 // batchLS/LT: material/foot-colour/
