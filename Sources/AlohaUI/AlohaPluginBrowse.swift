@@ -11133,9 +11133,40 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // showed only the whole-window
                 // sampled ground -- the solid
                 // brown band on device.
-                (paint?.color ?? Color(white: 0.06))
+                // batchPL (Jack 2027-01-01 19:18
+                // HST: 动态的全露了，静态的没有
+                // 问题 -- hard line under the
+                // play row, light above, dark
+                // below, Xu/Jay dynamic
+                // portrait): batchPH switched
+                // the whole-window ground and
+                // the scroll-up solid to
+                // footColor on dynamic pages
+                // but this plate fill stayed
+                // paint.color. Its hard bottom
+                // edge (drop + plateHeight:
+                // portrait 33 + 461 = 494, the
+                // line in both screenshots)
+                // is where the two colours met.
+                // Static pages never showed it:
+                // ground and plate were both
+                // paint.color. Dynamic wide
+                // artist plate fill now takes
+                // footColor too -- whole
+                // window, plate, solid
+                // reconnect and video foot
+                // gradient one colour, frost
+                // falls clear into it in one
+                // gradient, no edge at any
+                // scroll position. Static and
+                // every other form unchanged.
+                (((coverLift > 0 && motionReady)
+                    ? paint?.footColor : paint?.color)
+                    ?? Color(white: 0.06))
                     .frame(width: width, height: plateHeight)
                     .offset(y: frameworkDrop)
+                    .animation(.easeInOut(duration: 0.35),
+                               value: motionReady)
                 if let paint {
                     // Mirrored blurred wash, one plate
                     // (batchLT, Jack 2026-12-28
@@ -12165,7 +12196,12 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
                 Rectangle()
-                    .fill(paint.color.opacity(
+                    // batchPL: dynamic tint takes
+                    // footColor with the ground
+                    // (above), not paint.color.
+                    .fill((dynamicCover
+                           ? paint.footColor
+                           : paint.color).opacity(
                         dynamicCover ? 0.22 : 0.10))
             }
             .mask {
