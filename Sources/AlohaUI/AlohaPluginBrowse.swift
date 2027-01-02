@@ -12807,26 +12807,48 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // at transition end). QJ entry
             // no-flash and QK foot-median
             // ground colour retained.
-            Image(decorative: paint.image, scale: 1)
-                .resizable()
-                .scaledToFill()
+            // batchQM (Jack 2027-01-02 03:33
+            // HST: 毛玻璃效果也不会做吗 /
+            // 好，会就看你做): official
+            // frosted material, not a hand
+            // mirror. Apple Material
+            // ultraThin (UIBlurEffect.Style
+            // systemUltraThinMaterial:
+            // adaptable blur, ultra-thin
+            // material appearance) as a
+            // full-plate rectangle ABOVE
+            // the live video layer (this
+            // mask stack sits over the
+            // motion artwork in the
+            // backdrop), so the system
+            // blurs the actual playing
+            // video foot -- pattern shows
+            // through frosted, live, no
+            // static copy, no second
+            // decode. LinearGradient mask
+            // on the measured transition
+            // curve (batchQG data: alpha
+            // ~0.41 at 25% of screen,
+            // ~0.65 at 30%, ~0.92 at 38%,
+            // ground by 45%): material
+            // peaks 0.55 at 65% of the
+            // transition and falls clear
+            // at the end, so below the
+            // transition the foot-median
+            // ground (batchQK) is pure,
+            // no material lift, no band.
+            // Top zero: face/top sharp.
+            Rectangle()
+                .fill(.ultraThinMaterial)
                 .frame(width: width,
-                       height: heroHeight)
-                .clipped()
-                .blur(radius: 24)
-                .saturation(0.7)
-                .scaleEffect(x: 1, y: -1,
-                             anchor: .bottom)
-                .offset(y: footY)
-                .frame(width: width,
-                       height: plateFrameHeight,
-                       alignment: .top)
+                       height: plateFrameHeight)
                 .mask {
                     LinearGradient(
-                        stops: Self.mirrorStops(
+                        stops: Self.transitionStops(
                             plate: plateFrameHeight,
-                            footY: footY, end: end,
-                            peakAlpha: 0.4),
+                            start: start, end: end,
+                            peakAlpha: 0.55,
+                            fallsToClear: true),
                         startPoint: .top,
                         endPoint: .bottom)
                 }
