@@ -10725,11 +10725,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // darkening withdrawn (封面取色
                 // 就是乱来的 -- near-black
                 // ground under a warm video).
-                ((artistWideCoverLift
+                (((artistWideCoverLift
                     && liveSafeWidth >= 600
                     && motionReady)
                     ? paint?.footColor : paint?.color)
-                    ?? Color(white: 0.06)
+                    ?? Color(white: 0.06))
                     // batchPG (Jack 2027-01-01 18:21
                     // HST Apple vs ours dynamic
                     // screenshots): Apple's dynamic
@@ -11702,9 +11702,9 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // any scroll position, blur to
                 // play button one gradient kept.
                 // Other forms keep plateHeight.
-                ((coverLift > 0 && motionReady)
+                (((coverLift > 0 && motionReady)
                     ? paint?.footColor : paint?.color)
-                    ?? Color(white: 0.06)
+                    ?? Color(white: 0.06))
                     // batchPG: same dynamic
                     // ground darkening as the
                     // whole-window ground, so
