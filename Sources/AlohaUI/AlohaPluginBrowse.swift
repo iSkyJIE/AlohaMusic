@@ -11265,8 +11265,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // portrait 388, no lift, top
             // pinned): head complete, sides
             // uncropped beyond the wide cut.
+            // batchPZ (Jack 2027-01-01 22:45 HST:
+            // 玻璃后的背景全是死图案): the live
+            // video itself now runs the whole
+            // glass zone to the frost plate foot
+            // (drop + 1.75 hero: portrait 607,
+            // landscape 703), official Glass.clear
+            // over moving video the whole way --
+            // no static wash under it (removed
+            // dynamic-side in artistFootFrostMask).
+            // Top-pinned aspect-fill: head never
+            // cut; taller box crops sides more
+            // (disclosed, device verdict).
+            // Other forms keep hero frame.
             let motionFrameHeight: CGFloat =
-                heroHeight + frameworkDrop
+                coverLift > 0
+                ? frameworkDrop + heroHeight * 1.75
+                : heroHeight + frameworkDrop
                     + transitionDrop
             // batchOO (Jack 2027-01-01 01:17 HST
             // #751: 实体底色做太高了): the frost
@@ -11860,6 +11875,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                                / max(width, 1))
                   .blur(radius: coverBlur, opaque: true)
                   .mask {
+                      // batchPZ: dynamic dissolve
+                      // starts at the glass peak
+                      // (drop + hero + transition)
+                      // so live video stays opaque
+                      // under the rising glass and
+                      // only fades through its fall
+                      // to the plate foot.
                       // batchOK: dissolve zone keeps
                       // batchOJ's window position
                       // (drop + 0.72 hero .. drop +
@@ -11870,7 +11892,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                               from: (frameworkDrop
                                      + heroHeight
                                      * (coverLift > 0
-                                        ? 0.62 : 0.72)
+                                        ? 1.0 : 0.72)
                                      + transitionDrop)
                                   / max(motionFrameHeight, 1),
                               smoother: coverLift > 0,
@@ -12392,6 +12414,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // decode. The flip to dynamic
             // values rides motionReady's
             // 0.35 crossfade above.
+            // batchPZ: dynamic pages carry NO
+            // static wash -- it was the dead
+            // pattern behind the glass. The
+            // live video (extended to this
+            // plate foot) is the pattern.
+            // Static pages keep the wash.
+            if !dynamicCover {
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
@@ -12456,6 +12485,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         startPoint: .top,
                         endPoint: .bottom)
                 }
+                .transition(.opacity)
+            }
             ZStack {
                 // batchPQ (Jack 2027-01-01 19:33
                 // HST: 模糊效果是否用错了，不是
