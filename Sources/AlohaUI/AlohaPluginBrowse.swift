@@ -10236,84 +10236,48 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
     /// ground/plate/solid/gradient/tint use
     /// this, all the same colour (batchPL).
     var dynamicGroundColor: Color {
-        func lin(_ c: Double) -> Double {
-            c <= 0.04045 ? c / 12.92
-                : pow((c + 0.055) / 1.055, 2.4)
+        // batchQK (Jack 2027-01-02 02:30 HST:
+        // three Apple artist grounds all differ,
+        // ours converged to one colour).
+        // Measured Apple grounds (65-85% screen
+        // height median): Deng (31,48,56)
+        // blue-grey, Jay (9,10,5) near-black,
+        // Wang (102,52,19) warm brown. Their
+        // cover foot-edge median columns measured
+        // the same way: Deng (52,64,69), Jay
+        // (15,11,6), Wang (105,52,19) -- Apple
+        // ground IS the foot-edge colour, hue
+        // and brightness following the cover,
+        // no saturation/value clamp, no neutral
+        // blend. Ours blended 40% dominant
+        // saturated bin (dark pixels excluded,
+        // saturation-weighted) then clamped
+        // saturation 0.38, value 0.22 and mixed
+        // 15% cool neutral, so every cover
+        // landed on the same grey. Extract
+        // correctly: per-channel median foot
+        // column (bright centre outlier column
+        // rejected by the median), darkened
+        // 0.85, only a luminance cap so white
+        // text rides on pale covers. Hue and
+        // relative brightness stay the cover's.
+        guard !footColumns.isEmpty else { return color }
+        func median(_ values: [Double]) -> Double {
+            let sorted = values.sorted()
+            let mid = sorted.count / 2
+            return sorted.count % 2 == 1
+                ? sorted[mid]
+                : (sorted[mid - 1] + sorted[mid]) / 2
         }
-        func srgb(_ c: Double) -> Double {
-            c <= 0.0031308 ? c * 12.92
-                : 1.055 * pow(c, 1 / 2.4) - 0.055
-        }
-        var cols = footColumns
-        if cols.count >= 5 {
-            cols.sort {
-                0.2126 * $0.0 + 0.7152 * $0.1
-                    + 0.0722 * $0.2
-                    < 0.2126 * $1.0 + 0.7152 * $1.1
-                    + 0.0722 * $1.2
-            }
-            cols = Array(cols.prefix(3))
-        }
-        guard !cols.isEmpty else { return color }
-        let n = Double(cols.count)
-        let foot = (0..<3).map { i in
-            cols.reduce(0.0) {
-                $0 + lin(i == 0 ? $1.0 : i == 1 ? $1.1 : $1.2)
-            } / n
-        }
-        let main = [lin(red), lin(green), lin(blue)]
-        var rgb = (0..<3).map {
-            srgb(0.60 * foot[$0] + 0.40 * main[$0])
-        }
-        let high = rgb.max() ?? 0
-        let low = rgb.min() ?? 0
-        if high > 0 {
-            var sat = (high - low) / high
-            // batchQF (measured Apple recording
-            // 2027-01-02: ground (30,40,51),
-            // max 0.20, saturation 0.41, same
-            // in warm and cold video scenes):
-            // low-saturation dark ground, hue
-            // family kept, no warm foot colour
-            // riding up. One-artist sample,
-            // device verdict.
-            // batchQG (Jack 2027-01-02 00:52
-            // HST, same artist both screens:
-            // Apple ground (31,48,56) deep
-            // blue-grey, ours (51,36,29) warm
-            // brown -- QF's 0.42 cap kept the
-            // warm hue at full strength):
-            // saturation cap 0.42 -> 0.20,
-            // then blend 45% toward a cool
-            // neutral at the same value. Not
-            // a fixed colour: 55% is still
-            // the cover's own sampled hue, so
-            // a blue cover stays blue-grey and
-            // a warm cover lands neutral deep
-            // grey like Apple's, instead of
-            // brown. Value cap 0.20 -> 0.21
-            // (Apple max 56/255 = 0.22).
-            let val = min(max(high * 0.48, 0.05), 0.22) // batchQJ proportional, not fixed
-            if sat > 0.38 {
-                let k = 0.38 / sat
-                rgb = rgb.map { high - (high - $0) * k }
-                sat = 0.38
-            }
-            let k = val / high
-            rgb = rgb.map { $0 * k }
-            let neutral = [0.72, 0.86, 1.0]
-                .map { $0 * val }
-            rgb = (0..<3).map {
-                0.85 * rgb[$0] + 0.15 * neutral[$0]
-            }
-            _ = sat
+        var rgb = (0..<3).map { i in
+            median(footColumns.map {
+                i == 0 ? $0.0 : i == 1 ? $0.1 : $0.2
+            }) * 0.85
         }
         let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1]
             + 0.0722 * rgb[2]
-        // batchQG: cap 0.16 -> 0.18 (Apple
-        // ground luminance 45/255 = 0.176).
-        if lum > 0.18 {
-            let k = 0.18 / lum
+        if lum > 0.30 {
+            let k = 0.30 / lum
             rgb = rgb.map { $0 * k }
         }
         return Color(red: rgb[0], green: rgb[1],
