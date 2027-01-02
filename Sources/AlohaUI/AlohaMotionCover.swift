@@ -400,11 +400,27 @@ enum AppleMusicPage {
 /// MP4 addressed by byte ranges, so the whole file can be saved and played
 /// locally: no re-download on every loop, and no seam from segment loading.
 enum MotionCoverPlaylist {
-    static let maximumWidth = 1100
-    static let maximumBandwidth = 5_000_000
+    /// Decode sanity only: Apple's highest measured
+    /// artist tier is 3840 wide (batchQE data,
+    /// Jack 2027-01-02 00:11 HST). Quality is
+    /// gated by file size below, not by width or
+    /// bandwidth caps -- the old 1100px/5Mbps caps
+    /// left the Duo inner display (2097px wide)
+    /// with a 1024x576 file stretched over it.
+    static let maximumWidth = 3840
+    /// Jack 2027-01-02 00:11 HST: raise the
+    /// motion cover to a 20MB file. The sharpest
+    /// rendition whose actual media file fits
+    /// wins (G.E.M. measured: all cuts 29.04s,
+    /// 3840 tier 25.5MB over the limit, 2560
+    /// tier about 15MB inside it).
+    static let maximumFileBytes: Int64 = 20 * 1024 * 1024
 
-    /// The sharpest SDR HEVC rendition up to a phone's width; H.264 otherwise.
-    static func variant(in master: String, at base: URL) -> URL? {
+    /// SDR renditions sharpest first; the caller
+    /// takes the first whose media file fits
+    /// maximumFileBytes, so a longer cut falls
+    /// down a tier instead of failing outright.
+    static func variants(in master: String, at base: URL) -> [URL] {
         struct Variant { let url: URL; let width: Int; let bandwidth: Int; let hevc: Bool }
         let lines = master.split(whereSeparator: \.isNewline).map(String.init)
         let variants = zip(lines, lines.dropFirst()).compactMap { line, address -> Variant? in
@@ -413,12 +429,12 @@ enum MotionCoverPlaylist {
                   let codecs = attribute("CODECS", in: line), codecs.hasPrefix("hvc1") || codecs.hasPrefix("avc1"),
                   let width = attribute("RESOLUTION", in: line)?.split(separator: "x").first.flatMap({ Int($0) }),
                   let bandwidth = (attribute("AVERAGE-BANDWIDTH", in: line) ?? attribute("BANDWIDTH", in: line)).flatMap(Int.init),
-                  width <= maximumWidth, bandwidth <= maximumBandwidth,
+                  width <= maximumWidth,
                   let url = URL(string: address, relativeTo: base)?.absoluteURL else { return nil }
             return Variant(url: url, width: width, bandwidth: bandwidth, hevc: codecs.hasPrefix("hvc1"))
         }
         // 1078 and 1080 are the same picture; the bitrate decides between them.
-        return variants.max { ($0.width / 50, $0.hevc ? 1 : 0, $0.bandwidth) < ($1.width / 50, $1.hevc ? 1 : 0, $1.bandwidth) }?.url
+        return variants.sorted { ($0.width / 50, $0.hevc ? 1 : 0, $0.bandwidth) > ($1.width / 50, $1.hevc ? 1 : 0, $1.bandwidth) }.map(\.url)
     }
 
     /// The single media file behind a rendition and its exact length; nil when
@@ -684,8 +700,12 @@ final class AlohaMotionCoverStore {
         // query before songs loaded, track title =
         // album title, and the matched-noVideo miss
         // negative-cached for 7 days under this key.
+        // v4 (batchQE, Jack 2027-01-02 00:11 HST):
+        // renditions now go up to a 20MB file, so
+        // the low-res files cached under v3 (the
+        // old 1100px/5Mbps caps) must refetch.
         let tail = (t.album?.isEmpty == false) ? t.album! : t.title
-        let k = "v3|\(AlohaMotionCoverMatcher.normalized(ar))|\(AlohaMotionCoverMatcher.normalized(tail))"
+        let k = "v4|\(AlohaMotionCoverMatcher.normalized(ar))|\(AlohaMotionCoverMatcher.normalized(tail))"
         return k.count > 4 ? k : nil
     }
     func cached(for t: PlaylistTrack) -> URL? {
@@ -784,9 +804,14 @@ final class AlohaMotionCoverStore {
         // US-storefront G.E.M. miss, and the
         // miss negative-cached under
         // collection6 on #769 must not block it.
+        // collection8/collection5 (batchQE, Jack
+        // 2027-01-02 00:11 HST): renditions now
+        // go up to a 20MB file, so low-res files
+        // cached under the old 1100px/5Mbps caps
+        // must refetch once at the sharp tier.
         let base = query.kind == .artist
-            ? (query.track != nil ? "collection7t|" : "collection7|")
-            : (query.track != nil ? "collection4t|" : "collection4|")
+            ? (query.track != nil ? "collection8t|" : "collection8|")
+            : (query.track != nil ? "collection5t|" : "collection5|")
         // batchOB (restoring batchNY): the artist
         // wide cut caches apart from the square
         // cut, so a square file cached on the
@@ -901,7 +926,7 @@ final class AlohaMotionCoverStore {
                     try await self?.page("album/\(id)") ?? "" })
             switch outcome ?? .unmatched {
             case .video(let albumID, let playlist):
-                let name = "\(albumID).mp4"
+                let name = "\(albumID)-q20.mp4"
                 let dest = directory.appendingPathComponent(name)
                 if !FileManager.default.fileExists(atPath: dest.path) {
                     do { try await download(playlist, to: dest) }
@@ -1041,8 +1066,8 @@ final class AlohaMotionCoverStore {
                         : (artist.squareVideo ?? artist.wideVideo)
                     else { continue }
                     let name = wide
-                        ? "artist-\(artist.id)-wide.mp4"
-                        : "artist-\(artist.id).mp4"
+                        ? "artist-\(artist.id)-wide-q20.mp4"
+                        : "artist-\(artist.id)-q20.mp4"
                     let dest = directory.appendingPathComponent(name)
                     // Re-download when Apple's
                     // source changed (batchPJ),
@@ -1109,7 +1134,7 @@ final class AlohaMotionCoverStore {
                     detailID = detail.id
                 }
                 guard let playlist = video else { continue }
-                let name = "\(kind)-\(detailID).mp4"
+                let name = "\(kind)-\(detailID)-q20.mp4"
                 let dest = directory.appendingPathComponent(name)
                 if !FileManager.default.fileExists(atPath: dest.path) {
                     try await download(playlist, to: dest)
@@ -1240,7 +1265,7 @@ final class AlohaMotionCoverStore {
                 albumPage: { [weak self] id in try await self?.page("album/\(id)") ?? "" })
             switch outcome {
             case .video(let albumID, let playlist):
-                let name = preferTall ? "\(albumID)-tall.mp4" : "\(albumID).mp4"
+                let name = preferTall ? "\(albumID)-tall-q20.mp4" : "\(albumID)-q20.mp4"
                 let dest = directory.appendingPathComponent(name)
                 if !FileManager.default.fileExists(atPath: dest.path) {
                     try await download(playlist, to: dest)
@@ -1283,9 +1308,18 @@ final class AlohaMotionCoverStore {
             guard (r as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             return String(decoding: d, as: UTF8.self)
         }
-        guard let variant = MotionCoverPlaylist.variant(in: try await text(master), at: master),
-              let media = MotionCoverPlaylist.mediaFile(in: try await text(variant), at: variant),
-              media.length <= 30 * 1024 * 1024 else { throw URLError(.cannotParseResponse) }
+        var media: (url: URL, length: Int64)?
+        for variant in MotionCoverPlaylist.variants(
+            in: try await text(master), at: master) {
+            guard let playlist = try? await text(variant),
+                  let file = MotionCoverPlaylist.mediaFile(
+                    in: playlist, at: variant),
+                  file.length <= MotionCoverPlaylist.maximumFileBytes
+            else { continue }
+            media = file
+            break
+        }
+        guard let media else { throw URLError(.cannotParseResponse) }
         let (file, response) = try await Self.session.download(from: media.url)
         defer { try? FileManager.default.removeItem(at: file) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }

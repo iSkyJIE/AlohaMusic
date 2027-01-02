@@ -10269,11 +10269,19 @@ struct AlohaYingxiaPaint: @unchecked Sendable {
         let low = rgb.min() ?? 0
         if high > 0 {
             var sat = (high - low) / high
-            let val = min(max(high, 0.05), 0.24)
-            if sat > 0.75 {
-                let k = 0.75 / sat
+            // batchQF (measured Apple recording
+            // 2027-01-02: ground (30,40,51),
+            // max 0.20, saturation 0.41, same
+            // in warm and cold video scenes):
+            // low-saturation dark ground, hue
+            // family kept, no warm foot colour
+            // riding up. One-artist sample,
+            // device verdict.
+            let val = min(max(high, 0.05), 0.20)
+            if sat > 0.42 {
+                let k = 0.42 / sat
                 rgb = rgb.map { high - (high - $0) * k }
-                sat = 0.75
+                sat = 0.42
             }
             let k = val / high
             rgb = rgb.map { $0 * k }
@@ -12586,16 +12594,47 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // ultraThinMaterial form Jack
             // confirmed 没有问题 keeps its mask.
             if dynamicCover {
-                footGlass(paint, width: width,
-                          plateFrameHeight: plateFrameHeight,
-                          dynamicCover: true,
-                          glassTop: frameworkDrop
-                              + heroHeight * 0.72
-                              + transitionDrop)
+                // batchQF (Jack 2027-01-02 00:15
+                // HST: 你能做出那个效果就可以;
+                // measured Apple recording: no
+                // glass shape/rim/refraction in
+                // the foot transition -- ground-
+                // colour gradient mix 20% -> 45%
+                // of screen height, title 33%,
+                // play 42%, ground (30,40,51)
+                // unchanged across warm/cold
+                // scenes, top sharp, small
+                // progressive blur): foot
+                // glassEffect withdrawn. Official
+                // material + LinearGradient mask
+                // (progressive blur) under a
+                // ground-colour gradient on one
+                // smootherstep curve. Portrait
+                // inner: start drop + 0.48 hero
+                // + transition = 217 (22% of
+                // 993), end motion foot + 0.18
+                // hero = 447 (45%); alpha 0 at
+                // start, ~0.27 / 0.67 / 0.95 at
+                // the measured 28/34/40% points
+                // (smootherstep^0.8 fit to the
+                // inferred 0.35 / 0.65 / 0.9),
+                // 1 at end.
+                // Top zero both layers: face and
+                // top stay sharp original video.
+                // Framework/face drop shifts the
+                // whole transition as one group.
+                dynamicFootTransition(
+                    paint,
+                    plateFrameHeight: plateFrameHeight,
+                    start: frameworkDrop
+                        + heroHeight * 0.48
+                        + transitionDrop,
+                    end: frameworkDrop + heroHeight
+                        + transitionDrop
+                        + heroHeight * 0.18)
             } else {
                 footGlass(paint, width: width,
-                          plateFrameHeight: plateFrameHeight,
-                          dynamicCover: false)
+                          plateFrameHeight: plateFrameHeight)
                     .mask {
                         LinearGradient(
                             stops: Self.frostStops(
@@ -12618,40 +12657,98 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         .allowsHitTesting(false)
     }
 
-    /// batchQA: the foot glass/material stack,
-    /// split out of artistFootFrostMask so the
-    /// dynamic branch can run official
-    /// Glass.clear unmasked (above) without
-    /// duplicating the stack in the backdrop
-    /// ViewBuilder (batchPU type-check).
-    /// Dynamic: pure Glass.clear, frame 96pt
-    /// wider and 96pt taller than the plate,
-    /// plate-clipped, every rim outside the
-    /// page. Static: ultraThinMaterial +
-    /// sampled tint, masked by the caller.
+    /// batchQF: dynamic foot transition --
+    /// official material masked by a
+    /// LinearGradient (progressive blur,
+    /// peak mid-transition, clear at both
+    /// ends) under the ground colour on
+    /// the same smootherstep alpha curve
+    /// (measured Apple form, above). No
+    /// glassEffect, no shape, no rim.
+    @ViewBuilder
+    private func dynamicFootTransition(
+        _ paint: AlohaYingxiaPaint,
+        plateFrameHeight: CGFloat,
+        start: CGFloat, end: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: Self.transitionStops(
+                            plate: plateFrameHeight,
+                            start: start, end: end,
+                            peakAlpha: 0.55,
+                            fallsToClear: true),
+                        startPoint: .top,
+                        endPoint: .bottom)
+                }
+            paint.dynamicGroundColor
+                .mask {
+                    LinearGradient(
+                        stops: Self.transitionStops(
+                            plate: plateFrameHeight,
+                            start: start, end: end,
+                            peakAlpha: 1,
+                            fallsToClear: false),
+                        startPoint: .top,
+                        endPoint: .bottom)
+                }
+        }
+    }
+
+    /// batchQF: one smootherstep alpha
+    /// curve in plate points, 24 stops
+    /// (no piecewise kink). Ground form
+    /// holds peak to the plate foot;
+    /// material form peaks at 65% of the
+    /// transition and falls clear at the
+    /// end, so below the transition the
+    /// ground is pure, no material lift.
+    private static func transitionStops(
+        plate: CGFloat, start: CGFloat,
+        end: CGFloat, peakAlpha: CGFloat,
+        fallsToClear: Bool) -> [Gradient.Stop] {
+        let startF = min(max(start / plate, 0), 1)
+        let endF = min(max(end / plate, startF), 1)
+        var stops: [Gradient.Stop] = [
+            .init(color: .black.opacity(0), location: 0),
+            .init(color: .black.opacity(0),
+                  location: startF)]
+        for step in 1...24 {
+            let t = CGFloat(step) / 24
+            let curve = pow(smootherstep(t), 0.8)
+            let alpha: CGFloat = fallsToClear
+                ? peakAlpha * pow(smootherstep(
+                    min(t / 0.65, 1)), 0.8)
+                    * (1 - smootherstep(
+                        max((t - 0.65) / 0.35, 0)))
+                : peakAlpha * curve
+            stops.append(.init(
+                color: .black.opacity(alpha),
+                location: startF
+                    + (endF - startF) * t))
+        }
+        stops.append(.init(
+            color: .black.opacity(
+                fallsToClear ? 0 : peakAlpha),
+            location: 1))
+        return stops
+    }
+
+    /// Static foot material stack (Jack
+    /// confirmed static 没有问题): ultraThin
+    /// Material + sampled tint, masked by
+    /// the caller. Dynamic glass form
+    /// withdrawn batchQF (above).
     @ViewBuilder
     private func footGlass(
         _ paint: AlohaYingxiaPaint,
-        width: CGFloat, plateFrameHeight: CGFloat,
-        dynamicCover: Bool,
-        glassTop: CGFloat = 0) -> some View {
+        width: CGFloat,
+        plateFrameHeight: CGFloat) -> some View {
         ZStack {
-            if dynamicCover {
-                // batchQC: glass only cover foot
-                // title/play zone, not face/plate.
-                Color.clear
-                    .frame(width: width + 96,
-                           height: plateFrameHeight
-                               - glassTop + 96)
-                    .liquidGlassSurface(
-                        .clear,
-                        in: Rectangle())
-                    .offset(y: glassTop)
-            } else {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle()
-                    .fill(paint.color.opacity(0.10))
-            }
+            Rectangle().fill(.ultraThinMaterial)
+            Rectangle()
+                .fill(paint.color.opacity(0.10))
         }
     }
 
