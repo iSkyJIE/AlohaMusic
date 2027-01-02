@@ -11780,46 +11780,64 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // ground was invisible and title/
             // play read as solid. Same long
             // gradient mask, peak 0.5.
+            // batchOZ (Jack 2027-01-01 14:30
+            // HST: 红框区域不能像名字上面
+            // 那样的模糊效果吗): the wash
+            // was double-masked -- its own
+            // 0.5 peak under the whole-stack
+            // 0.45 frost mask = 0.225
+            // effective, blur 64 washed the
+            // shoulder shape out, so the
+            // title-to-play band read flat
+            // grey while the dissolve above
+            // the name kept its blurred
+            // picture. Now each layer carries
+            // its own mask: wash peak 0.85,
+            // blur 32 (shoulder shape stays,
+            // horizontal layout softened
+            // whole-width, no trapezoid),
+            // frost material peak 0.35 over
+            // it -- the same blurred dissolve
+            // above the name extends through
+            // title/subtitle/play, one long
+            // gradient into the solid.
             Image(decorative: paint.image, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: width,
                        height: plateFrameHeight)
                 .clipped()
-                .blur(radius: 64)
-                .saturation(0.9)
+                .blur(radius: 32)
+                .saturation(1.0)
                 .mask {
                     LinearGradient(
                         stops: Self.frostStops(
                             heroHeight: heroHeight,
                             frameworkDrop: frameworkDrop,
-                            peakAlpha: 0.5,
+                            peakAlpha: 0.85,
                             transitionDrop: transitionDrop),
                         startPoint: .top,
                         endPoint: .bottom)
                 }
-            Rectangle().fill(.ultraThinMaterial)
-            Rectangle()
-                .fill(paint.color.opacity(0.04))
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle()
+                    .fill(paint.color.opacity(0.04))
+            }
+            .mask {
+                LinearGradient(
+                    stops: Self.frostStops(
+                        heroHeight: heroHeight,
+                        frameworkDrop: frameworkDrop,
+                        peakAlpha: 0.35,
+                        transitionDrop: transitionDrop),
+                    startPoint: .top,
+                    endPoint: .bottom)
+            }
         }
         .frame(width: width,
                height: plateFrameHeight,
                alignment: .top)
-        .mask {
-            LinearGradient(
-                // batchOP: peak 0.55 -- the
-                // ultraThin material at full
-                // mask read too thick; picture
-                // shows through, title stays
-                // readable on the uniform ground.
-                stops: Self.frostStops(
-                    heroHeight: heroHeight,
-                    frameworkDrop: frameworkDrop,
-                    peakAlpha: 0.45, // batchOU: more translucent
-                    transitionDrop: transitionDrop),
-                startPoint: .top,
-                endPoint: .bottom)
-        }
         .scaleEffect(pullScale, anchor: .top)
         .offset(y: -max(0, scrollY) * 0.78)
         .allowsHitTesting(false)
