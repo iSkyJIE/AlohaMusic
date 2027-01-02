@@ -13090,8 +13090,12 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 // (destinationOut in compositingGroup,
                 // Apple SwiftUI blendMode). Pause same.
                 ZStack {
+                    // batchPA (Jack 2027-01-01 14:32 HST:
+                    // 播放按钮是白色，不是黑色):
+                    // circle always solid white, dark
+                    // and light; triangle knockout.
                     Circle()
-                        .fill(colorScheme == .dark ? Color.white : Color.black)
+                        .fill(Color.white)
                     Image(systemName: showsPause ? "pause.fill" : "play.fill")
                     // batchOV (Jack 2027-01-01 06:20 HST:
                     // 播放圆钮也不是苹果音乐那个一样):
@@ -14467,8 +14471,12 @@ private struct AlohaPluginSongListPage: View {
                 // batchOY: solid circle, transparent
                 // knockout triangle (destinationOut).
                 ZStack {
+                    // batchPA (Jack 2027-01-01 14:32 HST:
+                    // 播放按钮是白色，不是黑色):
+                    // circle always solid white, dark
+                    // and light; triangle knockout.
                     Circle()
-                        .fill(colorScheme == .dark ? Color.white : Color.black)
+                        .fill(Color.white)
                     Image(systemName: showsPause ? "pause.fill" : "play.fill")
                     // batchOV (Jack 2027-01-01 06:20 HST:
                     // 播放圆钮也不是苹果音乐那个一样):
